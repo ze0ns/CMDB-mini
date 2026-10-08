@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑08, commit `TBD-stage4`)
+## Current Progress (as of 2026‑10‑08, commit `51e9e8e`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -22,7 +22,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `a844145` **Stage 2**: Core API — CRUD, filters, audit, RBAC, graph, licenses
    - `a2304f5` **Stage 3**: Zabbix/AD integrations, scheduler, admin panel APIs
    - `db51f54` HANDOFF: run/verify guide
-   - Stage 4 (this session): auth & RBAC, HTTPS (see «Этап 4» below)
+   - `51e9e8e` **Stage 4**: JWT auth, LDAP-bind mode, user management, HTTPS
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv.
@@ -56,7 +56,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **Smoke-тест** (`python -m scripts.smoke_integrations`, фейковые Zabbix/LDAP клиенты): импорт 2/3 узлов (отключённый пропущен), повторный запуск без дублей, только High попадает в аварии, привязка к CI, resolve→OK, ПК 120дн→Архив+уведомление, дедупликация уведомлений, 7 записей sync_run — ALL PASSED.
 - **Проверено вживую**: настройки GET/PUT, маскировка токена/пароля, 403 для не-админа, ручной запуск при недоступном Zabbix → error корректно логируется в sync_run (не роняет API), планировщик добавляет/удаляет jobs при enabled.
 
-### Этап 4 завершён (2026‑10‑08)
+### Этап 4 завершён (2026‑10‑08, коммит `51e9e8e`)
 - **`app/security.py`**: pbkdf2_sha256 (390k итераций, солт, constant-time compare, dummy-хеш против timing); JWT HS256 (TTL 12ч, секрет из `AUTH_SECRET`, в dev — fallback из compose); настройки аутентификации в `integration_setting['auth']`; `authenticate(db, user, pass)` — режимы `local`/`ldap`, LDAP search-then-bind через подменяемую `ldap_authenticate` (тесты подставляют фейк), автосоздание LDAP-пользователей с `default_role`, синхронизация профиля из AD, `AuthUnavailable` (503) при недоступном LDAP vs `AuthError` (401); аудит LOGIN/LOGIN_FAILED (включая неудачные попытки).
 - **`app/routers/auth.py`**: `POST /api/auth/login` (200/401/503), `GET /api/auth/me`, `POST /api/auth/change-password` (только local-учётки, 400 для LDAP).
 - **`app/deps.py`**: `get_current_user` теперь из Bearer-JWT (401 при невалидном/просрочшем); `X-Username` остался dev-fallback'ом и **выключается** настройкой `allow_dev_header=false`; `require_auth` (401 без входа); `require_role` — 401 без входа, 403 без прав.
