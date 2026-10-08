@@ -1,0 +1,536 @@
+import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  Alert,
+  Button,
+  Card,
+  DatePicker,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from 'antd';
+import dayjs from 'dayjs';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { LICENSE_TYPE_LABELS, SW_TYPE_LABELS } from '../status';
+
+const TYPE_TAG = { system: 'purple', application: 'blue' };
+
+// ---------------------------------------------------------------------------
+// Модалка лицензии
+// ---------------------------------------------------------------------------
+function LicenseModal({ open, lic, software, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    if (lic) {
+      form.setFieldsValue({
+        ...lic,
+        purchased_at: lic.purchased_at ? dayjs(lic.purchased_at) : null,
+        expires_at: lic.expires_at ? dayjs(lic.expires_at) : null,
+      });
+    } else {
+      form.setFieldsValue({ license_type: 'personal', purchase_qty: 1 });
+    }
+  }, [open, lic, form]);
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      const payload = {
+        ...values,
+        purchased_at: values.purchased_at
+          ? values.purchased_at.toISOString()
+          : null,
+        expires_at: values.expires_at ? values.expires_at.toISOString() : null,
+      };
+      if (lic) {
+        await api(`/api/assets/licenses/${lic.id}`, { method: 'PATCH', body: payload });
+        message.success('Лицензия обновлена');
+      } else {
+        await api('/api/assets/licenses', { method: 'POST', body: payload });
+        message.success('Лицензия добавлена');
+      }
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={lic ? `Лицензия #${lic.id}` : 'Новая лицензия'}
+      okText={lic ? 'Сохранить' : 'Добавить'}
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={560}
+      destroyOnClose
+    >
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item
+          name="software_id"
+          label="ПО"
+          rules={[{ required: true, message: 'Выберите ПО' }]}
+        >
+          <Select
+            showSearch
+            optionFilterProp="label"
+            options={software.map((s) => ({ value: s.id, label: s.name }))}
+          />
+        </Form.Item>
+        <Form.Item name="contract_number" label="Номер договора">
+          <Input maxLength={128} />
+        </Form.Item>
+        <Form.Item name="license_key" label="Лицензионный ключ">
+          <Input.TextArea rows={2} />
+        </Form.Item>
+        <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item name="license_type" label="Тип лицензии" style={{ flex: 1 }}>
+            <Select
+              options={Object.entries(LICENSE_TYPE_LABELS).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="purchase_qty"
+            label="Куплено мест"
+            style={{ flex: 1 }}
+            rules={[{ required: true, message: 'Укажите число мест' }]}
+          >
+            <InputNumber min={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Space>
+        <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item name="purchased_at" label="Дата покупки" style={{ flex: 1 }}>
+            <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="expires_at" label="Дата окончания" style={{ flex: 1 }}>
+            <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+        </Space>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Модалка ПО
+// ---------------------------------------------------------------------------
+function SoftwareModal({ open, sw, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    if (sw) form.setFieldsValue(sw);
+    else form.setFieldsValue({ sw_type: 'application' });
+  }, [open, sw, form]);
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      if (sw) {
+        await api(`/api/assets/software/${sw.id}`, { method: 'PATCH', body: values });
+        message.success('ПО обновлено');
+      } else {
+        await api('/api/assets/software', { method: 'POST', body: values });
+        message.success('ПО добавлено');
+      }
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={sw ? `ПО: ${sw.name}` : 'Новое ПО'}
+      okText={sw ? 'Сохранить' : 'Добавить'}
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={480}
+      destroyOnClose
+    >
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item
+          name="name"
+          label="Название"
+          rules={[{ required: true, message: 'Введите название' }]}
+        >
+          <Input maxLength={256} />
+        </Form.Item>
+        <Form.Item name="vendor" label="Производитель">
+          <Input maxLength={128} />
+        </Form.Item>
+        <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item name="sw_type" label="Тип" style={{ flex: 1 }}>
+            <Select
+              options={Object.entries(SW_TYPE_LABELS).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+            />
+          </Form.Item>
+          <Form.Item name="version" label="Версия" style={{ flex: 1 }}>
+            <Input maxLength={64} />
+          </Form.Item>
+        </Space>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Страница «Лицензии и ПО» (ТЗ 4.5 / 6.5)
+// ---------------------------------------------------------------------------
+export default function Licenses() {
+  const { canWrite, isAdmin } = useAuth();
+  const [software, setSoftware] = useState([]);
+  const [licenses, setLicenses] = useState([]);
+  const [licTotal, setLicTotal] = useState(0);
+  const [alerts, setAlerts] = useState(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [onlyExpiring, setOnlyExpiring] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [licModal, setLicModal] = useState({ open: false, lic: null });
+  const [swModal, setSwModal] = useState({ open: false, sw: null });
+
+  const loadSoftware = useCallback(() => {
+    api('/api/assets/software?page_size=500')
+      .then((d) => setSoftware(d.items))
+      .catch(() => setSoftware([]));
+  }, []);
+
+  const loadLicenses = useCallback(() => {
+    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (onlyExpiring) params.set('expiring_days', '30');
+    api(`/api/assets/licenses?${params}`)
+      .then((d) => {
+        setLicenses(d.items);
+        setLicTotal(d.total);
+      })
+      .catch((e) => message.error(e.message))
+      .finally(() => setLoading(false));
+  }, [page, pageSize, onlyExpiring]);
+
+  const loadAlerts = useCallback(() => {
+    api('/api/assets/licenses/alerts').then(setAlerts).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadSoftware();
+  }, [loadSoftware]);
+  useEffect(() => {
+    loadLicenses();
+  }, [loadLicenses]);
+  useEffect(() => {
+    loadAlerts();
+  }, [loadAlerts]);
+
+  const swName = (id) => software.find((s) => s.id === id)?.name || `#${id}`;
+
+  const removeLicense = async (id) => {
+    try {
+      await api(`/api/assets/licenses/${id}`, { method: 'DELETE' });
+      message.success('Лицензия удалена');
+      loadLicenses();
+      loadAlerts();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const removeSoftware = async (id) => {
+    try {
+      await api(`/api/assets/software/${id}`, { method: 'DELETE' });
+      message.success('ПО удалено');
+      loadSoftware();
+      loadLicenses();
+      loadAlerts();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const licColumns = [
+    {
+      title: 'ПО',
+      dataIndex: 'software_id',
+      render: (id) => swName(id),
+      filters: software.slice(0, 50).map((s) => ({ text: s.name, value: s.id })),
+      onFilter: (value, row) => row.software_id === value,
+    },
+    {
+      title: 'Договор',
+      dataIndex: 'contract_number',
+      render: (v) => v || '—',
+    },
+    {
+      title: 'Тип',
+      dataIndex: 'license_type',
+      width: 120,
+      render: (v) => <Tag>{LICENSE_TYPE_LABELS[v] || v}</Tag>,
+    },
+    {
+      title: 'Куплено',
+      dataIndex: 'purchase_qty',
+      width: 95,
+      align: 'right',
+    },
+    {
+      title: 'Назначено*',
+      dataIndex: 'assigned',
+      width: 110,
+      align: 'right',
+    },
+    {
+      title: 'Доступно*',
+      dataIndex: 'available',
+      width: 110,
+      align: 'right',
+      render: (v, row) => (
+        <Tooltip title="Доступно = куплено (по ПО) − назначено">
+          <Tag color={v <= 0 ? 'red' : 'green'}>{v}</Tag>
+        </Tooltip>
+      ),
+    },
+    {
+      title: 'Истекает',
+      dataIndex: 'expires_at',
+      width: 160,
+      render: (v) => {
+        if (!v) return <Tag>бессрочно</Tag>;
+        const days = dayjs(v).diff(dayjs(), 'day');
+        const color = days <= 0 ? 'red' : days <= 30 ? 'orange' : 'green';
+        return (
+          <Tag color={color}>
+            {dayjs(v).format('DD.MM.YYYY')}
+            {days <= 30 ? ` (${days > 0 ? days : 'истекла'}${days > 0 ? ' дн.' : ''})` : ''}
+          </Tag>
+        );
+      },
+    },
+    {
+      title: '',
+      key: 'actions',
+      width: 90,
+      render: (_, row) => (
+        <Space size={4}>
+          {canWrite && (
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => setLicModal({ open: true, lic: row })}
+            />
+          )}
+          {isAdmin && (
+            <Popconfirm
+              title="Удалить лицензию?"
+              onConfirm={() => removeLicense(row.id)}
+            >
+              <Button size="small" danger icon={<DeleteOutlined />} />
+            </Popconfirm>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const swColumns = [
+    { title: 'Название', dataIndex: 'name' },
+    { title: 'Производитель', dataIndex: 'vendor', render: (v) => v || '—' },
+    {
+      title: 'Тип',
+      dataIndex: 'sw_type',
+      width: 130,
+      render: (v) => <Tag color={TYPE_TAG[v]}>{SW_TYPE_LABELS[v] || v}</Tag>,
+    },
+    { title: 'Версия', dataIndex: 'version', width: 110, render: (v) => v || '—' },
+    {
+      title: '',
+      key: 'actions',
+      width: 90,
+      render: (_, row) => (
+        <Space size={4}>
+          {canWrite && (
+            <Button
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => setSwModal({ open: true, sw: row })}
+            />
+          )}
+          {isAdmin && (
+            <Popconfirm title="Удалить ПО?" onConfirm={() => removeSoftware(row.id)}>
+              <Button size="small" danger icon={<DeleteOutlined />} />
+            </Popconfirm>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+      {alerts && (alerts.deficit.length > 0 || alerts.expiring.length > 0) && (
+        <Card size="small" title={`Проблемы с лицензиями (горизонт ${alerts.warning_days} дн.)`}>
+          <Space direction="vertical" size={4} style={{ width: '100%' }}>
+            {alerts.deficit.map((d) => (
+              <Alert
+                key={`d${d.license_id}`}
+                type="error"
+                showIcon
+                message={`Дефицит: ${d.software} — нехватка ${d.shortage} мест (куплено ${d.purchased}, назначено ${d.assigned})`}
+              />
+            ))}
+            {alerts.expiring.map((e) => (
+              <Alert
+                key={`e${e.license_id}`}
+                type="warning"
+                showIcon
+                message={`Истекает: ${e.software} — ${dayjs(e.expires_at).format('DD.MM.YYYY')} (осталось ${e.days_left} дн.)`}
+              />
+            ))}
+          </Space>
+        </Card>
+      )}
+
+      <Tabs
+        items={[
+          {
+            key: 'licenses',
+            label: `Лицензии (${licTotal})`,
+            children: (
+              <Card
+                size="small"
+                extra={
+                  <Space>
+                    {canWrite && (
+                      <Button
+                        type="primary"
+                        icon={<PlusOutlined />}
+                        onClick={() => setLicModal({ open: true, lic: null })}
+                      >
+                        Добавить лицензию
+                      </Button>
+                    )}
+                  </Space>
+                }
+              >
+                <Table
+                  size="small"
+                  rowKey="id"
+                  loading={loading}
+                  columns={licColumns}
+                  dataSource={licenses}
+                  scroll={{ x: 900 }}
+                  footer={() => (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      * назначено и доступно считаются по всем лицензиям выбранного ПО
+                    </Typography.Text>
+                  )}
+                  pagination={{
+                    current: page,
+                    pageSize,
+                    total: licTotal,
+                    showSizeChanger: true,
+                    onChange: (p, ps) => {
+                      setPage(p);
+                      setPageSize(ps);
+                    },
+                  }}
+                />
+                <Space style={{ marginTop: 8 }}>
+                  <Button
+                    size="small"
+                    type={onlyExpiring ? 'primary' : 'default'}
+                    onClick={() => {
+                      setOnlyExpiring(!onlyExpiring);
+                      setPage(1);
+                    }}
+                  >
+                    Только истекающие ≤ 30 дн.
+                  </Button>
+                </Space>
+              </Card>
+            ),
+          },
+          {
+            key: 'software',
+            label: `Программное обеспечение (${software.length})`,
+            children: (
+              <Card
+                size="small"
+                extra={
+                  canWrite && (
+                    <Button
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onClick={() => setSwModal({ open: true, sw: null })}
+                    >
+                      Добавить ПО
+                    </Button>
+                  )
+                }
+              >
+                <Table
+                  size="small"
+                  rowKey="id"
+                  columns={swColumns}
+                  dataSource={software}
+                  pagination={{ pageSize: 20, showSizeChanger: true }}
+                />
+              </Card>
+            ),
+          },
+        ]}
+      />
+
+      <LicenseModal
+        open={licModal.open}
+        lic={licModal.lic}
+        software={software}
+        onClose={() => setLicModal({ open: false, lic: null })}
+        onSaved={() => {
+          loadLicenses();
+          loadAlerts();
+        }}
+      />
+      <SoftwareModal
+        open={swModal.open}
+        sw={swModal.sw}
+        onClose={() => setSwModal({ open: false, sw: null })}
+        onSaved={loadSoftware}
+      />
+    </Space>
+  );
+}

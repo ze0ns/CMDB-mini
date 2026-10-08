@@ -1,6 +1,11 @@
 """Панель администрирования: интеграции, журналы синхронизации, уведомления."""
 from __future__ import annotations
 
+import csv
+import io
+from datetime import datetime, timezone
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
@@ -411,3 +416,186 @@ def update_user(uid: int, payload: UserUpdate, db: DbSession, user: CurrentUser)
     db.commit()
     db.refresh(target)
     return target
+
+
+# ---------------------------------------------------------------------------
+# Ручной импорт данных из CSV (ТЗ 6, п.5: «ручной импорт файлов»)
+# ---------------------------------------------------------------------------
+class ImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["ci", "software"]
+    content: str = Field(min_length=1, max_length=5_000_000)
+
+
+def _parse_int(value: str) -> int:
+    return int(float(value.replace(",", ".").strip()))
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "y", "да", "истина")
+
+
+@router.post(
+    "/import",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Импорт КЕ или ПО из CSV",
+)
+def import_csv(payload: ImportIn, db: DbSession, user: CurrentUser):
+    from app.models import (
+        CI,
+        AttributeDef,
+        CIStatus,
+        CIType,
+        Software,
+        SoftwareType,
+    )
+    from app.routers.ci import _validate_attributes
+
+    reader = csv.DictReader(io.StringIO(payload.content.lstrip("\ufeff")))
+    if not reader.fieldnames:
+        raise HTTPException(422, "Пустой CSV: нет строки заголовков")
+
+    processed = created = updated = 0
+    errors: list[str] = []
+
+    if payload.kind == "ci":
+        reserved = {
+            "name", "type_code", "status", "description", "managed_by",
+            "id", "zabbix_host_id",
+        }
+        for idx, row in enumerate(reader, start=2):  # строка 1 — заголовки
+            processed += 1
+            try:
+                name = (row.get("name") or "").strip()
+                if not name:
+                    raise ValueError("пустое поле name")
+                code = (row.get("type_code") or "").strip()
+                if not code:
+                    raise ValueError("пустое поле type_code")
+                ci_type = db.scalar(select(CIType).where(CIType.code == code))
+                if ci_type is None:
+                    raise ValueError(f"неизвестный тип КЕ '{code}'")
+                status_raw = (row.get("status") or "").strip()
+                status = CIStatus(status_raw) if status_raw else None
+
+                defs = {
+                    d.key: d
+                    for d in db.scalars(
+                        select(AttributeDef).where(
+                            AttributeDef.ci_type_id == ci_type.id
+                        )
+                    ).all()
+                }
+                attrs: dict = {}
+                for key, raw in row.items():
+                    key = (key or "").strip()
+                    value = (raw or "").strip()
+                    if not value or key in reserved:
+                        continue
+                    d = defs.get(key)
+                    if d is None:
+                        raise ValueError(
+                            f"неизвестный атрибут '{key}' для типа '{code}'"
+                        )
+                    if d.field_type == "integer":
+                        attrs[key] = _parse_int(value)
+                    elif d.field_type == "boolean":
+                        attrs[key] = _parse_bool(value)
+                    else:
+                        attrs[key] = value
+                if attrs:
+                    _validate_attributes(db, ci_type.id, attrs)
+
+                description = (row.get("description") or "").strip() or None
+                managed_by = (row.get("managed_by") or "").strip() or None
+                existing = db.scalar(
+                    select(CI).where(CI.name == name).limit(1)
+                )
+                if existing is None:
+                    db.add(CI(
+                        name=name,
+                        ci_type_id=ci_type.id,
+                        status=status or CIStatus.PURCHASED,
+                        description=description,
+                        managed_by=managed_by,
+                        attributes=attrs,
+                    ))
+                    created += 1
+                else:
+                    existing.ci_type_id = ci_type.id
+                    if status is not None:
+                        existing.status = status
+                    if description:
+                        existing.description = description
+                    if managed_by:
+                        existing.managed_by = managed_by
+                    if attrs:
+                        existing.attributes = {
+                            **(existing.attributes or {}), **attrs
+                        }
+                    updated += 1
+            except (ValueError, HTTPException) as exc:
+                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                errors.append(f"строка {idx}: {detail}")
+    else:  # software
+        for idx, row in enumerate(reader, start=2):
+            processed += 1
+            try:
+                name = (row.get("name") or "").strip()
+                if not name:
+                    raise ValueError("пустое поле name")
+                sw_raw = (row.get("sw_type") or "").strip() or "application"
+                try:
+                    sw_type = SoftwareType(sw_raw)
+                except ValueError:
+                    raise ValueError("sw_type: допустимо system|application")
+                vendor = (row.get("vendor") or "").strip() or None
+                version = (row.get("version") or "").strip() or None
+                existing = db.scalar(
+                    select(Software).where(Software.name == name).limit(1)
+                )
+                if existing is None:
+                    db.add(Software(
+                        name=name, sw_type=sw_type,
+                        vendor=vendor, version=version,
+                    ))
+                    created += 1
+                else:
+                    existing.sw_type = sw_type
+                    if vendor:
+                        existing.vendor = vendor
+                    if version:
+                        existing.version = version
+                    updated += 1
+            except ValueError as exc:
+                errors.append(f"строка {idx}: {exc}")
+
+    run_status = "success" if not errors or created or updated else "error"
+    summary = f"создано: {created}, обновлено: {updated}, ошибок: {len(errors)}"
+    if errors:
+        summary += " — " + "; ".join(errors[:5])
+    db.add(SyncRun(
+        kind=f"import_{payload.kind}",
+        status=run_status,
+        processed=processed,
+        created=created,
+        updated=updated,
+        message=summary[:2000],
+        finished_at=datetime.now(timezone.utc),
+    ))
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="import", entity_id=None,
+        username=user.username if user else None,
+        new_value={"kind": payload.kind, "created": created,
+                   "updated": updated, "errors": len(errors)},
+    )
+    db.commit()
+    return {
+        "kind": payload.kind,
+        "processed": processed,
+        "created": created,
+        "updated": updated,
+        "errors": errors[:50],
+        "status": run_status,
+    }

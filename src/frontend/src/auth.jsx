@@ -40,10 +40,17 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(
-    () => ({ user, loading, login, logout }),
-    [user, loading, login, logout],
-  );
+  const value = useMemo(() => {
+    const isAdmin = user?.role === 'admin';
+    return {
+      user,
+      loading,
+      login,
+      logout,
+      isAdmin,
+      canWrite: isAdmin || user?.role === 'engineer',
+    };
+  }, [user, loading, login, logout]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

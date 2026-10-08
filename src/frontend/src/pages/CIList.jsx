@@ -1,8 +1,10 @@
-import { SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../auth';
+import CIFormModal from '../components/CIFormModal';
 import { STATUS_META } from '../status';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -10,11 +12,14 @@ const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 export default function CIList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { canWrite } = useAuth();
   const [types, setTypes] = useState([]);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [refresh, setRefresh] = useState(0);
 
   const page = Number(searchParams.get('page')) || 1;
   const pageSize = Number(searchParams.get('page_size')) || 20;
@@ -41,7 +46,7 @@ export default function CIList() {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [page, pageSize, q, type, status]);
+  }, [page, pageSize, q, type, status, refresh]);
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
 
@@ -131,6 +136,13 @@ export default function CIList() {
             Сброс
           </Button>
         </Form.Item>
+        {canWrite && (
+          <Form.Item>
+            <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+              Создать КЕ
+            </Button>
+          </Form.Item>
+        )}
       </Form>
 
       {error && <div style={{ color: '#cf1322', marginBottom: 12 }}>Ошибка: {error}</div>}
@@ -159,6 +171,14 @@ export default function CIList() {
               page_size: String(ps),
             }),
         }}
+      />
+
+      <CIFormModal
+        open={createOpen}
+        ci={null}
+        types={types}
+        onClose={() => setCreateOpen(false)}
+        onSaved={() => setRefresh((r) => r + 1)}
       />
     </>
   );

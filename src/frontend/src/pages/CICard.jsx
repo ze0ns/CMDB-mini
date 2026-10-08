@@ -1,23 +1,48 @@
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  DeleteOutlined,
+  DisconnectOutlined,
+  EditOutlined,
+  PlusOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
+  AutoComplete,
   Button,
   Card,
   Col,
   Descriptions,
   Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
   Row,
+  Select,
   Space,
   Spin,
   Table,
   Tag,
   Typography,
+  message,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../auth';
+import CIFormModal from '../components/CIFormModal';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
+
+const REL_OPTIONS = [
+  'uses',
+  'runs_on',
+  'connected_to',
+  'depends_on',
+  'includes',
+  'hosts',
+  'part_of',
+];
 
 function fmtAttr(value) {
   if (value === null || value === undefined || value === '') return '—';
@@ -25,19 +50,272 @@ function fmtAttr(value) {
   return String(value);
 }
 
+// ---------------------------------------------------------------------------
+// Модалка: создание связи (ТЗ 4.4 — ручное создание связей инженером)
+// ---------------------------------------------------------------------------
+function RelModal({ open, ci, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [options, setOptions] = useState([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      form.resetFields();
+      setOptions([]);
+      form.setFieldsValue({ direction: 'out', rel_type: 'depends_on' });
+    }
+  }, [open, form]);
+
+  const searchCi = async (q) => {
+    if (!q || q.length < 1) {
+      setOptions([]);
+      return;
+    }
+    try {
+      const d = await api(`/api/ci?q=${encodeURIComponent(q)}&page_size=20`);
+      setOptions(
+        d.items
+          .filter((i) => i.id !== ci.id)
+          .map((i) => ({ value: i.id, label: `${i.name} (#${i.id})` })),
+      );
+    } catch {
+      setOptions([]);
+    }
+  };
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      if (values.direction === 'out') {
+        await api(`/api/ci/${ci.id}/relationships`, {
+          method: 'POST',
+          body: { dst_ci_id: values.dst_ci_id, rel_type: values.rel_type },
+        });
+      } else {
+        await api(`/api/ci/${values.dst_ci_id}/relationships`, {
+          method: 'POST',
+          body: { dst_ci_id: ci.id, rel_type: values.rel_type },
+        });
+      }
+      message.success('Связь создана');
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="Новая связь"
+      okText="Создать"
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={520}
+      destroyOnClose
+    >
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item name="direction" label="Направление">
+          <Select
+            options={[
+              { value: 'out', label: `Исходящая: ${ci?.name} → …` },
+              { value: 'in', label: `Входящая: … → ${ci?.name}` },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item
+          name="dst_ci_id"
+          label="Связанная КЕ"
+          rules={[{ required: true, message: 'Выберите КЕ' }]}
+        >
+          <Select
+            showSearch
+            filterOption={false}
+            onSearch={searchCi}
+            options={options}
+            placeholder="Начните вводить имя…"
+            notFoundContent="Введите имя для поиска"
+          />
+        </Form.Item>
+        <Form.Item
+          name="rel_type"
+          label="Тип связи"
+          rules={[{ required: true, message: 'Укажите тип связи' }]}
+        >
+          <AutoComplete options={REL_OPTIONS.map((v) => ({ value: v }))} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Модалка: установка ПО на КЕ (утилизация лицензий, ТЗ 4.5)
+// ---------------------------------------------------------------------------
+function InstallSwModal({ open, ci, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [software, setSoftware] = useState([]);
+  const [licenses, setLicenses] = useState([]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      form.resetFields();
+      setLicenses([]);
+      api('/api/assets/software?page_size=500')
+        .then((d) => setSoftware(d.items))
+        .catch(() => setSoftware([]));
+    }
+  }, [open, form]);
+
+  const loadLicenses = async (swId) => {
+    if (!swId) {
+      setLicenses([]);
+      return;
+    }
+    try {
+      const d = await api(`/api/assets/licenses?software_id=${swId}&page_size=100`);
+      setLicenses(d.items);
+    } catch {
+      setLicenses([]);
+    }
+  };
+
+  const onValuesChange = (changed) => {
+    if ('software_id' in changed) {
+      form.setFieldsValue({ license_id: undefined });
+      loadLicenses(changed.software_id);
+    }
+  };
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      await api(`/api/assets/ci/${ci.id}/software`, {
+        method: 'POST',
+        body: {
+          software_id: values.software_id,
+          license_id: values.license_id ?? null,
+        },
+      });
+      message.success('ПО установлено на КЕ');
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="Установить ПО на КЕ"
+      okText="Установить"
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={520}
+      destroyOnClose
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={onFinish}
+        onValuesChange={onValuesChange}
+      >
+        <Form.Item
+          name="software_id"
+          label="ПО"
+          rules={[{ required: true, message: 'Выберите ПО' }]}
+        >
+          <Select
+            showSearch
+            optionFilterProp="label"
+            options={software.map((s) => ({ value: s.id, label: s.name }))}
+            placeholder="Выберите ПО из справочника"
+          />
+        </Form.Item>
+        <Form.Item name="license_id" label="Лицензия (необязательно)">
+          <Select
+            allowClear
+            options={licenses.map((l) => ({
+              value: l.id,
+              label: `${l.contract_number || `#${l.id}`} — ${l.purchase_qty} мест${
+                l.expires_at ? `, до ${dayjs(l.expires_at).format('DD.MM.YYYY')}` : ''
+              }`,
+            }))}
+            placeholder="Привязать конкретную лицензию"
+          />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Карточка КЕ
+// ---------------------------------------------------------------------------
 export default function CICard() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { canWrite, isAdmin } = useAuth();
   const [ci, setCi] = useState(null);
   const [types, setTypes] = useState([]);
   const [error, setError] = useState(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [relOpen, setRelOpen] = useState(false);
+  const [swOpen, setSwOpen] = useState(false);
+
+  const load = useCallback(() => {
+    api(`/api/ci/${id}`)
+      .then(setCi)
+      .catch((e) => setError(e.message));
+  }, [id]);
 
   useEffect(() => {
     setCi(null);
     setError(null);
-    api(`/api/ci/${id}`).then(setCi).catch((e) => setError(e.message));
+    load();
     api('/api/ci/types').then(setTypes).catch(() => {});
-  }, [id]);
+  }, [id, load]);
+
+  const removeCi = async () => {
+    try {
+      await api(`/api/ci/${id}`, { method: 'DELETE' });
+      message.success('КЕ удалена');
+      navigate('/ci');
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const removeRel = async (relId) => {
+    try {
+      await api(`/api/ci/relationships/${relId}`, { method: 'DELETE' });
+      message.success('Связь удалена');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const removeSw = async (swId) => {
+    try {
+      await api(`/api/assets/ci/${id}/software/${swId}`, { method: 'DELETE' });
+      message.success('ПО снято с КЕ');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
 
   if (error) {
     return (
@@ -52,7 +330,9 @@ export default function CICard() {
 
   const statusMeta = STATUS_META[ci.status] || { label: ci.status, color: 'default' };
   const typeDef = types.find((t) => t.id === ci.ci_type_id);
-  const defs = typeDef ? [...typeDef.attribute_defs].sort((a, b) => a.sort_order - b.sort_order) : [];
+  const defs = typeDef
+    ? [...typeDef.attribute_defs].sort((a, b) => a.sort_order - b.sort_order)
+    : [];
   const definedKeys = new Set(defs.map((d) => d.key));
   const extraAttrs = Object.keys(ci.attributes || {}).filter((k) => !definedKeys.has(k));
 
@@ -72,6 +352,17 @@ export default function CICard() {
         </Link>
       ),
     },
+    {
+      title: '',
+      key: 'actions',
+      width: 60,
+      render: (_, row) =>
+        canWrite && (
+          <Popconfirm title="Удалить связь?" onConfirm={() => removeRel(row.id)}>
+            <Button size="small" danger icon={<DisconnectOutlined />} />
+          </Popconfirm>
+        ),
+    },
   ];
 
   const swColumns = [
@@ -80,7 +371,7 @@ export default function CICard() {
     { title: 'Версия', dataIndex: 'version', width: 110, render: (v) => v || '—' },
     {
       title: 'Лицензия',
-      width: 180,
+      width: 200,
       render: (_, row) => {
         if (!row.license_expires_at) return row.license_id ? <Tag>бессрочная</Tag> : '—';
         const days = dayjs(row.license_expires_at).diff(dayjs(), 'day');
@@ -92,6 +383,17 @@ export default function CICard() {
           </Tag>
         );
       },
+    },
+    {
+      title: '',
+      key: 'actions',
+      width: 70,
+      render: (_, row) =>
+        canWrite && (
+          <Popconfirm title="Снять ПО с КЕ?" onConfirm={() => removeSw(row.software_id)}>
+            <Button size="small" danger icon={<DeleteOutlined />} />
+          </Popconfirm>
+        ),
     },
   ];
 
@@ -114,7 +416,7 @@ export default function CICard() {
     },
     {
       title: 'Состояние',
-      width: 130,
+      width: 150,
       render: (_, row) =>
         row.state === 'ok' ? (
           <Tag color="green">
@@ -155,7 +457,7 @@ export default function CICard() {
 
   return (
     <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-      <Space>
+      <Space wrap>
         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci')}>
           К реестру
         </Button>
@@ -164,6 +466,20 @@ export default function CICard() {
         </Typography.Title>
         <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
         <Tag>{ci.ci_type.name}</Tag>
+        <Space>
+          {canWrite && (
+            <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
+              Редактировать
+            </Button>
+          )}
+          {isAdmin && (
+            <Popconfirm title="Удалить КЕ?" onConfirm={removeCi}>
+              <Button danger icon={<DeleteOutlined />}>
+                Удалить
+              </Button>
+            </Popconfirm>
+          )}
+        </Space>
       </Space>
 
       <Row gutter={[16, 16]}>
@@ -205,7 +521,20 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card title={`Зависимости (${ci.relationships.length})`}>
+          <Card
+            title={`Зависимости (${ci.relationships.length})`}
+            extra={
+              canWrite && (
+                <Button
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => setRelOpen(true)}
+                >
+                  Связь
+                </Button>
+              )
+            }
+          >
             <Table
               size="small"
               rowKey="id"
@@ -218,7 +547,20 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card title={`Программное обеспечение (${ci.software.length})`}>
+          <Card
+            title={`Программное обеспечение (${ci.software.length})`}
+            extra={
+              canWrite && (
+                <Button
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => setSwOpen(true)}
+                >
+                  Установить ПО
+                </Button>
+              )
+            }
+          >
             <Table
               size="small"
               rowKey="software_id"
@@ -256,6 +598,16 @@ export default function CICard() {
           </Card>
         </Col>
       </Row>
+
+      <CIFormModal
+        open={editOpen}
+        ci={ci}
+        types={types}
+        onClose={() => setEditOpen(false)}
+        onSaved={load}
+      />
+      <RelModal open={relOpen} ci={ci} onClose={() => setRelOpen(false)} onSaved={load} />
+      <InstallSwModal open={swOpen} ci={ci} onClose={() => setSwOpen(false)} onSaved={load} />
     </Space>
   );
 }

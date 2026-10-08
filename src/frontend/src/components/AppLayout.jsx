@@ -1,4 +1,15 @@
-import { DashboardOutlined, DatabaseOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  ApartmentOutlined,
+  DashboardOutlined,
+  DatabaseOutlined,
+  HistoryOutlined,
+  SettingOutlined,
+  SyncOutlined,
+  TagsOutlined,
+  TeamOutlined,
+  TrademarkOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
@@ -6,17 +17,40 @@ import { ROLE_COLORS, ROLE_LABELS } from '../status';
 
 const { Sider, Header, Content } = Layout;
 
-const MENU_ITEMS = [
+const MAIN_ITEMS = [
   { key: '/', icon: <DashboardOutlined />, label: 'Дашборд' },
   { key: '/ci', icon: <DatabaseOutlined />, label: 'Реестр КЕ' },
+  { key: '/topology', icon: <ApartmentOutlined />, label: 'Топология' },
+  { key: '/licenses', icon: <TrademarkOutlined />, label: 'Лицензии и ПО' },
+];
+
+const ADMIN_ITEMS = [
+  { key: '/admin/users', icon: <TeamOutlined />, label: 'Пользователи' },
+  { key: '/admin/types', icon: <TagsOutlined />, label: 'Типы и атрибуты' },
+  { key: '/admin/settings', icon: <SettingOutlined />, label: 'Настройки' },
+  { key: '/admin/sync', icon: <SyncOutlined />, label: 'Синхронизация' },
+  { key: '/admin/audit', icon: <HistoryOutlined />, label: 'Журнал аудита' },
 ];
 
 export default function AppLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const selectedKey = location.pathname.startsWith('/ci') ? '/ci' : '/';
+  const items = isAdmin
+    ? [
+        ...MAIN_ITEMS,
+        {
+          key: '__admin__',
+          label: 'Администрирование',
+          type: 'group',
+          children: ADMIN_ITEMS,
+        },
+      ]
+    : MAIN_ITEMS;
+
+  const pathname = location.pathname;
+  const selectedKey = pathname.startsWith('/ci') ? '/ci' : pathname;
 
   const userMenu = {
     items: [{ key: 'logout', label: 'Выйти' }],
@@ -36,7 +70,7 @@ export default function AppLayout() {
           theme="dark"
           mode="inline"
           selectedKeys={[selectedKey]}
-          items={MENU_ITEMS}
+          items={items}
           onClick={({ key }) => navigate(key)}
         />
       </Sider>

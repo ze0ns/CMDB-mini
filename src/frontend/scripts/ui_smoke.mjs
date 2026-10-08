@@ -7,6 +7,8 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 
 const BASE = process.env.UI_BASE || 'http://localhost:3000';
+// UI_VIEWER=1 — прогон от имени хелпдеска (проверка read-only, ТЗ 5)
+const VIEWER = !!process.env.UI_VIEWER;
 
 const errors = [];
 const vc = new VirtualConsole();
@@ -139,6 +141,109 @@ for (const block of [
   if (!text().includes(block)) throw new Error(`блок карточки не отрисован: ${block}`);
 }
 console.log('OK: карточка КЕ — все блоки отрисованы');
+
+// ---------------------------------------------------------------------------
+// Этап 6: CRUD-действия, топология, лицензии, админ-раздел
+// ---------------------------------------------------------------------------
+
+// навигация по URL (pushState + popstate)
+const goto = (path) => {
+  window.history.pushState({}, '', path);
+  window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+};
+
+if (VIEWER) {
+  // ---- режим хелпдеска (читатель): ни кнопок записи, ни админ-раздела ----
+  for (const btn of ['Редактировать', 'Установить ПО', 'Связь']) {
+    if (text().includes(btn))
+      throw new Error(`read-only: кнопка «${btn}» видна хелпдеску в карточке`);
+  }
+  if (text().includes('Администрирование'))
+    throw new Error('read-only: раздел «Администрирование» виден в меню хелпдеска');
+  console.log('OK: карточка КЕ — кнопок записи у хелпдеска нет');
+
+  // /admin/* должен редиректить на дашборд
+  goto('/admin/users');
+  await waitFor(() => text().includes('Всего КЕ'), 'admin redirect');
+  if (text().includes('Создать пользователя'))
+    throw new Error('read-only: страница пользователей открылась хелпдеску');
+  console.log('OK: /admin/* для роли viewer перенаправляет на дашборд');
+
+  // реестр без кнопки создания
+  goto('/ci');
+  await waitFor(() => text().includes('Всего:'), 'viewer CI list');
+  if (text().includes('Создать КЕ'))
+    throw new Error('read-only: кнопка «Создать КЕ» видна хелпдеску');
+  console.log('OK: реестр — создание КЕ скрыто от хелпдеска');
+} else {
+  // ---- режим администратора/инженера: CRUD и админ-раздел ----
+  // 7. действия в карточке (admin/engineer — canWrite)
+for (const btn of ['Редактировать', 'Связь', 'Установить ПО']) {
+  if (!text().includes(btn)) throw new Error(`кнопка «${btn}» отсутствует в карточке (admin)`);
+}
+console.log('OK: карточка КЕ — кнопки действий (редактирование, связи, ПО) на месте');
+
+// 8. топология (ТЗ 4.6: React Flow, ≤1.5 с, легенда)
+goto('/topology');
+await waitFor(() => text().includes('построение:'), 'topology page');
+const graphNodeCount = await waitFor(
+  () => doc.querySelectorAll('.react-flow__node').length,
+  'graph nodes',
+);
+if (!text().includes('клик по узлу')) throw new Error('легенда графа не отрисована');
+if (!/норма ≤ 1500 мс/.test(text())) throw new Error('норматив времени построения не показан');
+console.log(`OK: топология — ${graphNodeCount} узлов, легенда и тайминг отрисованы`);
+
+// 9. «Лицензии и ПО» (ТЗ 4.5/6.5: утилизация, экспирация, CRUD)
+goto('/licenses');
+await waitFor(() => text().includes('Программное обеспечение ('), 'licenses page');
+for (const header of ['Куплено', 'Доступно*', 'Истекает']) {
+  if (!text().includes(header)) throw new Error(`столбец лицензий не отрисован: ${header}`);
+}
+if (!text().includes('Добавить лицензию')) throw new Error('нет кнопки создания лицензии (admin)');
+if (doc.querySelectorAll('.ant-tabs-tab').length < 2) throw new Error('вкладки Лицензии/ПО не отрисованы');
+console.log('OK: лицензии — таблицы, утилизация, вкладки и кнопки CRUD отрисованы');
+
+// 10. админ-раздел в меню (роль admin, ТЗ 5)
+const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(
+  (li) => li.textContent.includes('Администрирование'),
+);
+if (!adminGroup) throw new Error('раздел «Администрирование» не виден в меню admin');
+console.log('OK: меню admin содержит раздел «Администрирование»');
+
+// 11. пользователи
+goto('/admin/users');
+await waitFor(() => text().includes('Создать пользователя'), 'admin users');
+console.log('OK: пользователи — таблица и создание отрисованы');
+
+// 12. конструктор типов/атрибутов (ТЗ 4.2)
+goto('/admin/types');
+await waitFor(() => text().includes('Создать тип КЕ'), 'admin types');
+console.log('OK: типы КЕ и атрибуты — конструктор отрисован');
+
+// 13. настройки интеграций/аутентификации (ТЗ 7.3)
+goto('/admin/settings');
+await waitFor(
+  () => text().includes('Zabbix') && text().includes('Аутентификация') && text().includes('Active Directory'),
+  'admin settings',
+);
+console.log('OK: настройки — Zabbix / AD / Аутентификация отрисованы');
+
+// 14. синхронизация, импорт CSV, уведомления
+goto('/admin/sync');
+await waitFor(
+  () => text().includes('Ручные синхронизации') && text().includes('Ручной импорт данных'),
+  'admin sync',
+);
+if (!text().includes('Журнал синхронизаций')) throw new Error('журнал синхронизаций не отрисован');
+if (!text().includes('Уведомления')) throw new Error('блок уведомлений не отрисован');
+console.log('OK: синхронизация — ручные запуски, импорт CSV, уведомления, журнал');
+
+// 15. журнал аудита
+goto('/admin/audit');
+await waitFor(() => text().includes('Старое → новое'), 'admin audit');
+console.log('OK: журнал аудита — фильтры и таблица отрисованы');
+}
 
 // итог: ни одной ошибки рантайма (кроме шумного «not implemented» jsdom)
 const fatal = errors.filter(

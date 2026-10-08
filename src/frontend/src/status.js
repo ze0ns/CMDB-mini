@@ -32,3 +32,27 @@ export const ROLE_LABELS = {
 };
 
 export const ROLE_COLORS = { admin: 'red', engineer: 'blue', viewer: 'green' };
+
+// Типы КЕ в графе топологии (ТЗ 4.6) — цвет узла по типу
+export const GRAPH_TYPE_META = {
+  business_service: { label: 'Бизнес-сервис', color: '#722ed1' },
+  software: { label: 'ПО', color: '#1677ff' },
+  server: { label: 'Сервер', color: '#13c2c2' },
+  network_device: { label: 'Сетевое устройство', color: '#52c41a' },
+};
+
+export const SW_TYPE_LABELS = { system: 'Системное', application: 'Прикладное' };
+
+export const LICENSE_TYPE_LABELS = {
+  personal: 'Персональная',
+  pool: 'Пул',
+  subscription: 'Подписка',
+};
+
+export const SYNC_STATUS_COLORS = {
+  success: 'green',
+  ok: 'green',
+  error: 'red',
+  started: 'blue',
+  running: 'blue',
+};

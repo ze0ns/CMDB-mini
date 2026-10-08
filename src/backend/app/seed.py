@@ -113,6 +113,59 @@ def seed() -> None:
                 u.password_hash = hash_password(dev_password)
                 print(f"[seed] локальный пароль установлен: {username}")
 
+        # Демо-цепочка для графа топологии (ТЗ 4.6):
+        # Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство
+        from app.models import CI, CIStatus, Relationship
+
+        demo_cis = [
+            ("Заказчикам-ИС", "business_service", "in_service",
+             "Портал оформления заказов для клиентов",
+             {"owner": "ИТ-отдел", "criticality": "high"}, "Иванов И.И."),
+            ("Portal App", "software", "in_service",
+             "Прикладное ПО портала заказов",
+             {"vendor": "Custom", "version": "2.1"}, None),
+        ]
+        for name, code, status, description, attrs, owner in demo_cis:
+            ci = db.scalar(select(CI).where(CI.name == name))
+            if ci is None:
+                db.add(CI(
+                    name=name, ci_type_id=type_ids[code],
+                    status=CIStatus(status), description=description,
+                    managed_by=owner, attributes=attrs,
+                ))
+                db.flush()
+                print(f"[seed] демо-КЕ: {name}")
+
+        def _find_ci(name: str, type_code: str) -> CI | None:
+            stmt = (
+                select(CI).join(CIType)
+                .where(CI.name == name, CIType.code == type_code)
+            )
+            return db.scalar(stmt.order_by(CI.id))
+
+        demo_rels = [
+            ("Заказчикам-ИС", "business_service", "Portal App", "software", "uses"),
+            ("Portal App", "software", "srv-app-01", "server", "runs_on"),
+            ("srv-app-01", "server", "sw-core-01", "network_device", "connected_to"),
+        ]
+        for src_name, src_type, dst_name, dst_type, rel_type in demo_rels:
+            src = _find_ci(src_name, src_type)
+            dst = _find_ci(dst_name, dst_type)
+            if src is None or dst is None:
+                continue
+            exists = db.scalar(
+                select(Relationship).where(
+                    Relationship.src_ci_id == src.id,
+                    Relationship.dst_ci_id == dst.id,
+                    Relationship.rel_type == rel_type,
+                )
+            )
+            if exists is None:
+                db.add(Relationship(
+                    src_ci_id=src.id, dst_ci_id=dst.id, rel_type=rel_type
+                ))
+                print(f"[seed] демо-связь: {src.name} -[{rel_type}]-> {dst.name}")
+
         db.commit()
         print("[seed] готово")
     finally:
