@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑08, commit `b644bbd`)
+## Current Progress (as of 2026‑10‑08, commit `b076024`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -25,6 +25,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `51e9e8e` **Stage 4**: JWT auth, LDAP-bind mode, user management, HTTPS
    - `3c3d89a` HANDOFF: Stage 4
    - `b644bbd` **Stage 5**: frontend SPA (login, dashboard, CI registry/card), `/api/dashboard`, портал через HTTPS
+   - `e94b05a` HANDOFF: восстановлен `TZ_CMDB_Portal.txt` (был пустой, 0 байт — теперь 77 абзацев из docx)
+   - `b076024` **Stage 6**: топология (React Flow+dagre), CRUD КЕ/ПО/лицензий в UI, «Лицензии и ПО», админ-раздел, ролевое меню, CSV-импорт
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv.
@@ -81,9 +83,25 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
   - **UI smoke без браузера**: `src/frontend/scripts/ui_smoke.mjs` (jsdom исполняет бандл, ходит в реальный API): логин → дашборд → реестр → фильтр → карточка — ALL PASSED. Запуск: `cd src/frontend && npm i --no-save jsdom && node scripts/ui_smoke.mjs` (env `UI_BASE`/`UI_USER`/`UI_PASS`).
   - Проверено вживую: `https://localhost/` отдаёт SPA, логин через nginx-прокси, 401 на битый токен, `/ci/1` → index.html (SPA-fallback), редирект 80→443, `/docs` и `/healthz` через HTTPS.
 
+### Этап 6 завершён (2026‑10‑08, коммит `b076024`)
+- **Топология** `src/frontend/src/pages/Topology.jsx` (`/topology`, ТЗ 4.6): React Flow 12 (`@xyflow/react`) + `@dagrejs/dagre` (слойная раскладка TB: Бизнес-сервис → ПО → Сервер → Сетевое устройство), собственный узел `CiNode` (цвет рамки по типу КЕ из `GRAPH_TYPE_META`, точка статуса), рёбра с меткой `rel_type` и стрелками, легенда, бейдж «построение: N мс (норма ≤ 1500 мс)», MiniMap/Controls, клик по узлу → карточка КЕ. В dev: 5 узлов / 3 ребра, 6.5 мс.
+- **CRUD КЕ**: `src/components/CIFormModal.jsx` — создание/редактирование с **динамическими атрибутами** (рендер по `field_type` из конструктора: string/integer/boolean/select, сброс `attributes` при смене типа); кнопки «Создать КЕ» в реестре (canWrite), «Редактировать»/«Удалить» (admin) в карточке; создание связей (модалка: направление входящая/исходящая, поиск КЕ `q`, `rel_type` AutoComplete), удаление связей; установка/снятие ПО на КЕ с привязкой лицензии (утилизация, ТЗ 4.5).
+- **«Лицензии и ПО»** `/licenses` (ТЗ 4.5/6.5): карточка «Проблемы с лицензиями» (дефицит + экспирация ≤30 дн. из `/api/assets/licenses/alerts`), вкладка лицензий (куплено/назначено/доступно, прогресс-цвет, дата окончания с отсчётом дней, фильтр «истекающие ≤30 дн.») + вкладка справочника ПО; CRUD обеих сущностей (создание/правка — engineer+, удаление — admin).
+- **Админ-раздел** `/admin/*` (маршруты обёрнуты `AdminRoute` → редирект на `/` для не-админов):
+  - `Users.jsx` — пользователи: список, создание, PATCH (роль/доступ/пароль; сообщения 422 самоблокировки отображаются);
+  - `CITypes.jsx` — конструктор типов КЕ и атрибутов (ТЗ 4.2): раскрытие строки → таблица атрибутов, CRUD типов/атрибутов (`field_type`, required, sort, значения select через запятую → `options.values`);
+  - `Settings.jsx` — три карточки GET/PUT: Zabbix, AD (server/base_dn/bind/sync_hour/stale_days/page_size), Аутентификация (auth_mode, ldap_*, default_role, allow_dev_header); секреты приходят маскированные `***` и уходят обратно без изменений;
+  - `Sync.jsx` — ручные запуски (Zabbix узлы/аварии, AD), **импорт CSV** (файл читается в браузере → `POST /api/admin/import {kind, content}`), журнал `sync-runs`, уведомления (прочитано/нет);
+  - `Audit.jsx` — журнал аудита: фильтры (action/username/entity_type/entity_id), старое → новое, пагинация.
+- **Backend**: `POST /api/admin/import` в `admin.py` (ТЗ 6.5 «ручной импорт файлов», только ADMIN, без новых зависимостей — CSV в JSON-теле): kind `ci|software`, upsert по name, конверсия типов атрибутов (integer/boolean), `_validate_attributes`, построчные ошибки (`строка N: …`), итог пишется в `sync_run` (`import_ci`/`import_software`) и аудит (`entity_type=import`).
+- **Ролевое разграничение (ТЗ 5)**: `auth.jsx` отдаёт `isAdmin`/`canWrite`; `AppLayout` — группа «Администрирование» (5 пунктов) видна только admin; кнопки записи скрыты у viewer; бэкенд-права — как раньше (`require_role`).
+- **Seed**: демо-цепочка графа (идемпотентно): КЕ «Заказчикам-ИС» (business_service), «Portal App» (software) + связи `uses`/`runs_on`/`connected_to` до srv-app-01/sw-core-01. Из dev-БД удалены мусорные дубли от smoke-тестов (`rbac-test-ci`, дубли `srv-app-01`/`sw-core-01`), авария перенесена на id=3.
+- **UI smoke расширен** (`ui_smoke.mjs`): admin-режим — 14 проверок (карточка-кнопки, топология с узлами React Flow, лицензии/столбцы/вкладки, админ-раздел, 5 админ-страниц); режим `UI_VIEWER=1 UI_USER=helpdesk` — read-only (нет кнопок записи и админ-меню, `/admin/*` → дашборд). **ALL PASSED в обоих режимах**, ноль runtime-ошибок.
+- **Проверено вживую**: `https://localhost` отдаёт новую сборку (бандл `index-DYWvXR3f.js`), граф через HTTPS `nodes:5 edges:3 build_ms:6.54`, 401 без токена, редирект 80→443, импорт CSV (created/updated + построчные ошибки), `npm run build` без ошибок (предупреждение о размере чанка 1.5МБ/491КБ gzip — внутренний портал, не критично).
+
 ### Не сделано (остаток продукта)
-- Frontend-остаток (Этап 6): граф топологии (React Flow/vis.js), панель администратора (пользователи, настройки Zabbix/AD/аутентификации, журнал аудита, sync-runs/уведомления), CRUD КЕ/ПО/лицензий в UI (сейчас read-only), ролевое разграничение меню/кнопок по ролям, страница «Лицензии» с утилизацией.
-- No automated tests (pytest), no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8. Есть ручной smoke: `python -m scripts.smoke_integrations`, `python -m scripts.smoke_auth`, `node scripts/ui_smoke.mjs`.
+- Product-остаток минимален: CSV-импорт и весь UI по ТЗ готовы; опционально — код-сплиттинг бандла (1.5 МБ) и нагрузочный прогон на x5 масштабе (~5000 КЕ).
+- No automated tests (pytest), no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8. Есть ручной smoke: `python -m scripts.smoke_integrations`, `python -m scripts.smoke_auth`, `node scripts/ui_smoke.mjs` (+`UI_VIEWER=1`).
 
 ## What Worked
 - Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
@@ -99,8 +117,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 2. ~~**Core API**~~ — DONE (Stage 2, commit `a844145`).
 3. ~~**Integrations**~~ — DONE (Stage 3, commit `a2304f5`).
 4. ~~**Auth & RBAC (Этап 4)**~~ — DONE: JWT + local пароли + LDAP-bind режим, `require_auth` на всём API, управление пользователями, HTTPS (nginx). См. раздел «Этап 4».
-5. **Frontend-остаток (Этап 6)** – React + Ant Design (готово в Этапе 5: логин, Dashboard, реестр КЕ, карточка): граф топологии (React Flow/vis.js, ≤1.5s), панель администратора (пользователи, настройки интеграций/аутентификации, аудит, sync-runs/уведомления), CRUD КЕ/ПО/лицензий в UI, страница «Лицензии» (утилизация + алерты), ролевое разграничение меню/кнопок. Backend-эндпоинты готовы и задокументированы в Swagger (`/docs`).
-6. ~~**License module**~~ — DONE on backend (Stage 2): utilization + 30-day alerts; остался только UI.
+5. ~~**Frontend-остаток (Этап 6)**~~ — DONE (commit `b076024`): топология (React Flow+dagre), админ-раздел (пользователи, типы/атрибуты, настройки, синхронизация+CSV-импорт, аудит), CRUD КЕ/ПО/лицензий, «Лицензии и ПО», ролевое меню. См. раздел «Этап 6».
+6. ~~**License module**~~ — DONE (backend Stage 2 + UI Stage 6).
 7. **Testing (Этап 7)** – pytest + FastAPI TestClient; injection points уже есть (`client=`/`conn=` в интеграциях, `security.ldap_authenticate` подменяется в smoke_auth); E2E.
 8. **CI/CD + deploy (Этап 8)** – GitHub Actions/GitLab CI, замена self-signed сертификата на внутренний CA, ежедневные бэкапы PostgreSQL (30 дней), мониторинг (Prometheus/Grafana).
 
@@ -117,9 +135,12 @@ curl http://localhost:8010/healthz    # {"status":"ok","db":"ok"}
 curl -k https://localhost/healthz     # HTTPS через nginx
 # UI smoke (портал должен быть собран и запущен: docker compose up -d --build frontend)
 cd src/frontend && npm i --no-save jsdom && node scripts/ui_smoke.mjs && cd -
+UI_VIEWER=1 UI_USER=helpdesk node scripts/ui_smoke.mjs   # режим read-only (хелпдеск)
 ```
-Портал (Этап 5): `https://localhost` (self-signed → принять предупреждение) или dev `http://localhost:3000` —
-логин `admin` / `cmdb-dev-pass`. SPA ходит в API по относительным путям `/api/...` (прокси nginx),
+Портал (Этапы 5–6): `https://localhost` (self-signed → принять предупреждение) или dev `http://localhost:3000` —
+логин `admin` / `cmdb-dev-pass` (инженер `engineer`, читатель `helpdesk`). Страницы: Дашборд, Реестр КЕ,
+Топология, Лицензии и ПО; для admin — «Администрирование» (пользователи, типы/атрибуты, настройки,
+синхронизация+CSV-импорт, аудит). SPA ходит в API по относительным путям `/api/...` (прокси nginx),
 CORS не участвует.
 
 Аутентификация (Этап 4):
@@ -133,6 +154,15 @@ curl -H "Authorization: Bearer $TOK" http://localhost:8010/api/auth/me
 RBAC в dev: Bearer-токен (прод-путь) **или** заголовок `X-Username: admin|engineer|helpdesk`,
 пока в настройках аутентификации `allow_dev_header=true` (по умолчанию; выключается через
 `PUT /api/admin/integrations/auth`). Без токена/заголовка API возвращает 401.
+
+CSV-импорт (Этап 6, только admin; UI: Администрирование → Синхронизация):
+```bash
+curl -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+  --data-binary "$(python3 -c "import json;print(json.dumps({'kind':'ci','content':open('data.csv').read()}))")" \
+  http://localhost:8010/api/admin/import
+# CSV-заголовки КЕ: name,type_code,status,description,managed_by + атрибуты (ip,os,...)
+# CSV-заголовки ПО: name,vendor,sw_type,version; upsert по name, ошибки построчно
+```
 Полезно: `docker compose logs backend | tail -50` — там traceback'и ошибок.
 
 ## Key decisions already made
@@ -148,7 +178,7 @@ RBAC в dev: Bearer-токен (прод-путь) **или** заголовок
 - `/srv/cmdb/HANDOFF.md` – this handoff document.
 - `/srv/cmdb/TZ_CMDB_Portal.txt` – extracted requirements (read this, not the docx).
 - `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, Dockerfile, requirements).
-- `/srv/cmdb/src/frontend/` – SPA (React+AntD): `src/pages/` (Login, Dashboard, CIList, CICard), `src/components/AppLayout.jsx`, `Dockerfile` (multi-stage→nginx), `nginx.conf` (SPA+прокси), `scripts/ui_smoke.mjs`.
+- `/srv/cmdb/src/frontend/` – SPA (React+AntD): `src/pages/` (Login, Dashboard, CIList, CICard, Topology, Licenses, admin/{Users,CITypes,Settings,Sync,Audit}), `src/components/` (AppLayout, CIFormModal), `Dockerfile` (multi-stage→nginx), `nginx.conf` (SPA+прокси), `scripts/ui_smoke.mjs` (env `UI_VIEWER=1` — режим хелпдеска).
 - `/srv/cmdb/docker-compose.yml` – backend + nginx (TLS 80/443) + frontend (3000) + postgres.
 
 ## Contact & Escalation
