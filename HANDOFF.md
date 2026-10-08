@@ -5,47 +5,64 @@ Build an internal web portal (CMDB) that provides:
 - Centralized inventory of IT assets (servers, network devices, workstations, software, licenses).
 - Automatic synchronization with Zabbix and Active Directory.
 - Role‑based UI/UX with dashboards, topologies, and audit logs.
-- Deployment-ready stack: FastAPI + PostgreSQL backend, React+Ant Design frontend.
+- Deployment-ready stack: FastAPI + PostgreSQL backend, React/Ant Design (or simple http-server) frontend.
+
+Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
 ## Current Progress (as of 2026‑10‑08)
-1. **Requirements Analysis** – Full TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into plain text.
-2. **High‑level Plan** – Detailed, phased implementation plan created (kick‑off → design → backend → frontend → testing → deployment → monitoring).
-3. **Stakeholder Alignment** – User confirmed the plan and gave a green light to proceed.
+
+### Done
+1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
+2. **Implementation Plan** – Detailed phased plan created and confirmed by user (kick‑off → design → backend → frontend → testing → deployment → monitoring). Tasks, owners, estimates were provided in conversation.
+3. **Git repository initialized** at `/srv/cmdb` (branch `main`, commits `6a1164e` "Initial project scaffolding", `79c2eb6` "Adjust Dockerfiles and frontend package"). Git identity set locally: `ci@example.com` / `CI Bot`. Branch tracks `origin/main` (1 commit ahead at last check — verify push status).
+4. **Project scaffolding created:**
+   - `docker-compose.yml` – services: `backend` (port 8000), `frontend` (port 3000), `db` (postgres:16-alpine, user/pass/db: `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
+   - `src/backend/Dockerfile` – python:3.12-slim, installs `requirements.txt`, runs `uvicorn app.main:app --host 0.0.0.0 --port 8000`.
+   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, psycopg2-binary, pydantic, pyzabbix, ldap3, python-dotenv.
+   - `src/backend/app/__init__.py`, `src/backend/app/main.py` – minimal FastAPI app with `GET /healthz`.
+   - `src/backend/app/db.py` – SQLAlchemy engine/session, `DATABASE_URL` from env (default matches docker-compose), `Base`, `get_db()` FastAPI dependency.
+   - `src/frontend/Dockerfile` – node:20-alpine.
+   - `src/frontend/package.json` – currently just `npm start` → `npx http-server -p 3000 ./public` (devDependency `http-server`). NOTE: `public/` directory does NOT exist yet — create it before building frontend container.
+   - Empty dirs: `db/`, `infra/` (placeholders for migrations/infra config).
+
+### Not done yet (the actual product)
+- No ORM models, no Alembic migrations (`db/` empty).
+- No API endpoints beyond `/healthz`.
+- No Zabbix/AD sync code, no audit trail, no auth.
+- No frontend pages (Dashboard, CI list, CI card, topology, admin panel).
+- No tests, no CI/CD pipeline files (`.github/workflows` absent).
 
 ## What Worked
-- Extraction of docx content using a lightweight Python script (`zipfile` + `xml.etree`).
-- Generation of a structured plan with tasks, owners, estimates, and dependencies.
+- Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
+- FastAPI + SQLAlchemy + docker-compose skeleton builds the foundation for all backend tasks.
 
-## What Didn’t Work (or Needs Attention)
-- No external tools like `pandoc` or `docx2txt`; the custom script sufficed but may need improvement for larger docs.
-- No version control history yet – will initialize a Git repo soon.
+## What Didn’t Work (don’t repeat)
+- `pandoc`, `docx2txt` unavailable — use the Python zip/xml approach for docx.
+- Don't assume npm/node tooling is preinstalled globally — frontend Dockerfile uses node image.
+- Read tool rejects binary files (docx); always extract via script.
 
-## Next Steps for the Development Team
-1. **Repository Setup**
-   - Initialize git repository if not already.
-   - Create `dev` and `main` branches, set up protected rules.
-2. **CI/CD Pipeline**
-   - Configure Dockerfiles for backend & frontend.
-   - Set up GitHub Actions (or GitLab CI) for linting, tests, build, and deployment.
-3. **Database Schema Design**
-   - Draft SQL/ORM models for `ci`, `software`, `license`, `relationship`, etc.
-   - Create Alembic migrations.
-4. **Backend API Development** (FastAPI)
-   - CRUD endpoints per plan.
-   - Integration modules: Zabbix sync, AD sync, audit trail.
-5. **Frontend Development** (React + Ant Design)
-   - Dashboard, CI list, card view, topology visualizer.
-6. **Security & Authentication**
-   - LDAP/OAuth2 integration with AD.
-7. **Testing** – Unit, integration, E2E per task table.
-8. **Deployment** – Docker Compose or Helm charts for staging/production.
-9. **Monitoring & Logging** – Prometheus + Grafana, ELK/Loki.
+## Next Steps (in order)
+1. **Database models & migrations** – define ORM models (`ci`, `ci_type`, `attribute_def`, `software`, `license`, `ci_software`, `relationship`, `audit_log`, `user`/`role`) in `src/backend/app/models.py`; init Alembic in `db/` (or `src/backend/alembic/`); first migration.
+2. **Core API** – CRUD for CI/Software/License with filters + pagination (<0.5s), audit-log middleware.
+3. **Integrations** – `sync_zabbix` (pyzabbix; initial import of hosts/groups, scheduled 2–4h, trigger status → «Авария»), `sync_ad` (ldap3; nightly OU scan, pwdLastSet > 90 days → status «Архив»).
+4. **Auth & RBAC** – AD/LDAP authentication, 3 roles (Admin, Engineer, Helpdesk) via FastAPI dependencies.
+5. **Frontend** – React + Ant Design (or Vite): Dashboard, CI table with filters, CI card, topology graph (React Flow/vis.js, ≤1.5s), admin panel. Create `src/frontend/public/` first.
+6. **License module** – utilization formula: Available = Purchased − assigned CI count; 30-day expiry warnings on dashboard.
+7. **Testing** – pytest + FastAPI TestClient; sync tests with mocked Zabbix/AD; E2E.
+8. **CI/CD + deploy** – GitHub Actions/GitLab CI, HTTPS, daily PostgreSQL backups (30 days), monitoring (Prometheus/Grafana).
+
+## Key decisions already made
+- Stack: FastAPI + SQLAlchemy + PostgreSQL 16; frontend TBD (plan says React/Vue + Ant Design; current skeleton is placeholder http-server).
+- Docker Compose for local/staging (2 vCPU / 4 GB RAM target).
+- Language of UI/docs: Russian (per TЗ).
+- Scope: internal IT-department-only portal; graph only for critical chain Бизнес-сервис → ПО → Сервер → Сетевое устройство (no graph for PCs).
 
 ## File Locations (for future agents)
 - `/srv/cmdb/HANDOFF.md` – this handoff document.
-- `/srv/cmdb/src/backend/...` – backend code.
-- `/srv/cmdb/src/frontend/...` – frontend code.
-- `/srv/cmdb/docker-compose.yml`, `Dockerfile` – deployment.
+- `/srv/cmdb/TZ_CMDB_Portal.txt` – extracted requirements (read this, not the docx).
+- `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, Dockerfile, requirements).
+- `/srv/cmdb/src/frontend/` – frontend (placeholder package.json + Dockerfile).
+- `/srv/cmdb/docker-compose.yml` – backend + frontend + postgres.
 
 ## Contact & Escalation
 - Lead Architect: [Name]
