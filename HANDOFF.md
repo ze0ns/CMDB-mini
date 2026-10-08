@@ -44,8 +44,16 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **Smoke-тест пройден**: фильтры по IP/OS/статусу/типу, поиск `q`, связи (409 на дубликат), утилизация 10−1=9, алерты (expiring=1), аудит create/update/mapping/delete, RBAC (аноним/чтение/запись/удаление), граф 2 nodes/1 edge. Перформанс: список ~21 мс, граф ~19 мс (ТЗ: 0.5с / 1.5с).
 - **Исправленные по ходу ошибки**: `Query(default=...)` в `Annotated` запрещён → дефолты в сигнатурах; `require_role` должен возвращать `Depends(...)`; `astext` не работает с generic JSON → JSONB; `src_ci_id` в схеме связи должна быть optional (приходит из пути).
 
+### Этап 3 завершён (2026‑10‑08, коммит `a2304f5`)
+- **Zabbix** (`app/integrations/zabbix.py`): `sync_hosts` — импорт hosts/групп, маппинг Host Name→имя, Interfaces→ip/dns, Inventory→serial/os, отключённые узлы (status=1) → не импортируются/архив; `sync_alarms` — триггеры `value=1` c priority≥4 (High/Disaster) → таблица `alarm`, разрешённые → `state=ok`+`resolved_at`. Обе функции принимают `client=` для подмены в тестах.
+- **AD** (`app/integrations/ad.py`): `sync_workstations` — paged_search по `(objectClass=computer)`, маппинг sAMAccountName (срез `$`)→имя, operatingSystem→attributes.os, description, managedBy (resolve DN→displayName), dNSHostName→dns; `pwdLastSet` (FILETIME 1601) старше `stale_days`(90) → статус `ARCHIVE` + `Notification` (дедупликация за сутки).
+- **Планировщик** (`app/integrations/scheduler.py`): APScheduler (UTC), задачи перестраиваются из настроек при PUT (`reload_scheduler`): hosts — interval `sync_interval_hours`, alarms — interval `alarm_poll_seconds`, AD — cron в `sync_hour`. Запуск в lifespan FastAPI, останов при shutdown.
+- **Панель администрирования** (`app/routers/admin.py`, префикс `/api/admin`): GET/PUT настроек Zabbix и AD (секреты маскируются `***` при чтении, PUT с `***` не затирает хранимое значение), ручные запуски `POST .../sync` и `.../alarms`, `GET /sync-runs` (журнал), `GET /notifications`, `POST /notifications/{id}/read`. Изменения настроек пишутся в audit_log.
+- **Миграция** `f7f343809865`: таблицы `integration_setting` (key/value JSONB), `sync_run`, `notification`.
+- **Smoke-тест** (`python -m scripts.smoke_integrations`, фейковые Zabbix/LDAP клиенты): импорт 2/3 узлов (отключённый пропущен), повторный запуск без дублей, только High попадает в аварии, привязка к CI, resolve→OK, ПК 120дн→Архив+уведомление, дедупликация уведомлений, 7 записей sync_run — ALL PASSED.
+- **Проверено вживую**: настройки GET/PUT, маскировка токена/пароля, 403 для не-админа, ручной запуск при недоступном Zabbix → error корректно логируется в sync_run (не роняет API), планировщик добавляет/удаляет jobs при enabled.
+
 ### Не сделано (остаток продукта)
-- No integration with Zabbix/AD yet (Этап 3).
 - Auth is a stub: `X-Username` header only, no real AD/LDAP login (Этап 4).
 - No frontend pages (Dashboard, CI list, CI card, topology, admin panel) — Этап 6.
 - No automated tests, no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8.
@@ -62,7 +70,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 ## Next Steps (in order)
 1. ~~**Database models & migrations**~~ — DONE (Stage 1, commit `8c5e509`).
 2. ~~**Core API**~~ — DONE (Stage 2, commit `a844145`).
-3. **Integrations** – `sync_zabbix` (pyzabbix; initial import of hosts/groups, scheduled 2–4h, trigger status → «Авария»), `sync_ad` (ldap3; nightly OU scan, pwdLastSet > 90 days → status «Архив»).
+3. ~~**Integrations**~~ — DONE (Stage 3, commit `a2304f5`).
 4. **Auth & RBAC** – AD/LDAP authentication, 3 roles (Admin, Engineer, Helpdesk) via FastAPI dependencies.
 5. **Frontend** – React + Ant Design (or Vite): Dashboard, CI table with filters, CI card, topology graph (React Flow/vis.js, ≤1.5s), admin panel. Create `src/frontend/public/` first.
 6. **License module** – utilization formula: Available = Purchased − assigned CI count; 30-day expiry warnings on dashboard.
