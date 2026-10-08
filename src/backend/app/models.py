@@ -1,0 +1,344 @@
+"""SQLAlchemy models for CMDB Portal."""
+from __future__ import annotations
+
+import enum
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+class CIStatus(str, enum.Enum):
+    """Жизненный цикл КЕ."""
+
+    PURCHASED = "purchased"        # Закуплено
+    DEPLOYMENT = "deployment"      # Внедрение
+    IN_SERVICE = "in_service"      # В эксплуатации
+    REPAIR = "repair"              # В ремонте
+    ARCHIVE = "archive"            # Архив
+
+
+class Role(str, enum.Enum):
+    ADMIN = "admin"        # Администратор
+    ENGINEER = "engineer"  # Инженер ИТ (редактор)
+    VIEWER = "viewer"      # Дежурный инженер / хелпдеск (читатель)
+
+
+class LicenseType(str, enum.Enum):
+    PERSONAL = "personal"  # персональная
+    POOL = "pool"          # пул
+    SUBSCRIPTION = "subscription"  # подписка
+
+
+class SoftwareType(str, enum.Enum):
+    SYSTEM = "system"      # системное
+    APPLICATION = "application"  # прикладное
+
+
+class AlarmSeverity(str, enum.Enum):
+    DISASTER = "disaster"
+    HIGH = "high"
+    AVERAGE = "average"
+    WARNING = "warning"
+    INFO = "info"
+
+
+class AlarmState(str, enum.Enum):
+    PROBLEM = "problem"
+    OK = "ok"
+
+
+class AuditAction(str, enum.Enum):
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
+    MAPPING = "mapping"
+
+
+# ---------------------------------------------------------------------------
+# Справочники и модель данных
+# ---------------------------------------------------------------------------
+class CIType(Base):
+    __tablename__ = "ci_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+
+    attribute_defs: Mapped[list[AttributeDef]] = relationship(
+        back_populates="ci_type", cascade="all, delete-orphan"
+    )
+    cis: Mapped[list[CI]] = relationship(back_populates="ci_type")
+
+
+class AttributeDef(Base):
+    """Конструктор атрибутов: атрибутивный состав типов КЕ."""
+
+    __tablename__ = "attribute_def"
+    __table_args__ = (UniqueConstraint("ci_type_id", "key", name="uq_attr_type_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ci_type_id: Mapped[int] = mapped_column(
+        ForeignKey("ci_type.id", ondelete="CASCADE"), nullable=False
+    )
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    field_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="string"
+    )  # string | integer | boolean | date | select | json
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    options: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # для select
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    ci_type: Mapped[CIType] = relationship(back_populates="attribute_defs")
+
+
+class CI(Base):
+    """Конфигурационная единица."""
+
+    __tablename__ = "ci"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    ci_type_id: Mapped[int] = mapped_column(
+        ForeignKey("ci_type.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    status: Mapped[CIStatus] = mapped_column(
+        Enum(CIStatus, name="ci_status", native_enum=True),
+        nullable=False,
+        default=CIStatus.PURCHASED,
+        index=True,
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Гибкие атрибуты (IP, серийный номер, ОС, …) — значения из AttributeDef
+    attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Внешние идентификаторы для интеграций
+    zabbix_host_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
+    # Для рабочих станций: привязка к сотруднику (managedBy из AD)
+    managed_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    ci_type: Mapped[CIType] = relationship(back_populates="cis")
+    relationships_out: Mapped[list[Relationship]] = relationship(
+        foreign_keys="Relationship.src_ci_id",
+        back_populates="src_ci",
+        cascade="all, delete-orphan",
+    )
+    relationships_in: Mapped[list[Relationship]] = relationship(
+        foreign_keys="Relationship.dst_ci_id",
+        back_populates="dst_ci",
+        cascade="all, delete-orphan",
+    )
+    software_links: Mapped[list[CISoftware]] = relationship(
+        back_populates="ci", cascade="all, delete-orphan"
+    )
+    alarms: Mapped[list[Alarm]] = relationship(back_populates="ci")
+
+
+class Relationship(Base):
+    """Связь между КЕ (многие-ко-многим)."""
+
+    __tablename__ = "relationship"
+    __table_args__ = (
+        UniqueConstraint(
+            "src_ci_id", "dst_ci_id", "rel_type", name="uq_relationship"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    src_ci_id: Mapped[int] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    dst_ci_id: Mapped[int] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # например: runs_on, depends_on, hosts, connects_to, provides
+    rel_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    src_ci: Mapped[CI] = relationship(
+        foreign_keys=[src_ci_id], back_populates="relationships_out"
+    )
+    dst_ci: Mapped[CI] = relationship(
+        foreign_keys=[dst_ci_id], back_populates="relationships_in"
+    )
+
+
+# ---------------------------------------------------------------------------
+# ПО и лицензии
+# ---------------------------------------------------------------------------
+class Software(Base):
+    __tablename__ = "software"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    vendor: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    sw_type: Mapped[SoftwareType] = mapped_column(
+        Enum(SoftwareType, name="software_type", native_enum=True),
+        nullable=False,
+        default=SoftwareType.APPLICATION,
+    )
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    licenses: Mapped[list[License]] = relationship(
+        back_populates="software", cascade="all, delete-orphan"
+    )
+
+
+class License(Base):
+    __tablename__ = "license"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    software_id: Mapped[int] = mapped_column(
+        ForeignKey("software.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    contract_number: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    license_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_type: Mapped[LicenseType] = mapped_column(
+        Enum(LicenseType, name="license_type", native_enum=True),
+        nullable=False,
+        default=LicenseType.PERSONAL,
+    )
+    purchase_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    purchased_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    software: Mapped[Software] = relationship(back_populates="licenses")
+
+
+class CISoftware(Base):
+    """Назначение ПО на КЕ (для расчёта утилизации лицензий)."""
+
+    __tablename__ = "ci_software"
+    __table_args__ = (UniqueConstraint("ci_id", "software_id", name="uq_ci_software"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ci_id: Mapped[int] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    software_id: Mapped[int] = mapped_column(
+        ForeignKey("software.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    license_id: Mapped[int | None] = mapped_column(
+        ForeignKey("license.id", ondelete="SET NULL"), nullable=True
+    )
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    ci: Mapped[CI] = relationship(back_populates="software_links")
+    software: Mapped[Software] = relationship()
+    license: Mapped[License | None] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# Аварии (кэш триггеров Zabbix) и пользователи, аудит
+# ---------------------------------------------------------------------------
+class Alarm(Base):
+    __tablename__ = "alarm"
+    __table_args__ = (UniqueConstraint("zabbix_trigger_id", name="uq_alarm_trigger"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    zabbix_trigger_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ci_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    severity: Mapped[AlarmSeverity] = mapped_column(
+        Enum(AlarmSeverity, name="alarm_severity", native_enum=True), nullable=False
+    )
+    state: Mapped[AlarmState] = mapped_column(
+        Enum(AlarmState, name="alarm_state", native_enum=True),
+        nullable=False,
+        default=AlarmState.PROBLEM,
+    )
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    ci: Mapped[CI | None] = relationship(back_populates="alarms")
+
+
+class User(Base):
+    __tablename__ = "user"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    full_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    role: Mapped[Role] = mapped_column(
+        Enum(Role, name="user_role", native_enum=True),
+        nullable=False,
+        default=Role.VIEWER,
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class AuditLog(Base):
+    """Журнал изменений (Audit Trail). Физическое удаление запрещено."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    username: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    action: Mapped[AuditAction] = mapped_column(
+        Enum(AuditAction, name="audit_action", native_enum=True), nullable=False
+    )
+    entity_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    field_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )

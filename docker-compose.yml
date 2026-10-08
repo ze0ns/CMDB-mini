@@ -1,12 +1,14 @@
-version: "3.8"
 services:
   backend:
     build:
       context: ./src/backend
+    # host port 8000 is taken by another local service; use 8010 for now
     ports:
-      - "8000:8000"
+      - "8010:8000"
     environment:
       - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
+    volumes:
+      - ./src/backend:/app
     depends_on:
       - db
   frontend:
@@ -15,7 +17,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - VITE_BACKEND_URL=http://localhost:8000
+      - VITE_BACKEND_URL=http://localhost:8010
     depends_on:
       - backend
   db:
