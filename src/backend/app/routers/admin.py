@@ -14,9 +14,10 @@ from app.models import (
     Notification,
     Role,
     SyncRun,
+    User,
 )
 from app.schemas import Page
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/admin", tags=["admin-integrations"])
 
@@ -44,6 +45,41 @@ class ADSettings(BaseModel):
     sync_hour: int = 3
     stale_days: int = 90
     page_size: int = 500
+
+
+class AuthSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auth_mode: str = "local"          # local | ldap
+    ldap_server: str = ""
+    ldap_port: int = 636
+    ldap_use_ssl: bool = True
+    ldap_base_dn: str = ""
+    ldap_user_filter: str = ""
+    ldap_bind_dn: str = ""
+    ldap_bind_password: str = ""
+    default_role: str = "viewer"
+    allow_dev_header: bool = True
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.@-]+$")
+    full_name: str | None = Field(default=None, max_length=256)
+    email: str | None = Field(default=None, max_length=256)
+    role: Role = Role.VIEWER
+    password: str = Field(min_length=8, max_length=256)
+
+
+class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str | None = Field(default=None, max_length=256)
+    email: str | None = Field(default=None, max_length=256)
+    role: Role | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=256)
 
 
 class SyncRunOut(BaseModel):
@@ -227,3 +263,151 @@ def mark_notification_read(nid: int, db: DbSession, user: CurrentUser):
     n.is_read = True
     db.commit()
     return {"id": nid, "is_read": True}
+
+
+# ---------------------------------------------------------------------------
+# Аутентификация (ТЗ 7.3)
+# ---------------------------------------------------------------------------
+@router.get("/integrations/auth", summary="Настройки аутентификации")
+def get_auth_settings_endpoint(db: DbSession):
+    from app.security import get_auth_settings
+
+    settings = get_auth_settings(db)
+    if settings.get("ldap_bind_password"):
+        settings["ldap_bind_password"] = "***"
+    return settings
+
+
+@router.put(
+    "/integrations/auth",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить настройки аутентификации",
+)
+def put_auth_settings(payload: AuthSettingsIn, db: DbSession, user: CurrentUser):
+    if payload.auth_mode not in ("local", "ldap"):
+        raise HTTPException(422, "auth_mode: local | ldap")
+    row = db.get(IntegrationSetting, "auth")
+    value = payload.model_dump()
+    if value.get("ldap_bind_password") == "***":
+        value["ldap_bind_password"] = (
+            (row.value or {}).get("ldap_bind_password", "") if row else ""
+        )
+    if row is None:
+        row = IntegrationSetting(key="auth", value=value)
+        db.add(row)
+    else:
+        row.value = value
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username if user else None,
+        field_name="auth",
+        new_value={k: ("***" if k == "ldap_bind_password" else v)
+                   for k, v in value.items()},
+    )
+    db.commit()
+    from app.security import get_auth_settings
+
+    settings = get_auth_settings(db)
+    if settings.get("ldap_bind_password"):
+        settings["ldap_bind_password"] = "***"
+    return settings
+
+
+# ---------------------------------------------------------------------------
+# Управление пользователями (ТЗ п.5: Администратор)
+# ---------------------------------------------------------------------------
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    full_name: str | None
+    email: str | None
+    role: Role
+    auth_source: str
+    is_active: bool
+    created_at: object
+    last_login_at: object | None
+
+
+@router.get(
+    "/users",
+    response_model=list[UserOut],
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Список пользователей",
+)
+def list_users(db: DbSession):
+    return db.scalars(select(User).order_by(User.username)).all()
+
+
+@router.post(
+    "/users",
+    response_model=UserOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Создать локального пользователя",
+)
+def create_user(payload: UserCreate, db: DbSession, user: CurrentUser):
+    from app.security import hash_password
+
+    if db.scalar(select(User).where(User.username == payload.username)):
+        raise HTTPException(409, "Пользователь уже существует")
+    u = User(
+        username=payload.username,
+        full_name=payload.full_name,
+        email=payload.email,
+        role=payload.role,
+        password_hash=hash_password(payload.password),
+        auth_source="local",
+    )
+    db.add(u)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="user", entity_id=u.id,
+        username=user.username if user else None,
+        new_value={"username": u.username, "role": u.role.value},
+    )
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+@router.patch(
+    "/users/{uid}",
+    response_model=UserOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Изменить пользователя (роль, доступ, пароль)",
+)
+def update_user(uid: int, payload: UserUpdate, db: DbSession, user: CurrentUser):
+    from app.security import hash_password
+
+    target = db.get(User, uid)
+    if target is None:
+        raise HTTPException(404, "Пользователь не найден")
+    # защита от самоблокировки: админ не может снять себя роль/доступ
+    if user and target.id == user.id and (
+        (payload.role is not None and payload.role != target.role)
+        or payload.is_active is False
+    ):
+        raise HTTPException(422, "Нельзя изменить свою роль или отключить себя")
+
+    data = payload.model_dump(exclude_unset=True)
+    password = data.pop("password", None)
+    for key, value in data.items():
+        setattr(target, key, value)
+    if password:
+        target.password_hash = hash_password(password)
+        if target.auth_source != "local":
+            target.auth_source = "local"
+
+    db.flush()
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="user", entity_id=target.id,
+        username=user.username if user else None,
+        field_name="profile",
+        new_value={k: v for k, v in data.items()}
+        | ({"password": "changed"} if password else {}),
+    )
+    db.commit()
+    db.refresh(target)
+    return target

@@ -7,10 +7,24 @@ services:
       - "8010:8000"
     environment:
       - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
+      # dev-секрет JWT; в проде задать через .env (см. .env.example), >= 32 байт
+      - AUTH_SECRET=${AUTH_SECRET:-dev-secret-change-me-0123456789abcdef}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,https://localhost}
     volumes:
       - ./src/backend:/app
     depends_on:
       - db
+  # TLS-терминатор (ТЗ 7.3: HTTPS). Сертификаты: ./infra/gen_cert.sh
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/cmdb.conf:/etc/nginx/conf.d/cmdb.conf:ro
+      - ./infra/certs:/etc/nginx/certs:ro
+    depends_on:
+      - backend
   frontend:
     build:
       context: ./src/frontend

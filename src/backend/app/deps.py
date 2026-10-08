@@ -1,4 +1,4 @@
-"""Общие зависимости FastAPI."""
+"""Общие зависимости FastAPI (аутентификация — Этап 4, ТЗ 7.3)."""
 from __future__ import annotations
 
 from typing import Annotated
@@ -14,27 +14,64 @@ DbSession = Annotated[Session, Depends(get_db)]
 
 def get_current_user(
     db: DbSession,
-    x_username: Annotated[str | None, Header()] = "anonymous",
+    authorization: Annotated[str | None, Header()] = None,
+    x_username: Annotated[str | None, Header()] = None,
 ) -> User | None:
-    """Заглушка до этапа аутентификации (Этап 4).
+    """Извлечь пользователя из Bearer-JWT.
 
-    Пока пользователь определяется по заголовку X-Username; если пользователя
-    нет в БД — создаётся «read-only» аноним. Этап 4 заменит это на AD/LDAP.
+    Fallback: заголовок X-Username допускается только если в настройках
+    аутентификации включён allow_dev_header (dev; в проде выключить).
     """
-    if not x_username or x_username == "anonymous":
-        return None
-    user = db.query(User).filter(User.username == x_username).first()
-    return user
+    if authorization and authorization.lower().startswith("bearer "):
+        from app.security import decode_token
+
+        payload = decode_token(authorization[7:].strip())
+        if payload is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Недействительный или просроченный токен",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user = db.get(User, payload.get("uid"))
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="Пользователь недоступен")
+        return user
+
+    # dev-заглушка (Этапы 1–3); выключается allow_dev_header=False
+    if x_username:
+        from app.security import get_auth_settings
+
+        if get_auth_settings(db).get("allow_dev_header"):
+            return db.query(User).filter(User.username == x_username).first()
+
+    return None
 
 
 CurrentUser = Annotated[User | None, Depends(get_current_user)]
+
+
+def require_auth(user: CurrentUser) -> User:
+    """Любая аутентификация обязательна (для эндпоинтов, требующих вход)."""
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Требуется аутентификация",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
 
 
 def require_role(*roles: Role):
     """Фабрика зависимости: доступ только к указанным ролям."""
 
     def checker(user: CurrentUser) -> User:
-        if user is None or user.role not in roles:
+        if user is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Требуется аутентификация",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if user.role not in roles:
             raise HTTPException(status_code=403, detail="Недостаточно прав")
         return user
 

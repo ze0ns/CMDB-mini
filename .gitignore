@@ -12,6 +12,7 @@ dist/
 # Env / secrets
 .env
 .env.local
+infra/certs/
 
 # IDE / OS
 .idea/

@@ -96,10 +96,22 @@ def seed() -> None:
                     db.add(AttributeDef(ci_type_id=type_ids[code], **a))
                     print(f"[seed] атрибут {code}.{a['key']}")
 
+        # Локальные пароли для dev-входа (ТЗ 7.3: прод-вход через AD/LDAP).
+        # Переопределяется env SEED_USER_PASSWORD.
+        import os
+
+        from app.security import hash_password
+
+        dev_password = os.environ.get("SEED_USER_PASSWORD", "cmdb-dev-pass")
         for username, full_name, role in DEFAULT_USERS:
-            if db.scalar(select(User).where(User.username == username)) is None:
-                db.add(User(username=username, full_name=full_name, role=role))
+            u = db.scalar(select(User).where(User.username == username))
+            if u is None:
+                u = User(username=username, full_name=full_name, role=role)
+                db.add(u)
                 print(f"[seed] пользователь: {username} ({role.value})")
+            if u.password_hash is None:
+                u.password_hash = hash_password(dev_password)
+                print(f"[seed] локальный пароль установлен: {username}")
 
         db.commit()
         print("[seed] готово")

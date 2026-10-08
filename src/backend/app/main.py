@@ -1,12 +1,15 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.routers import admin, assets, audit, ci
+from app.deps import require_auth
+from app.routers import admin, assets, audit, auth, ci
 
 logging.basicConfig(level=logging.INFO)
 
@@ -23,15 +26,27 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="CMDB Portal API",
-    version="0.2.0",
+    version="0.3.0",
     description="API веб-портала управления CMDB (ТЗ CMDB Portal)",
     lifespan=lifespan,
 )
 
-app.include_router(ci.router)
-app.include_router(assets.router)
-app.include_router(audit.router)
-app.include_router(admin.router)
+# CORS: фронт на другом порту (ТЗ — браузерный доступ)
+_origins = os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in _origins if o.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ТЗ 7.3: весь API требует аутентификации (логин открыт; /healthz и docs — нет)
+app.include_router(ci.router, dependencies=[Depends(require_auth)])
+app.include_router(assets.router, dependencies=[Depends(require_auth)])
+app.include_router(audit.router, dependencies=[Depends(require_auth)])
+app.include_router(admin.router, dependencies=[Depends(require_auth)])
+app.include_router(auth.router)  # login открыт; me/change-password сами требуют вход
 
 
 @app.get("/healthz", summary="Health check")

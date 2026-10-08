@@ -69,6 +69,8 @@ class AuditAction(str, enum.Enum):
     UPDATE = "update"
     DELETE = "delete"
     MAPPING = "mapping"
+    LOGIN = "login"              # успешная аутентификация
+    LOGIN_FAILED = "login_failed"  # неудачная попытка входа
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +315,12 @@ class User(Base):
         Enum(Role, name="user_role", native_enum=True),
         nullable=False,
         default=Role.VIEWER,
+    )
+    # локальный пароль (pbkdf2); None -> вход только через AD/LDAP
+    password_hash: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # откуда учётка: local | ldap
+    auth_source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local"
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(

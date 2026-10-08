@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑08, commit `9152958`)
+## Current Progress (as of 2026‑10‑08, commit `TBD-stage4`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -21,9 +21,11 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `8c5e509` **Stage 1**: ORM models, Alembic, initial migration
    - `a844145` **Stage 2**: Core API — CRUD, filters, audit, RBAC, graph, licenses
    - `a2304f5` **Stage 3**: Zabbix/AD integrations, scheduler, admin panel APIs
-4. **Infra baseline** (все три этапа уже используют это):
-   - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
-   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, python-dotenv.
+   - `db51f54` HANDOFF: run/verify guide
+   - Stage 4 (this session): auth & RBAC, HTTPS (see «Этап 4» below)
+4. **Infra baseline**:
+   - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
+   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv.
    - `src/frontend/` – placeholder http-server (`public/` dir does NOT exist yet — create before building frontend container).
 
 ### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
@@ -54,10 +56,22 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **Smoke-тест** (`python -m scripts.smoke_integrations`, фейковые Zabbix/LDAP клиенты): импорт 2/3 узлов (отключённый пропущен), повторный запуск без дублей, только High попадает в аварии, привязка к CI, resolve→OK, ПК 120дн→Архив+уведомление, дедупликация уведомлений, 7 записей sync_run — ALL PASSED.
 - **Проверено вживую**: настройки GET/PUT, маскировка токена/пароля, 403 для не-админа, ручной запуск при недоступном Zabbix → error корректно логируется в sync_run (не роняет API), планировщик добавляет/удаляет jobs при enabled.
 
+### Этап 4 завершён (2026‑10‑08)
+- **`app/security.py`**: pbkdf2_sha256 (390k итераций, солт, constant-time compare, dummy-хеш против timing); JWT HS256 (TTL 12ч, секрет из `AUTH_SECRET`, в dev — fallback из compose); настройки аутентификации в `integration_setting['auth']`; `authenticate(db, user, pass)` — режимы `local`/`ldap`, LDAP search-then-bind через подменяемую `ldap_authenticate` (тесты подставляют фейк), автосоздание LDAP-пользователей с `default_role`, синхронизация профиля из AD, `AuthUnavailable` (503) при недоступном LDAP vs `AuthError` (401); аудит LOGIN/LOGIN_FAILED (включая неудачные попытки).
+- **`app/routers/auth.py`**: `POST /api/auth/login` (200/401/503), `GET /api/auth/me`, `POST /api/auth/change-password` (только local-учётки, 400 для LDAP).
+- **`app/deps.py`**: `get_current_user` теперь из Bearer-JWT (401 при невалидном/просрочшем); `X-Username` остался dev-fallback'ом и **выключается** настройкой `allow_dev_header=false`; `require_auth` (401 без входа); `require_role` — 401 без входа, 403 без прав.
+- **`main.py`**: все роутеры (кроме auth/login) включены с `dependencies=[Depends(require_auth)]` — весь API требует входа (ТЗ 7.3); CORS middleware (`CORS_ORIGINS`, дефолт localhost:3000).
+- **Управление пользователями** (`/api/admin/users`, только ADMIN): список, создание (409 дубль), PATCH (роль/доступ/пароль; **защита от самоблокировки** — нельзя снять свою роль/доступ, 422), всё в аудите.
+- **Настройки аутентификации** `GET/PUT /api/admin/integrations/auth` (auth_mode, ldap_*, default_role, allow_dev_header; пароль bind маскируется `***`).
+- **HTTPS** (ТЗ 7.3): сервис `nginx` в compose, порты 80 (301→HTTPS) и 443; конфиг `infra/nginx/cmdb.conf` (TLS1.2/1.3, X-Frame-Options, proxy → backend:8000); сертификаты — `./infra/gen_cert.sh` (self-signed, в `.gitignore`: `infra/certs/`); dev-порт 8010 оставлен для отладки.
+- **Миграция** `682ba3e5bd62`: `user.password_hash`, `user.auth_source` (server_default `local`), enum `audit_action` += LOGIN/LOGIN_FAILED. ВАЖНО: SQLAlchemy Enum хранит **имена** членов (`LOGIN`), не значения (`login`) — при добавлении значений enum в миграции использовать верхний регистр; `ALTER TYPE ... ADD VALUE` в psql нужно выполнять отдельными командами (в одной транзакции — «unsafe use of new value»).
+- **Seed**: устанавливает локальные пароли admin/engineer/helpdesk (`SEED_USER_PASSWORD`, дефолт `cmdb-dev-pass`).
+- **Smoke-тест** `python -m scripts.smoke_auth` — ALL PASSED: хеши, JWT (подделка/просрочка), local вход, аудит, LDAP через фейк (автосоздание, без дублей, 401/503, отключённый аккаунт).
+- **Проверено вживую**: RBAC-матрица через Bearer (201/403/401), 401 на анонимное чтение API, dev `X-Username` работает пока `allow_dev_header=true`, самоблокировка 422, смена пароля, HTTPS-логин через `https://localhost`, редирект 80→443.
+
 ### Не сделано (остаток продукта)
-- Auth is a stub: `X-Username` header only, no real AD/LDAP login (Этап 4).
 - No frontend pages (Dashboard, CI list, CI card, topology, admin panel) — Этап 6. NOTE: модуль лицензий (утилизация + алерты) уже готов на бэкенде (`/api/assets/...`), из плана Этапа 6 остаётся только UI.
-- No automated tests (pytest), no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8. Есть ручной smoke: `python -m scripts.smoke_integrations`.
+- No automated tests (pytest), no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8. Есть ручной smoke: `python -m scripts.smoke_integrations`, `python -m scripts.smoke_auth`.
 
 ## What Worked
 - Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
@@ -72,22 +86,35 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 1. ~~**Database models & migrations**~~ — DONE (Stage 1, commit `8c5e509`).
 2. ~~**Core API**~~ — DONE (Stage 2, commit `a844145`).
 3. ~~**Integrations**~~ — DONE (Stage 3, commit `a2304f5`).
-4. **Auth & RBAC (Этап 4)** – AD/LDAP аутентификация (ldap3 bind), JWT-сессии, заменить заглушку `X-Username` в `app/deps.py::get_current_user`; 3 роли (Admin, Engineer, Helpdesk) уже есть в `models.Role` и проверяются через `require_role(...)`.
-5. **Frontend (Этап 6)** – React + Ant Design (Vite): Dashboard, CI table with filters, CI card, topology graph (React Flow/vis.js, ≤1.5s), admin panel. Create `src/frontend/public/` first. Backend endpoints готовы и задокументированы в Swagger (`/docs`).
+4. ~~**Auth & RBAC (Этап 4)**~~ — DONE: JWT + local пароли + LDAP-bind режим, `require_auth` на всём API, управление пользователями, HTTPS (nginx). См. раздел «Этап 4».
+5. **Frontend (Этап 5/6)** – React + Ant Design (Vite): логин-страница (POST `/api/auth/login`, хранить Bearer-токен, слать `Authorization: Bearer`), Dashboard, CI table with filters, CI card, topology graph (React Flow/vis.js, ≤1.5s), admin panel (пользователи, настройки интеграций/аутентификации). Create `src/frontend/public/` first. Backend endpoints готовы и задокументированы в Swagger (`/docs`).
 6. ~~**License module**~~ — DONE on backend (Stage 2): utilization + 30-day alerts; остался только UI.
-7. **Testing (Этап 7)** – pytest + FastAPI TestClient; sync tests already have injection points (`client=`/`conn=` in integrations); E2E.
-8. **CI/CD + deploy (Этап 8)** – GitHub Actions/GitLab CI, HTTPS, daily PostgreSQL backups (30 days), monitoring (Prometheus/Grafana).
+7. **Testing (Этап 7)** – pytest + FastAPI TestClient; injection points уже есть (`client=`/`conn=` в интеграциях, `security.ldap_authenticate` подменяется в smoke_auth); E2E.
+8. **CI/CD + deploy (Этап 8)** – GitHub Actions/GitLab CI, замена self-signed сертификата на внутренний CA, ежедневные бэкапы PostgreSQL (30 дней), мониторинг (Prometheus/Grafana).
 
 ## How to run & verify (для следующего агента)
 ```bash
 cd /srv/cmdb
-docker compose up -d --build          # backend: http://localhost:8010 (docs: /docs)
+./infra/gen_cert.sh                   # self-signed TLS-сертификаты (один раз, в infra/certs/)
+docker compose up -d --build          # backend: http://localhost:8010, HTTPS: https://localhost
 docker compose run --rm backend alembic upgrade head   # миграции
-docker compose run --rm backend python -m app.seed     # типы/атрибуты/пользователи (идемпотентно)
+docker compose run --rm backend python -m app.seed     # типы/атрибуты/пользователи+пароли (идемпотентно)
 docker compose run --rm backend python -m scripts.smoke_integrations  # smoke интеграций
+docker compose run --rm backend python -m scripts.smoke_auth          # smoke аутентификации
 curl http://localhost:8010/healthz    # {"status":"ok","db":"ok"}
+curl -k https://localhost/healthz     # HTTPS через nginx
 ```
-RBAC в dev: передавай заголовок `X-Username: admin|engineer|helpdesk`.
+Аутентификация (Этап 4):
+```bash
+# логин (dev-пароли: cmdb-dev-pass для admin/engineer/helpdesk, см. seed)
+TOK=$(curl -s -X POST -H 'Content-Type: application/json' \
+  http://localhost:8010/api/auth/login \
+  -d '{"username":"admin","password":"cmdb-dev-pass"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
+curl -H "Authorization: Bearer $TOK" http://localhost:8010/api/auth/me
+```
+RBAC в dev: Bearer-токен (прод-путь) **или** заголовок `X-Username: admin|engineer|helpdesk`,
+пока в настройках аутентификации `allow_dev_header=true` (по умолчанию; выключается через
+`PUT /api/admin/integrations/auth`). Без токена/заголовка API возвращает 401.
 Полезно: `docker compose logs backend | tail -50` — там traceback'и ошибок.
 
 ## Key decisions already made

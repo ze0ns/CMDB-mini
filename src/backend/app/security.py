@@ -1,0 +1,284 @@
+"""Аутентификация и безопасность (ТЗ 7.3).
+
+- Локальные пароли: pbkdf2_hmac (salt + итерации), хранение в user.password_hash.
+- Сессии: JWT (HS256) с TTL; секрет берётся из AUTH_SECRET (env) или
+  генерируется случайно при старте (dev).
+- AD/LDAP: режим auth_mode = 'ldap' -> bind от имени пользователя
+  (search-then-bind: сначала ищем DN по sAMAccountName/uid, затем пробуем
+  bind с введённым паролем). Режим 'local' -> проверка локального хеша.
+- Заглушка X-Username остаётся только при allow_dev_header=True (dev).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import time
+from typing import Any, Callable
+
+from app.models import Role, User
+
+# ---------------------------------------------------------------------------
+# Пароли
+# ---------------------------------------------------------------------------
+_PBKDF2_ITERATIONS = 390_000
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), bytes.fromhex(salt), _PBKDF2_ITERATIONS
+    ).hex()
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${digest}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    """Проверка пароля против сохранённого хеша. None -> всегда False."""
+    if not stored:
+        return False
+    try:
+        algo, iterations, salt, digest = stored.split("$")
+        if algo != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), bytes.fromhex(salt), int(iterations)
+        ).hex()
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(candidate, digest)
+
+
+# фиктивный хеш: проверка несуществующего пользователя занимает столько же
+# времени, что и реальная (защита от перебора имён через timing)
+_DUMMY_HASH = hash_password(secrets.token_hex(8))
+
+
+# ---------------------------------------------------------------------------
+# JWT
+# ---------------------------------------------------------------------------
+TOKEN_TTL_SECONDS = 12 * 3600  # рабочая смена; продлится повторным логином
+
+_secret = os.environ.get("AUTH_SECRET") or secrets.token_hex(32)
+
+
+def get_secret() -> str:
+    return _secret
+
+
+def issue_token(user: User) -> str:
+    import jwt
+
+    now = int(time.time())
+    payload = {
+        "sub": user.username,
+        "uid": user.id,
+        "role": user.role.value,
+        "iat": now,
+        "exp": now + TOKEN_TTL_SECONDS,
+    }
+    return jwt.encode(payload, _secret, algorithm="HS256")
+
+
+def decode_token(token: str) -> dict[str, Any] | None:
+    """Возвращает payload или None при любой ошибке (просрочка, подпись...)."""
+    import jwt
+
+    try:
+        return jwt.decode(token, _secret, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Настройки аутентификации (хранятся в integration_setting, ключ 'auth')
+# ---------------------------------------------------------------------------
+DEFAULT_AUTH_SETTINGS: dict[str, Any] = {
+    "auth_mode": "local",        # local | ldap
+    "ldap_server": "",           # хост, напр. dc01.corp.local
+    "ldap_port": 636,
+    "ldap_use_ssl": True,
+    "ldap_base_dn": "",          # DC=corp,DC=local
+    "ldap_user_filter": "",      # пусто -> (sAMAccountName={username})
+    "ldap_bind_dn": "",          # служебный аккаунт для поиска (опц.)
+    "ldap_bind_password": "",
+    "default_role": "viewer",    # роль новых LDAP-пользователей
+    "allow_dev_header": True,    # X-Username заглушка (выключить в проде)
+}
+
+
+def get_auth_settings(db) -> dict[str, Any]:
+    from app.models import IntegrationSetting
+
+    row = db.get(IntegrationSetting, "auth")
+    merged = dict(DEFAULT_AUTH_SETTINGS)
+    if row and row.value:
+        merged.update(row.value)
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# LDAP
+# ---------------------------------------------------------------------------
+class LDAPError(Exception):
+    """Ошибка сервера LDAP (не «неверный пароль»)."""
+
+
+def _default_ldap_authenticate(
+    settings: dict[str, Any], username: str, password: str
+) -> dict[str, Any] | None:
+    """Search-then-bind: вернёт профиль (dn, display name, email) или None.
+
+    Поднимает LDAPError при недоступности сервера/ошибке конфигурации.
+    """
+    from ldap3 import ALL, SUBTREE, Connection, Server
+    from ldap3.core.exceptions import LDAPBindError, LDAPException
+
+    server = Server(
+        settings["ldap_server"],
+        port=int(settings["ldap_port"]),
+        use_ssl=bool(settings["ldap_use_ssl"]),
+        get_info=ALL,
+        connect_timeout=10,
+    )
+    user_filter = settings["ldap_user_filter"] or "(sAMAccountName={username})"
+    search_filter = user_filter.format(username=username)
+
+    # 1) поиск DN служебным аккаунтом (или анонимно)
+    try:
+        with Connection(
+            server,
+            user=settings["ldap_bind_dn"] or None,
+            password=settings["ldap_bind_password"] or None,
+            receive_timeout=10,
+        ) as conn:
+            if not conn.bind():
+                raise LDAPError(f"bind служебного аккаунта не удался: {conn.result}")
+            ok = conn.search(
+                settings["ldap_base_dn"],
+                search_filter,
+                search_scope=SUBTREE,
+                attributes=["cn", "displayName", "mail", "sAMAccountName"],
+                size_limit=1,
+            )
+            if not ok or not conn.entries:
+                return None
+            entry = conn.entries[0]
+            user_dn = str(entry.entry_dn)
+            profile = {
+                "dn": user_dn,
+                "username": username,
+                "full_name": str(entry.displayName or entry.cn or ""),
+                "email": str(entry.mail or "") or None,
+            }
+    except LDAPException as exc:
+        raise LDAPError(str(exc)) from exc
+
+    # 2) bind от имени пользователя с введённым паролем
+    try:
+        with Connection(server, user=user_dn, password=password, receive_timeout=10) as c:
+            if not c.bind():
+                return None  # неверный пароль
+    except LDAPBindError:
+        return None
+    except LDAPException as exc:
+        raise LDAPError(str(exc)) from exc
+    return profile
+
+
+# подменяется в тестах
+ldap_authenticate: Callable[[dict[str, Any], str, str], dict[str, Any] | None] = (
+    _default_ldap_authenticate
+)
+
+
+# ---------------------------------------------------------------------------
+# Единая точка входа
+# ---------------------------------------------------------------------------
+class AuthError(Exception):
+    """Неверные учётные данные / аккаунт недоступен."""
+
+
+class AuthUnavailable(AuthError):
+    """Идентификационный сервис (LDAP) недоступен — не вина пользователя."""
+
+
+def authenticate(db, username: str, password: str) -> User:
+    """Проверить учётные данные, вернуть пользователя. Бросает AuthError."""
+    from sqlalchemy import select
+
+    settings = get_auth_settings(db)
+    user = db.scalar(select(User).where(User.username == username))
+
+    if settings["auth_mode"] == "ldap":
+        try:
+            profile = ldap_authenticate(settings, username, password)
+        except Exception as exc:  # LDAPError и прочие ошибки сервера
+            raise AuthUnavailable(f"LDAP недоступен: {exc}") from exc
+        if profile is None:
+            _audit_login(db, username, ok=False)
+            raise AuthError("Неверный логин или пароль")
+        if user is None:
+            try:
+                role = Role(settings["default_role"])
+            except ValueError:
+                role = Role.VIEWER
+            user = User(
+                username=username,
+                full_name=profile.get("full_name") or None,
+                email=profile.get("email"),
+                role=role,
+                auth_source="ldap",
+            )
+            db.add(user)
+            db.flush()
+        elif not user.is_active:
+            _audit_login(db, username, ok=False)
+            raise AuthError("Учётная запись отключена")
+        else:
+            # синхронизация профиля из AD
+            if profile.get("full_name"):
+                user.full_name = profile["full_name"]
+            if profile.get("email"):
+                user.email = profile["email"]
+            if user.auth_source != "ldap":
+                user.auth_source = "ldap"
+    else:  # local
+        if user is None:
+            verify_password(password, _DUMMY_HASH)  # выравнивание времени ответа
+            _audit_login(db, username, ok=False)
+            raise AuthError("Неверный логин или пароль")
+        if not verify_password(password, user.password_hash):
+            _audit_login(db, username, ok=False)
+            raise AuthError("Неверный логин или пароль")
+        if not user.is_active:
+            _audit_login(db, username, ok=False)
+            raise AuthError("Учётная запись отключена")
+
+    user.last_login_at = _now_utc()
+    _audit_login(db, username, ok=True, user_id=user.id)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def _now_utc():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)
+
+
+def _audit_login(db, username: str, *, ok: bool, user_id: int | None = None) -> None:
+    """Неудачные попытки входа тоже пишутся в audit (ТЗ 4.7)."""
+    from app.audit import log_action
+    from app.models import AuditAction
+
+    log_action(
+        db,
+        action=AuditAction.LOGIN if ok else AuditAction.LOGIN_FAILED,
+        entity_type="user",
+        entity_id=user_id,
+        username=username,
+        new_value="success" if ok else "failed",
+        commit=True,
+    )
