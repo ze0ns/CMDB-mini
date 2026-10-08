@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import require_auth
-from app.routers import admin, assets, audit, auth, ci
+from app.routers import admin, assets, audit, auth, ci, dashboard
 
 logging.basicConfig(level=logging.INFO)
 
@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="CMDB Portal API",
-    version="0.3.0",
+    version="0.4.0",
     description="API веб-портала управления CMDB (ТЗ CMDB Portal)",
     lifespan=lifespan,
 )
@@ -46,6 +46,7 @@ app.include_router(ci.router, dependencies=[Depends(require_auth)])
 app.include_router(assets.router, dependencies=[Depends(require_auth)])
 app.include_router(audit.router, dependencies=[Depends(require_auth)])
 app.include_router(admin.router, dependencies=[Depends(require_auth)])
+app.include_router(dashboard.router, dependencies=[Depends(require_auth)])
 app.include_router(auth.router)  # login открыт; me/change-password сами требуют вход
 
 

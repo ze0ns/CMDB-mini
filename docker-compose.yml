@@ -17,6 +17,8 @@ services:
   # TLS-терминатор (ТЗ 7.3: HTTPS). Сертификаты: ./infra/gen_cert.sh
   nginx:
     image: nginx:1.27-alpine
+    # убираем стоковый default.conf (конфликтует по server_name на :80)
+    command: ["sh", "-c", "rm -f /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
     ports:
       - "80:80"
       - "443:443"
@@ -25,13 +27,12 @@ services:
       - ./infra/certs:/etc/nginx/certs:ro
     depends_on:
       - backend
+      - frontend
   frontend:
     build:
       context: ./src/frontend
     ports:
       - "3000:3000"
-    environment:
-      - VITE_BACKEND_URL=http://localhost:8010
     depends_on:
       - backend
   db:
