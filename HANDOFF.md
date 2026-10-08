@@ -32,11 +32,23 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **Исправления**: `psycopg2-binary` → `psycopg[binary]` (SQLAlchemy 2.1 по умолчанию требует psycopg3); в compose добавлен bind-mount `./src/backend:/app` (иначе миграции из `docker compose run` терялись); порт backend изменён на **8010:8000** (8000 занят чужим сервисом `/srv/notes_ai_service`); убран устаревший `version:` из compose; добавлен `.gitignore`.
 - **Проверено**: `docker compose up -d` → `GET http://localhost:8010/healthz` возвращает `{"status":"ok"}`.
 
+### Этап 2 завершён (2026‑10‑08, коммит `a844145`)
+- **Core API** (`src/backend/app/routers/`):
+  - `ci.py` — `GET/POST /api/ci` (фильтры q/type/status/os/ip + пагинация), `GET/PATCH/DELETE /api/ci/{id}` (карточка: связи, ПО+лицензии, аварии, история), `GET /api/ci/types` (типы с атрибутами), CRUD типов/атрибутов (только админ), `POST/DELETE` связей, `GET /api/ci/graph` (граф топологии, `build_ms` в ответе).
+  - `assets.py` — CRUD ПО и лицензий, назначение ПО на КЕ, утилизация (`available = purchased − assigned`), `GET /api/assets/licenses/alerts` (дефицит + истекающие ≤30 дней).
+  - `audit.py` — `GET /api/audit` с фильтрами; эндпоинтов удаления НЕТ (ТЗ 4.7).
+- **Аудит** (`app/audit.py`): `log_action` + `log_model_changes` (старое/новое значение по каждому полю). Важно: история собирается **до** `flush()` (после flush SQLAlchemy очищает историю — это уже учтено во всех update-эндпоинтах).
+- **RBAC-заглушка** (`app/deps.py`): пользователь по заголовку `X-Username` (из таблицы `user`), `require_role(...)` → 403. Полная AD-аутентификация — Этап 4.
+- **Seed** (`python -m app.seed`, идемпотентен): 6 типов КЕ, 21 атрибут, пользователи admin/engineer/helpdesk.
+- **Миграция** `fe4600f16d05`: `ci.attributes` и `attribute_def.options` → JSONB (нужен для оператора `->>` в фильтрах).
+- **Smoke-тест пройден**: фильтры по IP/OS/статусу/типу, поиск `q`, связи (409 на дубликат), утилизация 10−1=9, алерты (expiring=1), аудит create/update/mapping/delete, RBAC (аноним/чтение/запись/удаление), граф 2 nodes/1 edge. Перформанс: список ~21 мс, граф ~19 мс (ТЗ: 0.5с / 1.5с).
+- **Исправленные по ходу ошибки**: `Query(default=...)` в `Annotated` запрещён → дефолты в сигнатурах; `require_role` должен возвращать `Depends(...)`; `astext` не работает с generic JSON → JSONB; `src_ci_id` в схеме связи должна быть optional (приходит из пути).
+
 ### Не сделано (остаток продукта)
-- No API endpoints beyond `/healthz`.
-- No Zabbix/AD sync code, no audit trail, no auth.
-- No frontend pages (Dashboard, CI list, CI card, topology, admin panel).
-- No tests, no CI/CD pipeline files (`.github/workflows` absent).
+- No integration with Zabbix/AD yet (Этап 3).
+- Auth is a stub: `X-Username` header only, no real AD/LDAP login (Этап 4).
+- No frontend pages (Dashboard, CI list, CI card, topology, admin panel) — Этап 6.
+- No automated tests, no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8.
 
 ## What Worked
 - Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
@@ -49,7 +61,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ## Next Steps (in order)
 1. ~~**Database models & migrations**~~ — DONE (Stage 1, commit `8c5e509`).
-2. **Core API** – CRUD for CI/Software/License with filters + pagination (<0.5s), audit-log middleware.
+2. ~~**Core API**~~ — DONE (Stage 2, commit `a844145`).
 3. **Integrations** – `sync_zabbix` (pyzabbix; initial import of hosts/groups, scheduled 2–4h, trigger status → «Авария»), `sync_ad` (ldap3; nightly OU scan, pwdLastSet > 90 days → status «Архив»).
 4. **Auth & RBAC** – AD/LDAP authentication, 3 roles (Admin, Engineer, Helpdesk) via FastAPI dependencies.
 5. **Frontend** – React + Ant Design (or Vite): Dashboard, CI table with filters, CI card, topology graph (React Flow/vis.js, ≤1.5s), admin panel. Create `src/frontend/public/` first.
