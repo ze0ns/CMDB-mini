@@ -25,8 +25,14 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `src/frontend/package.json` – currently just `npm start` → `npx http-server -p 3000 ./public` (devDependency `http-server`). NOTE: `public/` directory does NOT exist yet — create it before building frontend container.
    - Empty dirs: `db/`, `infra/` (placeholders for migrations/infra config).
 
-### Not done yet (the actual product)
-- No ORM models, no Alembic migrations (`db/` empty).
+### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
+- **ORM-модели** в `src/backend/app/models.py`: `CIType`, `AttributeDef` (конструктор атрибутов), `CI` (статусы жизненного цикла `purchased/deployment/in_service/repair/archive`, JSONB-атрибуты, `zabbix_host_id`, `managed_by`), `Relationship` (M:N, уникальность src+dst+type), `Software`, `License` (типы personal/pool/subscription, `purchase_qty`, `expires_at`), `CISoftware` (назначение ПО на КЕ для утилизации), `Alarm` (кэш триггеров Zabbix), `User` (роли admin/engineer/viewer), `AuditLog`.
+- **Alembic** настроен (`src/backend/alembic.ini`, `alembic/env.py`, URL из `DATABASE_URL`), первая миграция `3668d578ae99` применена — в БД 11 таблиц + `alembic_version`.
+- **Smoke-тест ORM** прошёл: вставка CI/связи/ПО/лицензии/аудита, расчёт утилизации (10−1=9), очистка.
+- **Исправления**: `psycopg2-binary` → `psycopg[binary]` (SQLAlchemy 2.1 по умолчанию требует psycopg3); в compose добавлен bind-mount `./src/backend:/app` (иначе миграции из `docker compose run` терялись); порт backend изменён на **8010:8000** (8000 занят чужим сервисом `/srv/notes_ai_service`); убран устаревший `version:` из compose; добавлен `.gitignore`.
+- **Проверено**: `docker compose up -d` → `GET http://localhost:8010/healthz` возвращает `{"status":"ok"}`.
+
+### Не сделано (остаток продукта)
 - No API endpoints beyond `/healthz`.
 - No Zabbix/AD sync code, no audit trail, no auth.
 - No frontend pages (Dashboard, CI list, CI card, topology, admin panel).
@@ -42,7 +48,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - Read tool rejects binary files (docx); always extract via script.
 
 ## Next Steps (in order)
-1. **Database models & migrations** – define ORM models (`ci`, `ci_type`, `attribute_def`, `software`, `license`, `ci_software`, `relationship`, `audit_log`, `user`/`role`) in `src/backend/app/models.py`; init Alembic in `db/` (or `src/backend/alembic/`); first migration.
+1. ~~**Database models & migrations**~~ — DONE (Stage 1, commit `8c5e509`).
 2. **Core API** – CRUD for CI/Software/License with filters + pagination (<0.5s), audit-log middleware.
 3. **Integrations** – `sync_zabbix` (pyzabbix; initial import of hosts/groups, scheduled 2–4h, trigger status → «Авария»), `sync_ad` (ldap3; nightly OU scan, pwdLastSet > 90 days → status «Архив»).
 4. **Auth & RBAC** – AD/LDAP authentication, 3 roles (Admin, Engineer, Helpdesk) via FastAPI dependencies.
@@ -52,7 +58,10 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 8. **CI/CD + deploy** – GitHub Actions/GitLab CI, HTTPS, daily PostgreSQL backups (30 days), monitoring (Prometheus/Grafana).
 
 ## Key decisions already made
-- Stack: FastAPI + SQLAlchemy + PostgreSQL 16; frontend TBD (plan says React/Vue + Ant Design; current skeleton is placeholder http-server).
+- Stack: FastAPI + SQLAlchemy 2.1 + PostgreSQL 16 + **psycopg3** (`psycopg[binary]`); Alembic for migrations.
+- Backend URL in dev: **http://localhost:8010** (host port 8000 occupied by unrelated service `/srv/notes_ai_service` — do not kill it).
+- Dev-контейнер backend монтирует `./src/backend:/app` — изменения кода подхватываются без пересборки образа (нужен restart).
+- Frontend: React + Ant Design по плану; текущий скелет — placeholder http-server.
 - Docker Compose for local/staging (2 vCPU / 4 GB RAM target).
 - Language of UI/docs: Russian (per TЗ).
 - Scope: internal IT-department-only portal; graph only for critical chain Бизнес-сервис → ПО → Сервер → Сетевое устройство (no graph for PCs).
