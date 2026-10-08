@@ -6,4 +6,5 @@ psycopg[binary]
 pydantic
 pyzabbix
 ldap3
+apscheduler
 python-dotenv
