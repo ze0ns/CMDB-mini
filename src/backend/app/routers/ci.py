@@ -1,0 +1,535 @@
+"""Реестр КЕ: список с фильтрацией, карточка, CRUD, граф топологии."""
+from __future__ import annotations
+
+import time
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import func, or_, select
+
+from app.audit import log_action, log_model_changes
+from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
+from app.models import (
+    Alarm,
+    AuditAction,
+    AuditLog,
+    CI,
+    CIStatus,
+    CIType,
+    CISoftware,
+    License,
+    Relationship,
+    Role,
+    Software,
+)
+from app.schemas import (
+    AlarmOut,
+    AttributeDefCreate,
+    AttributeDefOut,
+    AttributeDefUpdate,
+    AuditOut,
+    CICreate,
+    CIDetail,
+    CIOut,
+    CIRef,
+    CITypeCreate,
+    CITypeDetail,
+    CITypeOut,
+    CITypeUpdate,
+    CIUpdate,
+    CISoftwareItem,
+    GraphEdge,
+    GraphNode,
+    GraphOut,
+    Page,
+    RelationshipOut,
+)
+
+router = APIRouter(prefix="/api/ci", tags=["ci"])
+
+# Типы КЕ, участвующие в графе топологии (ТЗ 4.6):
+# Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство
+GRAPH_TYPE_CODES = ("business_service", "software", "server", "network_device")
+
+
+# ---------------------------------------------------------------------------
+# Вспомогательные функции
+# ---------------------------------------------------------------------------
+def _get_ci(db: DbSession, ci_id: int) -> CI:
+    ci = db.get(CI, ci_id)
+    if ci is None:
+        raise HTTPException(status_code=404, detail="КЕ не найдена")
+    return ci
+
+
+def _ci_ref(ci: CI) -> CIRef:
+    return CIRef(id=ci.id, name=ci.name, type_code=ci.ci_type.code, status=ci.status)
+
+
+def _validate_attributes(db: DbSession, ci_type_id: int, attributes: dict) -> None:
+    """Проверка атрибутов против AttributeDef (конструктор атрибутов, ТЗ 4.2)."""
+    from app.models import AttributeDef
+
+    defs = db.scalars(
+        select(AttributeDef).where(AttributeDef.ci_type_id == ci_type_id)
+    ).all()
+    if not defs:
+        return
+    known = {d.key: d for d in defs}
+    for key, value in attributes.items():
+        d = known.get(key)
+        if d is None:
+            raise HTTPException(
+                422, f"Неизвестный атрибут '{key}' для этого типа КЕ"
+            )
+        if value is None:
+            continue
+        if d.field_type == "integer" and (
+            not isinstance(value, int) or isinstance(value, bool)
+        ):
+            raise HTTPException(422, f"Атрибут '{key}' должен быть целым числом")
+        if d.field_type == "boolean" and not isinstance(value, bool):
+            raise HTTPException(422, f"Атрибут '{key}' должен быть булевым")
+        if d.field_type == "select":
+            allowed = (d.options or {}).get("values", [])
+            if allowed and value not in allowed:
+                raise HTTPException(422, f"Атрибут '{key}': допустимы {allowed}")
+
+
+# ---------------------------------------------------------------------------
+# Типы КЕ и конструктор атрибутов (ТЗ 4.2)
+# ---------------------------------------------------------------------------
+@router.get("/types", response_model=list[CITypeDetail], summary="Типы КЕ с атрибутами")
+def list_ci_types(db: DbSession):
+    from app.models import AttributeDef
+
+    types = db.scalars(select(CIType).order_by(CIType.id)).all()
+    defs = db.scalars(select(AttributeDef).order_by(AttributeDef.sort_order)).all()
+    by_type: dict[int, list] = {}
+    for d in defs:
+        by_type.setdefault(d.ci_type_id, []).append(d)
+    return [
+        CITypeDetail(
+            id=t.id,
+            code=t.code,
+            name=t.name,
+            attribute_defs=[
+                AttributeDefOut.model_validate(x) for x in by_type.get(t.id, [])
+            ],
+        )
+        for t in types
+    ]
+
+
+@router.post(
+    "/types",
+    response_model=CITypeOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Создать тип КЕ (только админ)",
+)
+def create_ci_type(payload: CITypeCreate, db: DbSession, user: CurrentUser):
+    if db.scalar(select(CIType).where(CIType.code == payload.code)):
+        raise HTTPException(409, "Тип с таким code уже существует")
+    t = CIType(**payload.model_dump())
+    db.add(t)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="ci_type", entity_id=t.id,
+        username=user.username if user else None, new_value=t.code,
+    )
+    db.commit()
+    db.refresh(t)
+    return t
+
+
+@router.patch(
+    "/types/{type_id}",
+    response_model=CITypeOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Изменить тип КЕ",
+)
+def update_ci_type(type_id: int, payload: CITypeUpdate, db: DbSession, user: CurrentUser):
+    t = db.get(CIType, type_id)
+    if t is None:
+        raise HTTPException(404, "Тип не найден")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(t, key, value)
+    log_model_changes(db, t, action=AuditAction.UPDATE,
+                      username=user.username if user else None)
+    db.flush()
+    db.commit()
+    db.refresh(t)
+    return t
+
+
+@router.post(
+    "/types/{type_id}/attributes",
+    response_model=AttributeDefOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Добавить атрибут в тип КЕ (конструктор)",
+)
+def create_attribute_def(
+    type_id: int, payload: AttributeDefCreate, db: DbSession, user: CurrentUser
+):
+    if db.get(CIType, type_id) is None:
+        raise HTTPException(404, "Тип не найден")
+    if payload.field_type not in ("string", "integer", "boolean", "date", "select", "json"):
+        raise HTTPException(422, "Недопустимый field_type")
+    from app.models import AttributeDef
+
+    d = AttributeDef(ci_type_id=type_id, **payload.model_dump())
+    db.add(d)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="attribute_def", entity_id=d.id,
+        username=user.username if user else None, new_value=d.key,
+    )
+    db.commit()
+    db.refresh(d)
+    return d
+
+
+@router.patch(
+    "/attributes/{attr_id}",
+    response_model=AttributeDefOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Изменить атрибут",
+)
+def update_attribute_def(
+    attr_id: int, payload: AttributeDefUpdate, db: DbSession, user: CurrentUser
+):
+    from app.models import AttributeDef
+
+    d = db.get(AttributeDef, attr_id)
+    if d is None:
+        raise HTTPException(404, "Атрибут не найден")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(d, key, value)
+    log_model_changes(db, d, action=AuditAction.UPDATE,
+                      username=user.username if user else None)
+    db.flush()
+    db.commit()
+    db.refresh(d)
+    return d
+
+
+# ---------------------------------------------------------------------------
+# Граф топологии (ТЗ 4.6) — объявляется ДО /{ci_id}, чтобы "graph"
+# не матчился как числовой идентификатор
+# ---------------------------------------------------------------------------
+@router.get("/graph", response_model=GraphOut, summary="Граф зависимостей")
+def get_graph(
+    db: DbSession,
+    types: str | None = Query(
+        default=None,
+        description="CSV кодов типов КЕ (по умолчанию критическая цепочка)",
+    ),
+):
+    started = time.perf_counter()
+    codes = (
+        tuple(t.strip() for t in types.split(",") if t.strip())
+        if types
+        else GRAPH_TYPE_CODES
+    )
+
+    stmt = (
+        select(CI)
+        .join(CIType)
+        .where(CIType.code.in_(codes))
+        .order_by(CI.id)
+    )
+    nodes = db.scalars(stmt).all()
+    node_ids = {c.id for c in nodes}
+
+    # только связи внутри выбранных типов
+    rel_stmt = (
+        select(Relationship)
+        .where(Relationship.src_ci_id.in_(node_ids))
+        .where(Relationship.dst_ci_id.in_(node_ids))
+        .order_by(Relationship.id)
+    ) if node_ids else select(Relationship).where(False)
+    rels = db.scalars(rel_stmt).all()
+
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    return GraphOut(
+        nodes=[
+            GraphNode(
+                id=c.id, label=c.name, type_code=c.ci_type.code, status=c.status
+            )
+            for c in nodes
+        ],
+        edges=[
+            GraphEdge(
+                id=r.id, source=r.src_ci_id, target=r.dst_ci_id, rel_type=r.rel_type
+            )
+            for r in rels
+        ],
+        build_ms=round(elapsed_ms, 2),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Список КЕ: фильтрация + пагинация (<0.5с по ТЗ 7.1)
+# ---------------------------------------------------------------------------
+@router.get("", response_model=Page[CIOut], summary="Реестр КЕ")
+def list_cis(
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+    q: str | None = Query(default=None, description="Поиск по имени/описанию/IP/OS"),
+    type: str | None = Query(default=None, description="code типа КЕ"),
+    status: CIStatus | None = None,
+    os: str | None = Query(default=None, description="фильтр по атрибуту OS"),
+    ip: str | None = Query(default=None, description="фильтр по атрибуту IP"),
+):
+    def attr_like(key: str, value: str):
+        return CI.attributes[key].astext.ilike(f"%{value}%")
+
+    conditions = []
+    if q:
+        pattern = f"%{q}%"
+        conditions.append(
+            or_(
+                CI.name.ilike(pattern),
+                CI.description.ilike(pattern),
+                attr_like("ip", q),
+                attr_like("os", q),
+            )
+        )
+    if status:
+        conditions.append(CI.status == status)
+    if ip:
+        conditions.append(attr_like("ip", ip))
+    if os:
+        conditions.append(attr_like("os", os))
+
+    count_stmt = select(func.count(CI.id))
+    stmt = select(CI)
+    if type:
+        count_stmt = count_stmt.join(CIType).where(CIType.code == type)
+        stmt = stmt.join(CIType).where(CIType.code == type)
+    for cond in conditions:
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+
+    total = db.scalar(count_stmt) or 0
+    rows = db.scalars(
+        stmt.order_by(CI.id).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return Page[CIOut](
+        items=[CIOut.model_validate(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Карточка КЕ (ТЗ 6.3)
+# ---------------------------------------------------------------------------
+@router.get("/{ci_id}", response_model=CIDetail, summary="Карточка КЕ")
+def get_ci(ci_id: int, db: DbSession):
+    ci = _get_ci(db, ci_id)
+
+    rels: list[RelationshipOut] = []
+    for r in ci.relationships_out:
+        rels.append(
+            RelationshipOut(
+                id=r.id, rel_type=r.rel_type, direction="out", ci=_ci_ref(r.dst_ci)
+            )
+        )
+    for r in ci.relationships_in:
+        rels.append(
+            RelationshipOut(
+                id=r.id, rel_type=r.rel_type, direction="in", ci=_ci_ref(r.src_ci)
+            )
+        )
+
+    # установленное ПО + привязанная лицензия
+    sw_rows = db.execute(
+        select(CISoftware, Software, License)
+        .join(Software, CISoftware.software_id == Software.id)
+        .outerjoin(License, CISoftware.license_id == License.id)
+        .where(CISoftware.ci_id == ci_id)
+    ).all()
+    software_items = [
+        CISoftwareItem(
+            software_id=s.id,
+            name=s.name,
+            vendor=s.vendor,
+            version=s.version,
+            license_id=lic.id if lic else None,
+            license_expires_at=lic.expires_at if lic else None,
+        )
+        for _, s, lic in sw_rows
+    ]
+
+    alarms = db.scalars(
+        select(Alarm).where(Alarm.ci_id == ci_id).order_by(Alarm.started_at.desc())
+    ).all()
+
+    history = db.scalars(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "ci", AuditLog.entity_id == ci_id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(100)
+    ).all()
+
+    return CIDetail(
+        **CIOut.model_validate(ci).model_dump(),
+        ci_type=CITypeOut.model_validate(ci.ci_type),
+        relationships=rels,
+        software=software_items,
+        alarms=[AlarmOut.model_validate(a) for a in alarms],
+        history=[AuditOut.model_validate(h) for h in history],
+    )
+
+
+# ---------------------------------------------------------------------------
+# CRUD
+# ---------------------------------------------------------------------------
+@router.post(
+    "",
+    response_model=CIOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Создать КЕ",
+)
+def create_ci(payload: CICreate, db: DbSession, user: CurrentUser):
+    ct = db.get(CIType, payload.ci_type_id)
+    if ct is None:
+        raise HTTPException(422, "Тип КЕ не существует")
+    _validate_attributes(db, payload.ci_type_id, payload.attributes)
+
+    ci = CI(**payload.model_dump())
+    db.add(ci)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="ci", entity_id=ci.id,
+        username=user.username if user else None, new_value=ci.name,
+    )
+    db.commit()
+    db.refresh(ci)
+    return ci
+
+
+@router.patch(
+    "/{ci_id}",
+    response_model=CIOut,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Изменить КЕ",
+)
+def update_ci(ci_id: int, payload: CIUpdate, db: DbSession, user: CurrentUser):
+    ci = _get_ci(db, ci_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "ci_type_id" in data and db.get(CIType, data["ci_type_id"]) is None:
+        raise HTTPException(422, "Тип КЕ не существует")
+
+    attrs = data.get("attributes")
+    type_id = data.get("ci_type_id", ci.ci_type_id)
+    if attrs is not None:
+        _validate_attributes(db, type_id, attrs)
+
+    for key, value in data.items():
+        setattr(ci, key, value)
+    # история изменений доступна только ДО flush
+    log_model_changes(
+        db, ci, action=AuditAction.UPDATE, username=user.username if user else None
+    )
+    db.flush()
+    db.commit()
+    db.refresh(ci)
+    return ci
+
+
+@router.delete(
+    "/{ci_id}",
+    status_code=204,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Удалить КЕ (только админ)",
+)
+def delete_ci(ci_id: int, db: DbSession, user: CurrentUser):
+    ci = _get_ci(db, ci_id)
+    name = ci.name
+    db.delete(ci)
+    db.flush()
+    log_action(
+        db, action=AuditAction.DELETE, entity_type="ci", entity_id=ci_id,
+        username=user.username if user else None, old_value=name,
+    )
+    db.commit()
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Связи (ручное создание, ТЗ 4.2 / 5)
+# ---------------------------------------------------------------------------
+@router.post(
+    "/{ci_id}/relationships",
+    response_model=RelationshipOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Создать связь из КЕ",
+)
+def create_relationship(
+    ci_id: int,
+    payload: dict,
+    db: DbSession,
+    user: CurrentUser,
+):
+    from app.schemas import RelationshipCreate
+
+    data = RelationshipCreate(**payload)
+    src = _get_ci(db, ci_id)
+    dst = _get_ci(db, data.dst_ci_id)
+    if src.id == dst.id:
+        raise HTTPException(422, "Связь КЕ с самой собой запрещена")
+    existing = db.scalar(
+        select(Relationship).where(
+            Relationship.src_ci_id == src.id,
+            Relationship.dst_ci_id == dst.id,
+            Relationship.rel_type == data.rel_type,
+        )
+    )
+    if existing:
+        raise HTTPException(409, "Такая связь уже существует")
+
+    rel = Relationship(src_ci_id=src.id, dst_ci_id=dst.id, rel_type=data.rel_type)
+    db.add(rel)
+    db.flush()
+    log_action(
+        db, action=AuditAction.MAPPING, entity_type="relationship", entity_id=rel.id,
+        username=user.username if user else None,
+        new_value=f"{src.id} -[{data.rel_type}]-> {dst.id}",
+    )
+    db.commit()
+    db.refresh(rel)
+    return RelationshipOut(
+        id=rel.id,
+        rel_type=rel.rel_type,
+        direction="out",
+        ci=_ci_ref(dst),
+    )
+
+
+@router.delete(
+    "/relationships/{rel_id}",
+    status_code=204,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Удалить связь",
+)
+def delete_relationship(rel_id: int, db: DbSession, user: CurrentUser):
+    rel = db.get(Relationship, rel_id)
+    if rel is None:
+        raise HTTPException(404, "Связь не найдена")
+    snapshot = f"{rel.src_ci_id} -[{rel.rel_type}]-> {rel.dst_ci_id}"
+    db.delete(rel)
+    db.flush()
+    log_action(
+        db, action=AuditAction.DELETE, entity_type="relationship", entity_id=rel_id,
+        username=user.username if user else None, old_value=snapshot,
+    )
+    db.commit()
+    return None

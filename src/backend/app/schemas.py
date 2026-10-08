@@ -1,0 +1,264 @@
+"""Pydantic schemas for the CMDB API."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models import (
+    AlarmSeverity,
+    AlarmState,
+    AuditAction,
+    CIStatus,
+    LicenseType,
+    SoftwareType,
+)
+
+T = TypeVar("T")
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------------------------------------------------------------------------
+# Pagination
+# ---------------------------------------------------------------------------
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    page: int
+    page_size: int
+
+
+# ---------------------------------------------------------------------------
+# CI types & attribute definitions
+# ---------------------------------------------------------------------------
+class CITypeOut(ORMModel):
+    id: int
+    code: str
+    name: str
+
+
+class CITypeCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(min_length=1, max_length=128)
+
+
+class CITypeUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class AttributeDefOut(ORMModel):
+    id: int
+    ci_type_id: int
+    key: str
+    label: str
+    field_type: str
+    required: bool
+    options: dict | None
+    sort_order: int
+
+
+class AttributeDefCreate(BaseModel):
+    key: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    label: str = Field(min_length=1, max_length=128)
+    field_type: str = Field(default="string")  # string|integer|boolean|date|select|json
+    required: bool = False
+    options: dict | None = None
+    sort_order: int = 0
+
+
+class AttributeDefUpdate(BaseModel):
+    label: str | None = None
+    field_type: str | None = None
+    required: bool | None = None
+    options: dict | None = None
+    sort_order: int | None = None
+
+
+class CITypeDetail(CITypeOut):
+    attribute_defs: list[AttributeDefOut] = []
+
+
+# ---------------------------------------------------------------------------
+# CI
+# ---------------------------------------------------------------------------
+class CIRef(BaseModel):
+    """Краткое представление КЕ (для связей и графа)."""
+
+    id: int
+    name: str
+    type_code: str
+    status: CIStatus
+
+
+class CIOut(ORMModel):
+    id: int
+    name: str
+    ci_type_id: int
+    status: CIStatus
+    description: str | None
+    attributes: dict
+    zabbix_host_id: str | None
+    managed_by: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CICreate(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    ci_type_id: int
+    status: CIStatus = CIStatus.PURCHASED
+    description: str | None = None
+    attributes: dict = Field(default_factory=dict)
+    managed_by: str | None = None
+
+
+class CIUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    ci_type_id: int | None = None
+    status: CIStatus | None = None
+    description: str | None = None
+    attributes: dict | None = None
+    managed_by: str | None = None
+
+
+class RelationshipOut(BaseModel):
+    id: int
+    rel_type: str
+    direction: Literal["out", "in"]
+    ci: CIRef
+
+
+class CISoftwareItem(BaseModel):
+    software_id: int
+    name: str
+    vendor: str | None
+    version: str | None
+    license_id: int | None
+    license_expires_at: datetime | None
+
+
+class AlarmOut(ORMModel):
+    id: int
+    severity: AlarmSeverity
+    state: AlarmState
+    title: str
+    started_at: datetime
+    resolved_at: datetime | None
+
+
+class AuditOut(ORMModel):
+    id: int
+    username: str | None
+    action: AuditAction
+    entity_type: str
+    entity_id: int | None
+    field_name: str | None
+    old_value: str | None
+    new_value: str | None
+    created_at: datetime
+
+
+class CIDetail(CIOut):
+    ci_type: CITypeOut
+    relationships: list[RelationshipOut]
+    software: list[CISoftwareItem]
+    alarms: list[AlarmOut]
+    history: list[AuditOut]
+
+
+# ---------------------------------------------------------------------------
+# Relationships
+# ---------------------------------------------------------------------------
+class RelationshipCreate(BaseModel):
+    src_ci_id: int | None = None  # заполняется из пути запроса
+    dst_ci_id: int
+    rel_type: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+
+
+# ---------------------------------------------------------------------------
+# Software & licenses
+# ---------------------------------------------------------------------------
+class SoftwareOut(ORMModel):
+    id: int
+    name: str
+    vendor: str | None
+    sw_type: SoftwareType
+    version: str | None
+    created_at: datetime
+
+
+class SoftwareCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    vendor: str | None = Field(default=None, max_length=128)
+    sw_type: SoftwareType = SoftwareType.APPLICATION
+    version: str | None = Field(default=None, max_length=64)
+
+
+class SoftwareUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    vendor: str | None = None
+    sw_type: SoftwareType | None = None
+    version: str | None = None
+
+
+class LicenseOut(ORMModel):
+    id: int
+    software_id: int
+    contract_number: str | None
+    license_key: str | None
+    license_type: LicenseType
+    purchase_qty: int
+    purchased_at: datetime | None
+    expires_at: datetime | None
+    created_at: datetime
+
+
+class LicenseWithUtil(LicenseOut):
+    assigned: int
+    available: int
+
+
+class LicenseCreate(BaseModel):
+    software_id: int
+    contract_number: str | None = Field(default=None, max_length=128)
+    license_key: str | None = None
+    license_type: LicenseType = LicenseType.PERSONAL
+    purchase_qty: int = Field(ge=0, default=0)
+    purchased_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class LicenseUpdate(BaseModel):
+    contract_number: str | None = None
+    license_key: str | None = None
+    license_type: LicenseType | None = None
+    purchase_qty: int | None = Field(default=None, ge=0)
+    purchased_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+# ---------------------------------------------------------------------------
+# Topology graph
+# ---------------------------------------------------------------------------
+class GraphNode(BaseModel):
+    id: int
+    label: str
+    type_code: str
+    status: CIStatus
+
+
+class GraphEdge(BaseModel):
+    id: int
+    source: int
+    target: int
+    rel_type: str
+
+
+class GraphOut(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    build_ms: float

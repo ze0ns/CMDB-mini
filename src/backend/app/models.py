@@ -5,7 +5,6 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON,
     Boolean,
     DateTime,
     Enum,
@@ -16,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -103,7 +103,7 @@ class AttributeDef(Base):
         String(32), nullable=False, default="string"
     )  # string | integer | boolean | date | select | json
     required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    options: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # для select
+    options: Mapped[dict | None] = mapped_column(JSONB, nullable=True)  # для select
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     ci_type: Mapped[CIType] = relationship(back_populates="attribute_defs")
@@ -127,7 +127,9 @@ class CI(Base):
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Гибкие атрибуты (IP, серийный номер, ОС, …) — значения из AttributeDef
-    attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    attributes: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
     # Внешние идентификаторы для интеграций
     zabbix_host_id: Mapped[str | None] = mapped_column(
         String(64), unique=True, nullable=True, index=True
