@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 
 from sqlalchemy import select, text
 
@@ -19,7 +20,9 @@ from app.models import (
     CIStatus,
     CIType,
     IntegrationSetting,
+    ItAssetCI,
     SyncRun,
+    ZabbixAssetMapping,
 )
 
 # Zabbix priority -> severity. Zabbix: 0 not_classified,1 info,2 warning,
@@ -98,6 +101,53 @@ def _run_finish(db, run: SyncRun, *, status: str, message: str | None = None,
 # ---------------------------------------------------------------------------
 # Импорт узлов
 # ---------------------------------------------------------------------------
+def host_matches(pattern: str, host_name: str) -> bool:
+    """Совпадение имени узла сети с правилом сопоставления.
+
+    Если в маске есть '*' или '?', правило работает как glob-маска по
+    полному имени; иначе — как подстрока (без учёта регистра).
+    """
+    if not pattern:
+        return False
+    if "*" in pattern or "?" in pattern:
+        return fnmatchcase(host_name.lower(), pattern.lower())
+    return pattern.lower() in host_name.lower()
+
+
+def _apply_asset_mappings(db, hosts, ci_by_host: dict[str, CI]) -> int:
+    """Привязка узлов сети к ИТ-Активам по правилам (m2m it_asset_ci).
+
+    Возвращает число новых привязок. Работает без N+1: правила и текущие
+    связи загружаются одним запросом.
+    """
+    mappings = db.scalars(select(ZabbixAssetMapping)).all()
+    if not mappings:
+        return 0
+
+    ci_ids = [ci.id for ci in ci_by_host.values() if ci.id is not None]
+    linked: set[tuple[int, int]] = set()
+    if ci_ids:
+        for link in db.scalars(
+            select(ItAssetCI).where(ItAssetCI.ci_id.in_(ci_ids))
+        ):
+            linked.add((link.it_asset_id, link.ci_id))
+
+    mapped = 0
+    for h in hosts:
+        ci = ci_by_host.get(str(h.get("hostid")))
+        if ci is None or ci.id is None:
+            continue  # отключённые узлы не импортируются
+        host_name = h.get("name") or h.get("host") or ""
+        for m in mappings:
+            if (m.asset_id, ci.id) in linked:
+                continue
+            if host_matches(m.pattern, host_name):
+                db.add(ItAssetCI(it_asset_id=m.asset_id, ci_id=ci.id))
+                linked.add((m.asset_id, ci.id))
+                mapped += 1
+    return mapped
+
+
 def sync_hosts(db, client=None) -> dict:
     """Импорт/обновление КЕ из Zabbix hosts. Возвращает сводку."""
     settings = get_settings(db)
@@ -131,6 +181,7 @@ def sync_hosts(db, client=None) -> dict:
                 select(CI).where(CI.zabbix_host_id.in_(host_ids))
             )
         }
+        created_ci_by_host: dict[str, CI] = {}
 
         for h in hosts:
             processed += 1
@@ -177,6 +228,7 @@ def sync_hosts(db, client=None) -> dict:
                 if groups:
                     ci.attributes = {**attrs, "zabbix_groups": groups}
                 db.add(ci)
+                created_ci_by_host[host_id] = ci
                 created += 1
             else:
                 changed = False
@@ -207,16 +259,23 @@ def sync_hosts(db, client=None) -> dict:
                     ci.attributes = merged
                     updated += 1
 
+        # Сопоставление «узел сети -> ИТ-Актив»: flush, чтобы новые КЕ
+        # получили id, затем применяем правила по маске имени.
+        db.flush()
+        ci_by_host = {**existing_by_host, **created_ci_by_host}
+        mapped = _apply_asset_mappings(db, hosts, ci_by_host)
+
         db.commit()
         _run_finish(db, run, status="success", processed=processed,
-                    created=created, updated=updated)
+                    created=created, updated=updated,
+                    message=f"сопоставлено узлов: {mapped}" if mapped else None)
     except Exception as exc:
         db.rollback()
         _run_finish(db, run, status="error", message=str(exc)[:2000],
                     processed=processed, created=created, updated=updated)
         return {"status": "error", "message": str(exc)}
     return {"status": "success", "processed": processed,
-            "created": created, "updated": updated}
+            "created": created, "updated": updated, "mapped": mapped}
 
 
 # ---------------------------------------------------------------------------

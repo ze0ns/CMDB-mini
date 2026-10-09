@@ -1,4 +1,4 @@
-import { SaveOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
@@ -7,14 +7,18 @@ import {
   Form,
   Input,
   InputNumber,
+  Popconfirm,
   Row,
   Select,
   Space,
   Switch,
+  Table,
+  Typography,
   message,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
+import { useAuth } from '../../auth';
 
 // ---------------------------------------------------------------------------
 // Настройки Zabbix (ТЗ 4.3)
@@ -81,6 +85,157 @@ function ZabbixCard() {
           Сохранить
         </Button>
       </Form>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Сопоставление «узел сети Zabbix -> ИТ-Актив» (правила по имени узла)
+// ---------------------------------------------------------------------------
+function ZabbixMappingCard() {
+  const { isAdmin } = useAuth();
+  const [rules, setRules] = useState([]);
+  const [assets, setAssets] = useState([]);
+  const [pattern, setPattern] = useState('');
+  const [assetId, setAssetId] = useState(undefined);
+  const [comment, setComment] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [m, a] = await Promise.all([
+        api('/api/admin/integrations/zabbix/mappings'),
+        api('/api/it-assets?page_size=200'),
+      ]);
+      setRules(m);
+      setAssets(a.items || []);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const addRule = async () => {
+    if (!pattern.trim() || !assetId) {
+      message.warning('Укажите маску имени узла и ИТ-актив');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api('/api/admin/integrations/zabbix/mappings', {
+        method: 'POST',
+        body: {
+          pattern: pattern.trim(),
+          asset_id: assetId,
+          comment: comment.trim() || null,
+        },
+      });
+      message.success('Правило добавлено');
+      setPattern('');
+      setAssetId(undefined);
+      setComment('');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeRule = async (id) => {
+    try {
+      await api(`/api/admin/integrations/zabbix/mappings/${id}`, { method: 'DELETE' });
+      message.success('Правило удалено');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const columns = [
+    { title: 'Маска имени узла', dataIndex: 'pattern' },
+    {
+      title: 'ИТ-Актив',
+      key: 'asset',
+      render: (_, r) => `#${r.asset_id} ${r.asset_name || ''}`,
+    },
+    {
+      title: 'Комментарий',
+      dataIndex: 'comment',
+      render: (v) => v || '—',
+    },
+  ];
+  if (isAdmin) {
+    columns.push({
+      title: '',
+      key: 'actions',
+      width: 64,
+      render: (_, r) => (
+        <Popconfirm title="Удалить правило?" onConfirm={() => removeRule(r.id)}>
+          <Button size="small" danger icon={<DeleteOutlined />} />
+        </Popconfirm>
+      ),
+    });
+  }
+
+  return (
+    <Card title="Сопоставление «узел сети → ИТ-Актив»" loading={loading} style={{ marginTop: 16 }}>
+      <Typography.Paragraph type="secondary">
+        При каждой синхронизации Zabbix узлы сети, имя которых совпадает с маской
+        (поддерживается символ «*», либо ищется как подстрока), автоматически
+        включаются в ИТ-актив. В карточке актива отображаются данные узла и его
+        критичные аварии (High/Disaster).
+      </Typography.Paragraph>
+      {isAdmin && (
+        <Space.Compact block style={{ marginBottom: 12 }}>
+          <Input
+            allowClear
+            placeholder="Маска имени узла, напр. srv-orders-*"
+            style={{ flex: 3 }}
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+            onPressEnter={addRule}
+          />
+          <Select
+            showSearch
+            optionFilterProp="label"
+            placeholder="ИТ-Актив"
+            style={{ flex: 3 }}
+            value={assetId}
+            onChange={setAssetId}
+            options={assets.map((a) => ({ value: a.id, label: `#${a.id} ${a.name}` }))}
+          />
+          <Input
+            placeholder="Комментарий"
+            style={{ flex: 2 }}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            loading={saving}
+            disabled={!pattern.trim() || !assetId}
+            onClick={addRule}
+          >
+            Добавить
+          </Button>
+        </Space.Compact>
+      )}
+      <Table
+        size="small"
+        rowKey="id"
+        dataSource={rules}
+        pagination={false}
+        columns={columns}
+        locale={{ emptyText: 'Правила не заданы' }}
+      />
     </Card>
   );
 }
@@ -273,6 +428,7 @@ export default function Settings() {
     <Row gutter={[16, 16]}>
       <Col xs={24} lg={12}>
         <ZabbixCard />
+        <ZabbixMappingCard />
       </Col>
       <Col xs={24} lg={12}>
         <AuthCard />

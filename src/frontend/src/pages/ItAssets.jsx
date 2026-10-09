@@ -293,6 +293,27 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
                   dataIndex: 'status',
                   render: (s) => <Tag color={s === 'in_service' ? 'green' : 'default'}>{s}</Tag>,
                 },
+                {
+                  title: 'Zabbix',
+                  dataIndex: 'zabbix',
+                  width: 170,
+                  render: (z) =>
+                    z ? (
+                      <Space direction="vertical" size={0}>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          узел {z.host_id}
+                          {z.groups?.length ? ` · ${z.groups.slice(0, 2).join(', ')}` : ''}
+                        </Typography.Text>
+                        {z.problems > 0 ? (
+                          <Tag color="red">аварий: {z.problems}</Tag>
+                        ) : (
+                          <Tag color="green">аварий нет</Tag>
+                        )}
+                      </Space>
+                    ) : (
+                      '—'
+                    ),
+                },
                 ...(canWrite
                   ? [
                       {

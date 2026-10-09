@@ -16,10 +16,12 @@ from app.integrations import zabbix as zabbix_sync
 from app.models import (
     AuditAction,
     IntegrationSetting,
+    ItAsset,
     Notification,
     Role,
     SyncRun,
     User,
+    ZabbixAssetMapping,
 )
 from app.schemas import Page
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,6 +38,23 @@ class ZabbixSettings(BaseModel):
     sync_interval_hours: int = 3
     alarm_poll_seconds: int = 60
     default_type_code: str = "server"
+
+
+class ZabbixMappingCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pattern: str = Field(min_length=1, max_length=256)
+    asset_id: int
+    comment: str | None = Field(default=None, max_length=256)
+
+
+class ZabbixMappingOut(BaseModel):
+    id: int
+    pattern: str
+    asset_id: int
+    asset_name: str | None = None
+    comment: str | None = None
+    created_at: object | None = None
 
 
 class ADSettings(BaseModel):
@@ -157,6 +176,89 @@ def put_zabbix_settings(payload: ZabbixSettings, db: DbSession, user: CurrentUse
     if settings.get("api_token"):
         settings["api_token"] = "***"
     return settings
+
+
+def _zabbix_asset_names(db) -> dict[int, str]:
+    return {a.id: a.name for a in db.scalars(select(ItAsset)).all()}
+
+
+@router.get(
+    "/integrations/zabbix/mappings",
+    response_model=list[ZabbixMappingOut],
+    summary="Правила сопоставления «узел сети → ИТ-Актив»",
+)
+def list_zabbix_mappings(db: DbSession):
+    rows = db.scalars(
+        select(ZabbixAssetMapping).order_by(ZabbixAssetMapping.id)
+    ).all()
+    names = _zabbix_asset_names(db) if rows else {}
+    return [
+        ZabbixMappingOut(
+            id=r.id, pattern=r.pattern, asset_id=r.asset_id,
+            asset_name=names.get(r.asset_id), comment=r.comment,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post(
+    "/integrations/zabbix/mappings",
+    response_model=ZabbixMappingOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Добавить правило сопоставления",
+)
+def create_zabbix_mapping(
+    payload: ZabbixMappingCreate, db: DbSession, user: CurrentUser
+):
+    asset = db.get(ItAsset, payload.asset_id)
+    if asset is None:
+        raise HTTPException(404, "ИТ-актив не найден")
+    if db.scalar(
+        select(ZabbixAssetMapping.id).where(
+            ZabbixAssetMapping.pattern == payload.pattern,
+            ZabbixAssetMapping.asset_id == payload.asset_id,
+        )
+    ):
+        raise HTTPException(409, "Такое правило сопоставления уже существует")
+    row = ZabbixAssetMapping(
+        pattern=payload.pattern, asset_id=payload.asset_id, comment=payload.comment
+    )
+    db.add(row)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="zabbix_mapping",
+        entity_id=row.id, username=user.username,
+        new_value=f"{payload.pattern} -> актив #{payload.asset_id}",
+    )
+    db.commit()
+    db.refresh(row)
+    return ZabbixMappingOut(
+        id=row.id, pattern=row.pattern, asset_id=row.asset_id,
+        asset_name=asset.name, comment=row.comment, created_at=row.created_at,
+    )
+
+
+@router.delete(
+    "/integrations/zabbix/mappings/{mapping_id}",
+    status_code=204,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Удалить правило сопоставления",
+)
+def delete_zabbix_mapping(mapping_id: int, db: DbSession, user: CurrentUser):
+    row = db.get(ZabbixAssetMapping, mapping_id)
+    if row is None:
+        raise HTTPException(404, "Правило не найдено")
+    old = f"{row.pattern} -> актив #{row.asset_id}"
+    db.delete(row)
+    db.flush()
+    log_action(
+        db, action=AuditAction.DELETE, entity_type="zabbix_mapping",
+        entity_id=mapping_id, username=user.username, old_value=old,
+    )
+    db.commit()
+    return None
 
 
 @router.get("/integrations/ad", summary="Настройки AD")

@@ -95,6 +95,22 @@ class CIRef(BaseModel):
     status: CIStatus
 
 
+class ZabbixNodeOut(BaseModel):
+    """Данные узла сети из Zabbix в карточке ИТ-Актива."""
+
+    host_id: str
+    status: CIStatus | None = None  # in_service — узел активен, archive — отключён
+    groups: list[str] = []
+    problems: int = 0  # активные аварии High/Disaster
+    highest_severity: AlarmSeverity | None = None
+
+
+class AssetCIRef(CIRef):
+    """КЕ в составе ИТ-Актива + данные узла Zabbix (если КЕ импортировано)."""
+
+    zabbix: ZabbixNodeOut | None = None
+
+
 class CIOut(ORMModel):
     id: int
     name: str
@@ -318,7 +334,7 @@ class ItAssetUpdate(BaseModel):
 
 
 class ItAssetDetail(ItAssetOut):
-    cis: list[CIRef] = []
+    cis: list[AssetCIRef] = []
     software: list[SoftwareOut] = []
 
 

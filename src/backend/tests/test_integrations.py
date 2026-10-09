@@ -12,8 +12,11 @@ from app.models import (
     CI,
     CIStatus,
     IntegrationSetting,
+    ItAsset,
+    ItAssetCI,
     Notification,
     SyncRun,
+    ZabbixAssetMapping,
 )
 
 from .fakes import FakeConn, FakeZabbix, fake_ad_entries, fake_hosts, fake_triggers
@@ -61,6 +64,67 @@ def test_zabbix_hosts_sync_create_update_and_archive(db):
 def test_zabbix_skipped_when_unconfigured(db):
     assert zabbix_sync.sync_hosts(db)["status"] == "skipped"
     assert zabbix_sync.sync_alarms(db)["status"] == "skipped"
+
+
+# ---------------------------------------------------------------------------
+# Zabbix: сопоставление «узел сети -> ИТ-Актив»
+# ---------------------------------------------------------------------------
+def test_zabbix_asset_mapping_auto_attach(db):
+    _configure(db, "zabbix", {"url": "http://fake", "api_token": "t"})
+    asset = ItAsset(name="Сервис приложений")
+    db.add(asset)
+    db.commit()
+    db.add(ZabbixAssetMapping(pattern="srv-*", asset_id=asset.id))
+    db.commit()
+
+    result = zabbix_sync.sync_hosts(db, client=FakeZabbix(fake_hosts(), []))
+    assert result["status"] == "success"
+    assert result["mapped"] == 1  # srv-app-01 совпал, sw-core-01 — нет
+
+    app_ci = db.scalar(select(CI).where(CI.zabbix_host_id == "10001"))
+    assert app_ci is not None
+    link = db.scalar(
+        select(ItAssetCI).where(
+            ItAssetCI.it_asset_id == asset.id, ItAssetCI.ci_id == app_ci.id
+        )
+    )
+    assert link is not None
+
+    sw_ci = db.scalar(select(CI).where(CI.zabbix_host_id == "10002"))
+    assert db.scalar(
+        select(ItAssetCI).where(ItAssetCI.ci_id == sw_ci.id)
+    ) is None
+
+    # повторный запуск не создаёт дублей привязок
+    second = zabbix_sync.sync_hosts(db, client=FakeZabbix(fake_hosts(), []))
+    assert second["mapped"] == 0
+    assert len(
+        db.scalars(select(ItAssetCI).where(ItAssetCI.it_asset_id == asset.id)).all()
+    ) == 1
+
+
+def test_zabbix_asset_mapping_by_substring(db):
+    _configure(db, "zabbix", {"url": "http://fake", "api_token": "t"})
+    asset = ItAsset(name="Сетевое ядро")
+    db.add(asset)
+    db.commit()
+    db.add(ZabbixAssetMapping(pattern="core", asset_id=asset.id))
+    db.commit()
+
+    result = zabbix_sync.sync_hosts(db, client=FakeZabbix(fake_hosts(), []))
+    assert result["mapped"] == 1
+
+    sw_ci = db.scalar(select(CI).where(CI.zabbix_host_id == "10002"))
+    assert db.scalar(
+        select(ItAssetCI).where(
+            ItAssetCI.it_asset_id == asset.id, ItAssetCI.ci_id == sw_ci.id
+        )
+    ) is not None
+
+    app_ci = db.scalar(select(CI).where(CI.zabbix_host_id == "10001"))
+    assert db.scalar(
+        select(ItAssetCI).where(ItAssetCI.ci_id == app_ci.id)
+    ) is None
 
 
 # ---------------------------------------------------------------------------

@@ -333,6 +333,31 @@ class ItAssetSoftware(Base):
     )
 
 
+class ZabbixAssetMapping(Base):
+    """Правило сопоставления «узел сети Zabbix -> ИТ-Актив».
+
+    Маска (или подстрока) имени узла сети автоматически привязывает
+    соответствующие КЕ к активу при каждой синхронизации Zabbix.
+    """
+
+    __tablename__ = "zabbix_asset_mapping"
+    __table_args__ = (
+        UniqueConstraint("pattern", "asset_id", name="uq_zabbix_mapping_pattern_asset"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pattern: Mapped[str] = mapped_column(String(256), nullable=False)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("it_asset.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    comment: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    asset: Mapped[ItAsset] = relationship(back_populates="zabbix_mappings")
+
+
 class ItAsset(Base):
     """ИТ-актив: самостоятельный объект (закупка/сервис), в состав которого
     входят несколько конфигурационных единиц и позиций программного
@@ -373,6 +398,9 @@ class ItAsset(Base):
     )
     software: Mapped[list[Software]] = relationship(
         secondary="it_asset_software", back_populates="assets"
+    )
+    zabbix_mappings: Mapped[list[ZabbixAssetMapping]] = relationship(
+        back_populates="asset", cascade="all, delete-orphan"
     )
 
 

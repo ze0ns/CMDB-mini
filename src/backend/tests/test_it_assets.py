@@ -318,3 +318,139 @@ def test_audit_mapping_entries(client, auth, create_ci):
     ).json()
     actions = [item["action"] for item in logs["items"]]
     assert "mapping" in actions
+
+
+# ---------------------------------------------------------------------------
+# Сопоставление «узел сети Zabbix -> ИТ-Актив»
+# ---------------------------------------------------------------------------
+def test_zabbix_mapping_rules_crud(client, auth):
+    asset = _create_asset(client, auth)
+
+    # инженер не может управлять правилами
+    assert (
+        client.post(
+            "/api/admin/integrations/zabbix/mappings",
+            json={"pattern": "srv-*", "asset_id": asset["id"]},
+            headers=auth("engineer"),
+        ).status_code
+        == 403
+    )
+
+    created = client.post(
+        "/api/admin/integrations/zabbix/mappings",
+        json={"pattern": "srv-*", "asset_id": asset["id"], "comment": "продуктовые серверы"},
+        headers=auth("admin"),
+    )
+    assert created.status_code == 201, created.text
+    mid = created.json()["id"]
+
+    # дубликат правила — 409
+    assert (
+        client.post(
+            "/api/admin/integrations/zabbix/mappings",
+            json={"pattern": "srv-*", "asset_id": asset["id"]},
+            headers=auth("admin"),
+        ).status_code
+        == 409
+    )
+    # несуществующий актив — 404
+    assert (
+        client.post(
+            "/api/admin/integrations/zabbix/mappings",
+            json={"pattern": "db-*", "asset_id": 999999},
+            headers=auth("admin"),
+        ).status_code
+        == 404
+    )
+
+    listed = client.get(
+        "/api/admin/integrations/zabbix/mappings", headers=auth("viewer")
+    ).json()
+    assert any(
+        m["id"] == mid and m["asset_name"] == asset["name"] for m in listed
+    )
+
+    assert (
+        client.delete(
+            f"/api/admin/integrations/zabbix/mappings/{mid}", headers=auth("admin")
+        ).status_code
+        == 204
+    )
+    assert (
+        client.delete(
+            f"/api/admin/integrations/zabbix/mappings/{mid}", headers=auth("admin")
+        ).status_code
+        == 404
+    )
+
+
+def test_asset_detail_shows_zabbix_data(client, auth, db):
+    """Карточка актива показывает данные узла сети и аварии High/Disaster."""
+    from sqlalchemy import select
+
+    from app.integrations import zabbix as zabbix_sync
+    from app.models import (
+        Alarm,
+        AlarmSeverity,
+        AlarmState,
+        CI,
+        IntegrationSetting,
+    )
+    from .fakes import FakeZabbix, fake_hosts
+
+    db.merge(
+        IntegrationSetting(
+            key="zabbix", value={"url": "http://fake", "api_token": "t"}
+        )
+    )
+    db.commit()
+    zabbix_sync.sync_hosts(db, client=FakeZabbix(fake_hosts(), []))
+
+    ci = db.scalar(select(CI).where(CI.zabbix_host_id == "10001"))
+    assert ci is not None
+    asset = _create_asset(client, auth)
+    assert (
+        client.post(
+            f"/api/it-assets/{asset['id']}/cis",
+            json={"ci_id": ci.id},
+            headers=auth("engineer"),
+        ).status_code
+        == 201
+    )
+
+    db.add(
+        Alarm(
+            zabbix_trigger_id="911", ci_id=ci.id,
+            severity=AlarmSeverity.HIGH, state=AlarmState.PROBLEM,
+            title="High CPU",
+        )
+    )
+    db.commit()
+
+    body = client.get(
+        f"/api/it-assets/{asset['id']}", headers=auth("viewer")
+    ).json()
+    entry = next(c for c in body["cis"] if c["id"] == ci.id)
+    z = entry["zabbix"]
+    assert z is not None
+    assert z["host_id"] == "10001"
+    assert z["status"] == "in_service"
+    assert "Linux servers" in z["groups"]
+    assert z["problems"] == 1
+    assert z["highest_severity"] == "high"
+
+
+def test_asset_detail_zabbix_absent_for_plain_ci(client, auth, create_ci):
+    """КЕ без zabbix_host_id не получает блок данных узла."""
+    asset = _create_asset(client, auth)
+    ci = create_ci("local-custom-host")
+    client.post(
+        f"/api/it-assets/{asset['id']}/cis",
+        json={"ci_id": ci["id"]},
+        headers=auth("engineer"),
+    )
+    body = client.get(
+        f"/api/it-assets/{asset['id']}", headers=auth("viewer")
+    ).json()
+    entry = next(c for c in body["cis"] if c["id"] == ci["id"])
+    assert entry["zabbix"] is None

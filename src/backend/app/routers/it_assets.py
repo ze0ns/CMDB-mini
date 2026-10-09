@@ -12,6 +12,9 @@ from sqlalchemy import func, or_, select
 from app.audit import log_action, log_model_changes
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app.models import (
+    Alarm,
+    AlarmSeverity,
+    AlarmState,
     AuditAction,
     CI,
     ItAsset,
@@ -22,6 +25,7 @@ from app.models import (
     Software,
 )
 from app.schemas import (
+    AssetCIRef,
     CIRef,
     ItAssetCIAttach,
     ItAssetCreate,
@@ -31,6 +35,7 @@ from app.schemas import (
     ItAssetUpdate,
     Page,
     SoftwareOut,
+    ZabbixNodeOut,
 )
 
 router = APIRouter(prefix="/api/it-assets", tags=["it-assets"])
@@ -45,6 +50,51 @@ def _get_asset(db: DbSession, asset_id: int) -> ItAsset:
 
 def _ci_ref(ci: CI) -> CIRef:
     return CIRef(id=ci.id, name=ci.name, type_code=ci.ci_type.code, status=ci.status)
+
+
+_SEVERITY_RANK = {AlarmSeverity.HIGH: 1, AlarmSeverity.DISASTER: 2}
+
+
+def _asset_cis_zabbix(db: DbSession, asset: ItAsset) -> list[AssetCIRef]:
+    """КЕ актива, дополненные данными узла сети из Zabbix.
+
+    Для КЕ с zabbix_host_id указываем сам узел, группы Zabbix и активные
+    аварии High/Disaster (ТЗ: подсветка только таких критичных проблем).
+    """
+    cis = list(asset.cis)
+    problems: dict[int, int] = {}
+    severity: dict[int, str] = {}
+    zabbix_ids = [c.id for c in cis if c.zabbix_host_id]
+    if zabbix_ids:
+        for a in db.scalars(
+            select(Alarm).where(
+                Alarm.ci_id.in_(zabbix_ids),
+                Alarm.state == AlarmState.PROBLEM,
+                Alarm.severity.in_([AlarmSeverity.HIGH, AlarmSeverity.DISASTER]),
+            )
+        ).all():
+            problems[a.ci_id] = problems.get(a.ci_id, 0) + 1
+            if severity.get(a.ci_id) is None or _SEVERITY_RANK.get(
+                a.severity, 0
+            ) > _SEVERITY_RANK.get(severity[a.ci_id], 0):
+                severity[a.ci_id] = a.severity
+
+    result: list[AssetCIRef] = []
+    for c in cis:
+        ref = _ci_ref(c)
+        if not c.zabbix_host_id:
+            result.append(AssetCIRef(**ref.model_dump(), zabbix=None))
+            continue
+        groups = (c.attributes or {}).get("zabbix_groups") or []
+        node = ZabbixNodeOut(
+            host_id=c.zabbix_host_id,
+            status=c.status,
+            groups=list(groups),
+            problems=problems.get(c.id, 0),
+            highest_severity=severity.get(c.id),
+        )
+        result.append(AssetCIRef(**ref.model_dump(), zabbix=node))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +169,7 @@ def get_asset(asset_id: int, db: DbSession):
     asset = _get_asset(db, asset_id)
     return ItAssetDetail(
         **ItAssetOut.model_validate(asset).model_dump(),
-        cis=[_ci_ref(c) for c in asset.cis],
+        cis=_asset_cis_zabbix(db, asset),
         software=[SoftwareOut.model_validate(s) for s in asset.software],
     )
 

@@ -47,7 +47,12 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 5. **ИТ-Активы** (реализовано 2026-10-09): сущность-контейнер `it_asset` + связи m2m
    `it_asset_ci`/`it_asset_software`. Реестр `/it-assets` в UI, CRUD + привязка КЕ/ПО,
    RBAC (запись — admin/engineer, удаление — admin), события в append-only аудит.
-   Миграция `9a4f2c1d7b3e`, 14 новых автотестов (итого 128).
+   Миграция `9a4f2c1d7b3e`, 14 новых автотестов.
+6. **Сопоставление «узел сети Zabbix → ИТ-Актив»** (реализовано 2026-10-09): таблица
+   правил `zabbix_asset_mapping` (маска/подстрока имени узла → актив), авто-привязка
+   КЕ к активу при каждой `sync_hosts`, витрина Zabbix-данных (узел/группы/аварии)
+   в карточке актива, CRUD правил в «Настройки → Zabbix». Миграция `4f8e2a6c1d7b`,
+   5 автотестов. Полный набор — **133 passed**.
 
 ### ИТ-Активы (2026‑10‑09)
 - **Концепция** (по решению пользователя): «актив» — самостоятельный объект
@@ -78,6 +83,42 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
   `cmdb-dev-pass` (в журнале: успешный вход 12:01, с 12:36 — ошибки пароля;
   вероятно, сменён через UI после 12:01). Для продолжения работы dev-пароли
   admin/engineer/helpdesk сброшены на задокументированный `cmdb-dev-pass`.
+
+### Сопоставление «узел сети Zabbix → ИТ-Актив» (2026‑10‑09)
+- **Концепция** (по решению пользователя): правило «маска имени узла (host
+  Zabbix) → ИТ-Актив»; при каждой синхронизации Zabbix совпавшие узлы сети
+  автоматически привязываются к активу через m2m `it_asset_ci`, а карточка
+  актива показывает данные узла из Zabbix и его критичные аварии.
+- **Схема**: таблица `zabbix_asset_mapping`: `pattern` (глоб-маска с `*`/`?`
+  по полному имени либо подстрока без учёта регистра), `asset_id` (FK CASCADE),
+  `comment`, `created_at`; unique(`pattern`,`asset_id`). Миграция
+  `4f8e2a6c1d7b` (down_revision `9a4f2c1d7b3e`).
+- **Sync** (`app/integrations/zabbix.py`): `host_matches()` — сопоставление
+  маска/подстрока; `_apply_asset_mappings()` — после импорта узлов (flush, затем
+  правила и текущие связи загружаются одним запросом, без N+1). Итог
+  `sync_hosts` включает `mapped`; в `sync_run.message` пишется
+  «сопоставлено узлов: N». Применяется и при ручном, и при плановом запуске.
+- **API**: `GET/POST /api/admin/integrations/zabbix/mappings`,
+  `DELETE /api/admin/integrations/zabbix/mappings/{id}` (запись — только admin;
+  409 дубликат правила, 404 нет актива/правила); аудит `create/delete`
+  entity_type=`zabbix_mapping`. `GET /api/it-assets/{id}`: у каждой КЕ блок
+  `zabbix` (схемы `AssetCIRef`/`ZabbixNodeOut`): `host_id`, `status`, `groups`,
+  `problems` (счётчик аварий High/Disaster в состоянии PROBLEM),
+  `highest_severity`; у КЕ без узла — `zabbix: null`.
+- **UI**: «Администрирование → Настройки» — карточка «Сопоставление „узел сети →
+  ИТ-Актив“» (таблица правил + добавление: маска/актив/комментарий, удаление с
+  Popconfirm; управление только для admin). Drawer актива — колонка Zabbix в
+  таблице КЕ (номер узла, группы, аварии: красный тег при `problems > 0`).
+- **Тесты**: +5 — `test_integrations.py` (авто-привязка по маске и по подстроке,
+  идемпотентность повторного sync), `test_it_assets.py` (CRUD правил с RBAC,
+  витрина Zabbix с аварией High, отсутствие блока у локальной КЕ). Полный набор
+  — **133 passed**; UI smoke admin/viewer — ALL PASSED.
+- **Применено в dev-БД**: бэкап `backups/cmdb_cmdb_db_pre_zabbix_mapping_20261009.sql.gz`,
+  `alembic upgrade head` → `4f8e2a6c1d7b`. Live-проверка: правило `test-host-*`,
+  sync заглушкой → `mapped: 1`, карточка актива отдаёт узел/группы/аварию
+  `highest_severity: high`, запись `zabbix_mapping CREATE` в аудите; тестовые
+  данные (актив/правило/КЕ/авария) после проверки удалены, токен Zabbix
+  возвращён в пустое значение.
 
 ### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
 - **ORM-модели** в `src/backend/app/models.py`: `CIType`, `AttributeDef` (конструктор атрибутов), `CI` (статусы жизненного цикла `purchased/deployment/in_service/repair/archive`, JSONB-атрибуты, `zabbix_host_id`, `managed_by`), `Relationship` (M:N, уникальность src+dst+type), `Software`, `License` (типы personal/pool/subscription, `purchase_qty`, `expires_at`), `CISoftware` (назначение ПО на КЕ для утилизации), `Alarm` (кэш триггеров Zabbix), `User` (роли admin/engineer/viewer), `AuditLog`.
