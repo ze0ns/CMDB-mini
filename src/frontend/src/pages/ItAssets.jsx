@@ -21,23 +21,17 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META } from '../status';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
 
-const CATEGORY_LABELS = {
-  equipment: 'Оборудование',
-  service: 'Сервис',
-  purchase: 'Закупка',
-  other: 'Прочее',
-};
-
-const STATUS_LABELS = {
-  planned: 'Планируется',
-  in_use: 'В эксплуатации',
-  retired: 'Списан',
-};
-
-const STATUS_COLORS = { planned: 'orange', in_use: 'green', retired: 'default' };
+const CATEGORY_LABELS = ASSET_CATEGORY_LABELS;
+const STATUS_LABELS = Object.fromEntries(
+  Object.entries(ASSET_STATUS_META).map(([code, meta]) => [code, meta.label]),
+);
+const STATUS_COLORS = Object.fromEntries(
+  Object.entries(ASSET_STATUS_META).map(([code, meta]) => [code, meta.color]),
+);
 
 // ---------------------------------------------------------------------------
 // Модалка создания/редактирования

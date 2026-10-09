@@ -120,6 +120,23 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
   данные (актив/правило/КЕ/авария) после проверки удалены, токен Zabbix
   возвращён в пустое значение.
 
+### Дашборд: сводка по ИТ-активам (2026‑10‑09)
+- **Сводка дашборда переведена на ИТ-активы** (по запросу пользователя):
+  верхние блоки — «Всего ИТ-активов» (всего + теги по категориям) и
+  «ИТ-активы по статусам жизненного цикла» (planned/in_use/retired). Блоки
+  «Проблемы с лицензиями» и «Zabbix: критичные алармы» сохранены. Для справки
+  в карточке активов оставлена строка «КЕ в реестре: N».
+- **API** `GET /api/dashboard` дополнен полями `asset_total`,
+  `asset_by_status` (planned/in_use/retired), `asset_by_category`
+  (список {category, count}); поля по КЕ (`ci_total`/`ci_by_status`/`ci_by_type`)
+  сохранены для обратной совместимости.
+- **UI**: метки/цвета активов вынесены в `src/status.js`
+  (`ASSET_STATUS_META`, `ASSET_CATEGORY_LABELS`), `ItAssets.jsx` использует их
+  вместо локальных констант. `Dashboard.jsx` строит сводку по активам.
+- **Тесты/smoke**: `test_dashboard.py` дополнен проверками агрегатов по активам;
+  `ui_smoke.mjs` ищет новые заголовки («Всего ИТ-активов», «ИТ-активы по
+  статусам»). Полный набор — **133 passed**; UI smoke admin/viewer — ALL PASSED.
+
 ### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
 - **ORM-модели** в `src/backend/app/models.py`: `CIType`, `AttributeDef` (конструктор атрибутов), `CI` (статусы жизненного цикла `purchased/deployment/in_service/repair/archive`, JSONB-атрибуты, `zabbix_host_id`, `managed_by`), `Relationship` (M:N, уникальность src+dst+type), `Software`, `License` (типы personal/pool/subscription, `purchase_qty`, `expires_at`), `CISoftware` (назначение ПО на КЕ для утилизации), `Alarm` (кэш триггеров Zabbix), `User` (роли admin/engineer/viewer), `AuditLog`.
 - **Alembic** настроен (`src/backend/alembic.ini`, `alembic/env.py`, URL из `DATABASE_URL`), первая миграция `3668d578ae99` применена — в БД 11 таблиц + `alembic_version`.

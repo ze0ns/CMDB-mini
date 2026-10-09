@@ -12,6 +12,8 @@ from app.models import (
     CI,
     CIStatus,
     CIType,
+    ItAsset,
+    ItAssetStatus,
 )
 from app.routers.assets import license_alerts
 
@@ -20,6 +22,22 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
 @router.get("", summary="Данные дашборда")
 def get_dashboard(db: DbSession) -> dict:
+    # Сводка по ИТ-активам (ITAM): всего, по статусам и категориям
+    asset_total = db.scalar(select(func.count(ItAsset.id))) or 0
+    asset_by_status = {s.value: 0 for s in ItAssetStatus}
+    for status, count in db.execute(
+        select(ItAsset.status, func.count(ItAsset.id)).group_by(ItAsset.status)
+    ):
+        asset_by_status[status.value] = count
+    asset_by_category = [
+        {"category": category, "count": count}
+        for category, count in db.execute(
+            select(ItAsset.category, func.count(ItAsset.id))
+            .group_by(ItAsset.category)
+            .order_by(func.count(ItAsset.id).desc())
+        )
+    ]
+
     # всего КЕ и разбивка по статусам жизненного цикла
     ci_total = db.scalar(select(func.count(CI.id))) or 0
     by_status = {s.value: 0 for s in CIStatus}
@@ -65,6 +83,9 @@ def get_dashboard(db: DbSession) -> dict:
     ]
 
     return {
+        "asset_total": asset_total,
+        "asset_by_status": asset_by_status,
+        "asset_by_category": asset_by_category,
         "ci_total": ci_total,
         "ci_by_status": by_status,
         "ci_by_type": by_type,

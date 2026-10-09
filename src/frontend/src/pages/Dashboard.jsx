@@ -17,7 +17,7 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { SEVERITY_META, STATUS_META } from '../status';
+import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, SEVERITY_META } from '../status';
 
 function daysTag(days) {
   const color = days <= 7 ? 'red' : days <= 14 ? 'orange' : 'blue';
@@ -46,33 +46,39 @@ export default function Dashboard() {
   }
   if (!data) return <div className="center-block"><Spin size="large" /></div>;
 
-  const { ci_by_status: byStatus, ci_by_type: byType } = data;
-  const statusMax = Math.max(1, ...Object.values(byStatus));
+  const {
+    asset_by_status: assetByStatus,
+    asset_by_category: assetByCategory,
+  } = data;
+  const assetStatusMax = Math.max(1, ...Object.values(assetByStatus));
 
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24} md={8}>
-        <Card title="Всего КЕ">
-          <Statistic value={data.ci_total} />
+        <Card title="Всего ИТ-активов">
+          <Statistic value={data.asset_total} />
           <div style={{ marginTop: 12 }}>
-            {byType.map((t) => (
-              <Tag key={t.code} style={{ margin: 4 }}>
-                {t.name}: {t.count}
+            {assetByCategory.map((c) => (
+              <Tag key={c.category} style={{ margin: 4 }}>
+                {ASSET_CATEGORY_LABELS[c.category] || c.category}: {c.count}
               </Tag>
             ))}
           </div>
+          <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
+            КЕ в реестре: {data.ci_total}
+          </Typography.Text>
         </Card>
       </Col>
 
       <Col xs={24} md={16}>
-        <Card title="КЕ по статусам жизненного цикла">
-          {Object.entries(byStatus).map(([code, count]) => {
-            const meta = STATUS_META[code] || { label: code, hex: '#1677ff' };
+        <Card title="ИТ-активы по статусам жизненного цикла">
+          {Object.entries(assetByStatus).map(([code, count]) => {
+            const meta = ASSET_STATUS_META[code] || { label: code, hex: '#1677ff' };
             return (
               <div key={code} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <span style={{ width: 150, flexShrink: 0 }}>{meta.label}</span>
                 <Progress
-                  percent={Math.round((count / statusMax) * 100)}
+                  percent={Math.round((count / assetStatusMax) * 100)}
                   format={() => count}
                   strokeColor={meta.hex}
                   style={{ flex: 1, marginBottom: 2 }}

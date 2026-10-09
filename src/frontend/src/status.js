@@ -16,6 +16,20 @@ export const SEVERITY_META = {
   info: { label: 'Info', color: 'blue' },
 };
 
+// ИТ-Активы (ITAM): статусы жизненного цикла и категории
+export const ASSET_STATUS_META = {
+  planned: { label: 'Планируется', color: 'orange', hex: '#faad14' },
+  in_use: { label: 'В эксплуатации', color: 'green', hex: '#52c41a' },
+  retired: { label: 'Списан', color: 'default', hex: '#bfbfbf' },
+};
+
+export const ASSET_CATEGORY_LABELS = {
+  equipment: 'Оборудование',
+  service: 'Сервис',
+  purchase: 'Закупка',
+  other: 'Прочее',
+};
+
 export const ACTION_LABELS = {
   create: 'Создание',
   update: 'Изменение',

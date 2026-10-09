@@ -18,7 +18,25 @@ def test_dashboard_aggregates(client, auth, create_ci, db):
     ))
     db.commit()
 
+    # ИТ-активы для сводки дашборда
+    for payload in (
+        {"name": "Dash asset A", "category": "service"},
+        {"name": "Dash asset B", "category": "equipment", "status": "retired"},
+    ):
+        assert client.post(
+            "/api/it-assets", json=payload, headers=auth("engineer")
+        ).status_code == 201
+
     body = client.get("/api/dashboard", headers=auth()).json()
+
+    # сводка по ИТ-активам (основной блок)
+    assert body["asset_total"] == 2
+    assert body["asset_by_status"]["in_use"] == 1
+    assert body["asset_by_status"]["retired"] == 1
+    assert body["asset_by_status"]["planned"] == 0
+    by_category = {c["category"]: c["count"] for c in body["asset_by_category"]}
+    assert by_category.get("service") == 1
+    assert by_category.get("equipment") == 1
 
     assert body["ci_total"] == 2
     assert body["ci_by_status"]["in_service"] == 2

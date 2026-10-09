@@ -104,9 +104,9 @@ userInput
   .closest('form')
   .dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
 
-// 3. дашборд (ТЗ 6.1: сводные графики, лицензии, критичные алармы)
-await waitFor(() => text().includes('Всего КЕ'), 'dashboard');
-for (const block of ['КЕ по статусам', 'Проблемы с лицензиями', 'Zabbix: критичные алармы']) {
+// 3. дашборд (ТЗ 6.1: сводка по ИТ-активам, лицензии, критичные алармы)
+await waitFor(() => text().includes('Всего ИТ-активов'), 'dashboard');
+for (const block of ['ИТ-активы по статусам', 'Проблемы с лицензиями', 'Zabbix: критичные алармы']) {
   if (!text().includes(block)) throw new Error(`блок дашборда не отрисован: ${block}`);
 }
 console.log('OK: дашборд — все блоки отрисованы');
@@ -164,7 +164,7 @@ if (VIEWER) {
 
   // /admin/* должен редиректить на дашборд
   goto('/admin/users');
-  await waitFor(() => text().includes('Всего КЕ'), 'admin redirect');
+  await waitFor(() => text().includes('Всего ИТ-активов'), 'admin redirect');
   if (text().includes('Создать пользователя'))
     throw new Error('read-only: страница пользователей открылась хелпдеску');
   console.log('OK: /admin/* для роли viewer перенаправляет на дашборд');
