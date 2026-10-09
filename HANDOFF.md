@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `30bfd79`)
+## Current Progress (as of 2026‑10‑09, commit `11ea0ad`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -37,7 +37,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `651fa97` **Security Block 4**: non-root backend, `npm ci` (glibc-база, фикс npm#4828), nginx security-заголовки/лимиты/таймауты, healthcheck+restart+лимиты, креды через env
    - `3fa0185` Docs: план — Блок 4 отмечен выполненным
    - `30bfd79` **Security Block 5** (code/CI): RBAC-матрица (12 тестов), `pip-audit`+`npm audit --omit=dev` в CI, react-router-dom 6→7 (2 CVE), фикс дефолта login в viewer UI smoke. В отдельном коммите — доки/план ниже
-   - Доки Блока 5 (план/HANDOFF/infra-README) — следующий коммит после финализации
+   - `11ea0ad` Docs: Блок 5 отмечен выполненным (план/HANDOFF/infra-README)
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
