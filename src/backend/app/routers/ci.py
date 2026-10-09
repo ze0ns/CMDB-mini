@@ -41,6 +41,7 @@ from app.schemas import (
     GraphNode,
     GraphOut,
     Page,
+    RelationshipCreate,
     RelationshipOut,
 )
 
@@ -475,13 +476,11 @@ def delete_ci(ci_id: int, db: DbSession, user: CurrentUser):
 )
 def create_relationship(
     ci_id: int,
-    payload: dict,
+    payload: RelationshipCreate,
     db: DbSession,
     user: CurrentUser,
 ):
-    from app.schemas import RelationshipCreate
-
-    data = RelationshipCreate(**payload)
+    data = payload
     src = _get_ci(db, ci_id)
     dst = _get_ci(db, data.dst_ci_id)
     if src.id == dst.id:

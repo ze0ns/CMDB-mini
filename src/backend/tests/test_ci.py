@@ -1,0 +1,278 @@
+"""Реестр КЕ: CRUD, фильтры, карточка, типы/атрибуты, связи, граф (ТЗ 4.1/4.2/4.6)."""
+from __future__ import annotations
+
+from sqlalchemy import select
+
+from app.models import AuditAction, AuditLog
+
+
+# ---------------------------------------------------------------------------
+# CRUD + валидация атрибутов
+# ---------------------------------------------------------------------------
+def test_create_and_get_ci(client, auth, ci_type_id):
+    response = client.post(
+        "/api/ci",
+        json={
+            "name": "srv-test-01",
+            "ci_type_id": ci_type_id("server"),
+            "status": "in_service",
+            "attributes": {"ip": "10.1.1.1", "os": "Linux", "cpu": 8, "virtual": True},
+        },
+        headers=auth("engineer"),
+    )
+    assert response.status_code == 201
+    ci = response.json()
+    assert ci["name"] == "srv-test-01"
+    assert ci["attributes"]["ip"] == "10.1.1.1"
+
+    detail = client.get(f"/api/ci/{ci['id']}", headers=auth("viewer"))
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["ci_type"]["code"] == "server"
+    assert body["relationships"] == []
+    assert body["software"] == []
+
+
+def test_create_ci_unknown_type(client, auth):
+    response = client.post(
+        "/api/ci",
+        json={"name": "x", "ci_type_id": 999999},
+        headers=auth("engineer"),
+    )
+    assert response.status_code == 422
+
+
+def test_create_ci_unknown_attribute(client, auth, ci_type_id):
+    response = client.post(
+        "/api/ci",
+        json={
+            "name": "bad-attr",
+            "ci_type_id": ci_type_id("server"),
+            "attributes": {"nonsense": "value"},
+        },
+        headers=auth("engineer"),
+    )
+    assert response.status_code == 422
+
+
+def test_create_ci_wrong_attribute_types(client, auth, ci_type_id):
+    base = {"name": "bad-types", "ci_type_id": ci_type_id("server")}
+    assert client.post(
+        "/api/ci",
+        json={**base, "attributes": {"cpu": "eight"}},
+        headers=auth("engineer"),
+    ).status_code == 422
+    assert client.post(
+        "/api/ci",
+        json={**base, "attributes": {"virtual": "yes"}},
+        headers=auth("engineer"),
+    ).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Список: поиск, фильтры, пагинация
+# ---------------------------------------------------------------------------
+def test_list_filters(client, auth, create_ci):
+    create_ci("alpha-web", "server", attributes={"ip": "10.0.0.1", "os": "Ubuntu"})
+    create_ci("beta-db", "server", attributes={"ip": "10.0.0.2", "os": "RedHat"})
+
+    assert client.get("/api/ci", params={"q": "alpha"}, headers=auth()).json()["total"] == 1
+    assert client.get("/api/ci", params={"type": "server"}, headers=auth()).json()["total"] == 2
+    assert client.get("/api/ci", params={"ip": "10.0.0.2"}, headers=auth()).json()["total"] == 1
+    assert client.get("/api/ci", params={"os": "Ubuntu"}, headers=auth()).json()["total"] == 1
+    assert client.get("/api/ci", params={"status": "in_service"}, headers=auth()).json()["total"] == 2
+    assert client.get("/api/ci", params={"status": "archive"}, headers=auth()).json()["total"] == 0
+
+
+def test_list_pagination(client, auth, create_ci):
+    for i in range(5):
+        create_ci(f"pg-{i}", "server")
+    body = client.get(
+        "/api/ci", params={"page": 2, "page_size": 2}, headers=auth()
+    ).json()
+    assert body["total"] == 5
+    assert body["page"] == 2
+    assert body["page_size"] == 2
+    assert len(body["items"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# Обновление и удаление + аудит
+# ---------------------------------------------------------------------------
+def test_update_ci_records_audit(client, auth, create_ci, db):
+    ci = create_ci("upd-1", "server", attributes={"ip": "1.1.1.1"})
+    response = client.patch(
+        f"/api/ci/{ci['id']}",
+        json={"status": "repair", "description": "в ремонте"},
+        headers=auth("engineer"),
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "repair"
+
+    logs = db.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_type == "ci",
+            AuditLog.entity_id == ci["id"],
+            AuditLog.action == AuditAction.UPDATE,
+        )
+    ).all()
+    assert "status" in {log.field_name for log in logs}
+    assert all(log.username == "engineer" for log in logs)
+
+
+def test_delete_ci_permissions(client, auth, create_ci):
+    ci = create_ci("del-1", "server")
+    assert client.delete(f"/api/ci/{ci['id']}", headers=auth("engineer")).status_code == 403
+    assert client.delete(f"/api/ci/{ci['id']}", headers=auth("admin")).status_code == 204
+    assert client.get(f"/api/ci/{ci['id']}", headers=auth()).status_code == 404
+
+
+def test_get_missing_ci(client, auth):
+    assert client.get("/api/ci/999999", headers=auth()).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Типы КЕ и конструктор атрибутов (ТЗ 4.2)
+# ---------------------------------------------------------------------------
+def test_ci_types_list_contains_seed(client, auth):
+    codes = {t["code"] for t in client.get("/api/ci/types", headers=auth()).json()}
+    assert {
+        "server", "network_device", "workstation",
+        "software", "license", "business_service",
+    } <= codes
+
+
+def test_create_ci_type_admin_only(client, auth):
+    payload = {"code": "printer", "name": "Принтер"}
+    assert client.post("/api/ci/types", json=payload, headers=auth("engineer")).status_code == 403
+
+    created = client.post("/api/ci/types", json=payload, headers=auth("admin"))
+    assert created.status_code == 201
+    assert client.post(
+        "/api/ci/types", json={"code": "printer", "name": "Другой"}, headers=auth("admin")
+    ).status_code == 409
+    assert client.post(
+        "/api/ci/types", json={"code": "Bad Code", "name": "X"}, headers=auth("admin")
+    ).status_code == 422
+
+
+def test_attribute_constructor(client, auth):
+    ci_type = client.post(
+        "/api/ci/types", json={"code": "printer", "name": "Принтер"}, headers=auth("admin")
+    ).json()
+
+    created = client.post(
+        f"/api/ci/types/{ci_type['id']}/attributes",
+        json={"key": "model", "label": "Модель", "field_type": "string"},
+        headers=auth("admin"),
+    )
+    assert created.status_code == 201
+    attr = created.json()
+
+    assert client.post(
+        f"/api/ci/types/{ci_type['id']}/attributes",
+        json={"key": "x", "label": "X", "field_type": "weird"},
+        headers=auth("admin"),
+    ).status_code == 422
+    assert client.post(
+        "/api/ci/types/999999/attributes",
+        json={"key": "y", "label": "Y"},
+        headers=auth("admin"),
+    ).status_code == 404
+
+    updated = client.patch(
+        f"/api/ci/attributes/{attr['id']}",
+        json={"label": "Модель устройства"},
+        headers=auth("admin"),
+    )
+    assert updated.status_code == 200
+    assert updated.json()["label"] == "Модель устройства"
+
+    types = client.get("/api/ci/types", headers=auth()).json()
+    printer = next(t for t in types if t["code"] == "printer")
+    assert any(a["key"] == "model" for a in printer["attribute_defs"])
+
+
+# ---------------------------------------------------------------------------
+# Связи
+# ---------------------------------------------------------------------------
+def test_relationship_lifecycle(client, auth, create_ci):
+    svc = create_ci("svc-a", "business_service")
+    sw = create_ci("sw-a", "software")
+
+    created = client.post(
+        f"/api/ci/{svc['id']}/relationships",
+        json={"dst_ci_id": sw["id"], "rel_type": "uses"},
+        headers=auth("engineer"),
+    )
+    assert created.status_code == 201
+    rel = created.json()
+    assert rel["direction"] == "out"
+    assert rel["ci"]["id"] == sw["id"]
+
+    duplicate = client.post(
+        f"/api/ci/{svc['id']}/relationships",
+        json={"dst_ci_id": sw["id"], "rel_type": "uses"},
+        headers=auth("engineer"),
+    )
+    assert duplicate.status_code == 409
+
+    self_link = client.post(
+        f"/api/ci/{svc['id']}/relationships",
+        json={"dst_ci_id": svc["id"], "rel_type": "uses"},
+        headers=auth("engineer"),
+    )
+    assert self_link.status_code == 422
+
+    bad_type = client.post(
+        f"/api/ci/{svc['id']}/relationships",
+        json={"dst_ci_id": sw["id"], "rel_type": "Bad Type"},
+        headers=auth("engineer"),
+    )
+    assert bad_type.status_code == 422
+
+    card = client.get(f"/api/ci/{svc['id']}", headers=auth()).json()
+    assert any(r["rel_type"] == "uses" for r in card["relationships"])
+
+    assert client.delete(
+        f"/api/ci/relationships/{rel['id']}", headers=auth("engineer")
+    ).status_code == 204
+    assert client.delete(
+        f"/api/ci/relationships/{rel['id']}", headers=auth("engineer")
+    ).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Граф топологии (ТЗ 4.6)
+# ---------------------------------------------------------------------------
+def test_graph_default_chain_excludes_workstations(client, auth, create_ci):
+    svc = create_ci("g-svc", "business_service")
+    sw = create_ci("g-sw", "software")
+    srv = create_ci("g-srv", "server")
+    pc = create_ci("g-pc", "workstation")  # вне критической цепочки
+
+    client.post(
+        f"/api/ci/{svc['id']}/relationships",
+        json={"dst_ci_id": sw["id"], "rel_type": "uses"},
+        headers=auth("engineer"),
+    )
+    client.post(
+        f"/api/ci/{sw['id']}/relationships",
+        json={"dst_ci_id": srv["id"], "rel_type": "runs_on"},
+        headers=auth("engineer"),
+    )
+
+    graph = client.get("/api/ci/graph", headers=auth()).json()
+    ids = {n["id"] for n in graph["nodes"]}
+    assert {svc["id"], sw["id"], srv["id"]} <= ids
+    assert pc["id"] not in ids
+    assert any(e["rel_type"] == "runs_on" for e in graph["edges"])
+    assert graph["build_ms"] >= 0
+
+
+def test_graph_custom_types(client, auth, create_ci):
+    pc = create_ci("g-pc2", "workstation")
+    graph = client.get(
+        "/api/ci/graph", params={"types": "workstation"}, headers=auth()
+    ).json()
+    assert pc["id"] in {n["id"] for n in graph["nodes"]}

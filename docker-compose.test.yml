@@ -1,0 +1,19 @@
+# Прогон автотестов (Этап 7):
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
+#
+# Тесты поднимают отдельную БД cmdb_test (создаётся автоматически в conftest),
+# рабочая cmdb_db не затрагивается.
+services:
+  tests:
+    build:
+      context: ./src/backend
+      target: test
+    environment:
+      - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
+      - SEED_USER_PASSWORD=cmdb-dev-pass
+      - AUTH_SECRET=test-secret-change-me-0123456789abcdef
+    volumes:
+      - ./src/backend:/app
+    depends_on:
+      - db
+    command: ["pytest"]
