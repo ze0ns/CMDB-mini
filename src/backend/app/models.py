@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -72,6 +75,14 @@ class AuditAction(str, enum.Enum):
     MAPPING = "mapping"
     LOGIN = "login"              # успешная аутентификация
     LOGIN_FAILED = "login_failed"  # неудачная попытка входа
+
+
+class ItAssetStatus(str, enum.Enum):
+    """Жизненный цикл ИТ-актива."""
+
+    PLANNED = "planned"  # Планируется
+    IN_USE = "in_use"    # В эксплуатации
+    RETIRED = "retired"  # Выведен из эксплуатации / списан
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +175,9 @@ class CI(Base):
         back_populates="ci", cascade="all, delete-orphan"
     )
     alarms: Mapped[list[Alarm]] = relationship(back_populates="ci")
+    assets: Mapped[list[ItAsset]] = relationship(
+        secondary="it_asset_ci", back_populates="cis"
+    )
 
 
 class Relationship(Base):
@@ -219,6 +233,9 @@ class Software(Base):
     licenses: Mapped[list[License]] = relationship(
         back_populates="software", cascade="all, delete-orphan"
     )
+    assets: Mapped[list[ItAsset]] = relationship(
+        secondary="it_asset_software", back_populates="software"
+    )
 
 
 class License(Base):
@@ -273,6 +290,90 @@ class CISoftware(Base):
     ci: Mapped[CI] = relationship(back_populates="software_links")
     software: Mapped[Software] = relationship()
     license: Mapped[License | None] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# ИТ-Активы (контейнер, объединяющий КЕ и ПО через m2m)
+# ---------------------------------------------------------------------------
+class ItAssetCI(Base):
+    """Привязка КЕ к ИТ-активу (многие-ко-многим)."""
+
+    __tablename__ = "it_asset_ci"
+    __table_args__ = (UniqueConstraint("it_asset_id", "ci_id", name="uq_asset_ci"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    it_asset_id: Mapped[int] = mapped_column(
+        ForeignKey("it_asset.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ci_id: Mapped[int] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ItAssetSoftware(Base):
+    """Привязка ПО к ИТ-активу (многие-ко-многим)."""
+
+    __tablename__ = "it_asset_software"
+    __table_args__ = (
+        UniqueConstraint("it_asset_id", "software_id", name="uq_asset_software"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    it_asset_id: Mapped[int] = mapped_column(
+        ForeignKey("it_asset.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    software_id: Mapped[int] = mapped_column(
+        ForeignKey("software.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ItAsset(Base):
+    """ИТ-актив: самостоятельный объект (закупка/сервис), в состав которого
+    входят несколько конфигурационных единиц и позиций программного
+    обеспечения (ITAM, см. ТЗ — единый учёт ИТ-активов, ПО и лицензий)."""
+
+    __tablename__ = "it_asset"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    asset_code: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True
+    )  # инвентарный номер
+    category: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="other", server_default="other"
+    )  # equipment | service | purchase | other
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[ItAssetStatus] = mapped_column(
+        Enum(ItAssetStatus, name="it_asset_status", native_enum=True),
+        nullable=False,
+        default=ItAssetStatus.IN_USE,
+        index=True,
+    )
+    purchase_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    cis: Mapped[list[CI]] = relationship(
+        secondary="it_asset_ci", back_populates="assets"
+    )
+    software: Mapped[list[Software]] = relationship(
+        secondary="it_asset_software", back_populates="assets"
+    )
 
 
 # ---------------------------------------------------------------------------

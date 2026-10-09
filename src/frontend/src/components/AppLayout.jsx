@@ -2,6 +2,7 @@ import {
   ApartmentOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  GoldOutlined,
   HistoryOutlined,
   SettingOutlined,
   SyncOutlined,
@@ -21,6 +22,7 @@ const MAIN_ITEMS = [
   { key: '/', icon: <DashboardOutlined />, label: 'Дашборд' },
   { key: '/ci', icon: <DatabaseOutlined />, label: 'Реестр КЕ' },
   { key: '/topology', icon: <ApartmentOutlined />, label: 'Топология' },
+  { key: '/it-assets', icon: <GoldOutlined />, label: 'ИТ-Активы' },
   { key: '/licenses', icon: <TrademarkOutlined />, label: 'Лицензии и ПО' },
 ];
 

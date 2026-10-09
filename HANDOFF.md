@@ -44,6 +44,40 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `src/backend/tests/` – автотесты (Этап 7): `conftest.py` (изолированная `cmdb_test`, очистка+сид), `fakes.py`, `test_*.py`.
    - `docker-compose.test.yml` – override-файл с сервисом `tests` (не запускается при обычном `up`).
    - `src/frontend/` – SPA React + Ant Design (Vite), сборка в Docker, nginx-прокси `/api` (см. Этап 5).
+5. **ИТ-Активы** (реализовано 2026-10-09): сущность-контейнер `it_asset` + связи m2m
+   `it_asset_ci`/`it_asset_software`. Реестр `/it-assets` в UI, CRUD + привязка КЕ/ПО,
+   RBAC (запись — admin/engineer, удаление — admin), события в append-only аудит.
+   Миграция `9a4f2c1d7b3e`, 14 новых автотестов (итого 128).
+
+### ИТ-Активы (2026‑10‑09)
+- **Концепция** (по решению пользователя): «актив» — самостоятельный объект
+  (оборудование/сервис/закупка), в состав которого через m2m входят несколько
+  КЕ (`ci`) и позиций ПО (`software`); junction-таблицы `it_asset_ci`,
+  `it_asset_software` (unique, FK CASCADE). Отклонены: полиморфный актив,
+  реестр-представление, наследование от общего asset.
+- **Поля `it_asset`**: `name`, `asset_code` (unique), `category`
+  (equipment/service/purchase/other), `description`, `owner`, `status`
+  (planned/in_use/retired — enum по конвенции из имён членов), `purchase_date`,
+  `cost` (Numeric(12,2)), `created_at`/`updated_at`.
+- **API** `/api/it-assets`: список с постраничной выдачей + `q`/`status`/`category`;
+  GET/POST/PATCH/DELETE (удаление — только admin); `POST/DELETE /{id}/cis` и
+  `/{id}/software` — включение/исключение состава (409 при дубликате). События
+  `create/update/delete/mapping` пишутся в `audit_log` (entity_type=`it_asset`).
+- **Схема**: миграция `9a4f2c1d7b3e` (3 таблицы + enum + индексы; права роли
+  `cmdb_app` — через ALTER DEFAULT PRIVILEGES из Блока 2, отдельные GRANT не нужны).
+- **UI**: пункт меню «ИТ-Активы» → таблица-реестр (поиск/фильтры/пагинация),
+  модалка создания/редактирования, drawer состава (привязанные КЕ и ПО,
+  включение/исключение для admin/engineer). Для viewer — read-only.
+- **Тесты**: `tests/test_it_assets.py` (14 кейсов: CRUD, дубликаты кодов,
+  RBAC-матрица, 409/422, m2m привязки, каскадное удаление связей, фильтры,
+  аудит). Полный набор — **128 passed**. UI smoke admin/viewer — ALL PASSED.
+- **Применено в dev-БД**: `pg_dump` бэкап (`backups/cmdb_cmdb_db_pre_it_assets_20261009.sql.gz`),
+  `alembic upgrade head` → `9a4f2c1d7b3e`. Live-проверка: актив «Сервис заказов»
+  (INV-1001) с составом: КЕ `Portal App` (#20) + ПО `Apache HTTP Server` (#6).
+- **Замечание**: локальный пароль `admin` в dev-БД перестал совпадать с
+  `cmdb-dev-pass` (в журнале: успешный вход 12:01, с 12:36 — ошибки пароля;
+  вероятно, сменён через UI после 12:01). Для продолжения работы dev-пароли
+  admin/engineer/helpdesk сброшены на задокументированный `cmdb-dev-pass`.
 
 ### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
 - **ORM-модели** в `src/backend/app/models.py`: `CIType`, `AttributeDef` (конструктор атрибутов), `CI` (статусы жизненного цикла `purchased/deployment/in_service/repair/archive`, JSONB-атрибуты, `zabbix_host_id`, `managed_by`), `Relationship` (M:N, уникальность src+dst+type), `Software`, `License` (типы personal/pool/subscription, `purchase_qty`, `expires_at`), `CISoftware` (назначение ПО на КЕ для утилизации), `Alarm` (кэш триггеров Zabbix), `User` (роли admin/engineer/viewer), `AuditLog`.

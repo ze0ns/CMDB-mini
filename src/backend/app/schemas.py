@@ -1,7 +1,7 @@
 """Pydantic schemas for the CMDB API."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,6 +11,7 @@ from app.models import (
     AlarmState,
     AuditAction,
     CIStatus,
+    ItAssetStatus,
     LicenseType,
     SoftwareType,
 )
@@ -271,3 +272,63 @@ class GraphOut(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
     build_ms: float
+
+
+# ---------------------------------------------------------------------------
+# ИТ-Активы (контейнер: несколько КЕ и позиций ПО)
+# ---------------------------------------------------------------------------
+class ItAssetOut(ORMModel):
+    id: int
+    name: str
+    asset_code: str | None
+    category: str
+    description: str | None
+    owner: str | None
+    status: ItAssetStatus
+    purchase_date: date | None
+    cost: float | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ItAssetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    asset_code: str | None = Field(default=None, max_length=64)
+    category: str = Field(
+        default="other", max_length=64, pattern=r"^[a-z][a-z0-9_-]*$"
+    )
+    description: str | None = None
+    owner: str | None = Field(default=None, max_length=256)
+    status: ItAssetStatus = ItAssetStatus.IN_USE
+    purchase_date: date | None = None
+    cost: float | None = Field(default=None, ge=0)
+
+
+class ItAssetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    asset_code: str | None = Field(default=None, max_length=64)
+    category: str | None = Field(
+        default=None, max_length=64, pattern=r"^[a-z][a-z0-9_-]*$"
+    )
+    description: str | None = None
+    owner: str | None = Field(default=None, max_length=256)
+    status: ItAssetStatus | None = None
+    purchase_date: date | None = None
+    cost: float | None = Field(default=None, ge=0)
+
+
+class ItAssetDetail(ItAssetOut):
+    cis: list[CIRef] = []
+    software: list[SoftwareOut] = []
+
+
+class ItAssetCIAttach(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ci_id: int
+
+
+class ItAssetSoftwareAttach(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    software_id: int

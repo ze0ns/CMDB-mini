@@ -10,6 +10,7 @@ import Users from './pages/admin/Users';
 import CICard from './pages/CICard';
 import CIList from './pages/CIList';
 import Dashboard from './pages/Dashboard';
+import ItAssets from './pages/ItAssets';
 import Licenses from './pages/Licenses';
 import Login from './pages/Login';
 import Topology from './pages/Topology';
@@ -55,6 +56,7 @@ export default function App() {
             <Route path="/ci" element={<CIList />} />
             <Route path="/ci/:id" element={<CICard />} />
             <Route path="/topology" element={<Topology />} />
+            <Route path="/it-assets" element={<ItAssets />} />
             <Route path="/licenses" element={<Licenses />} />
             <Route
               path="/admin/users"

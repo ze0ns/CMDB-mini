@@ -1,0 +1,535 @@
+import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Card,
+  DatePicker,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import dayjs from 'dayjs';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { useAuth } from '../auth';
+
+// ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
+
+const CATEGORY_LABELS = {
+  equipment: 'Оборудование',
+  service: 'Сервис',
+  purchase: 'Закупка',
+  other: 'Прочее',
+};
+
+const STATUS_LABELS = {
+  planned: 'Планируется',
+  in_use: 'В эксплуатации',
+  retired: 'Списан',
+};
+
+const STATUS_COLORS = { planned: 'orange', in_use: 'green', retired: 'default' };
+
+// ---------------------------------------------------------------------------
+// Модалка создания/редактирования
+// ---------------------------------------------------------------------------
+function AssetModal({ open, asset, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    if (asset) {
+      form.setFieldsValue({
+        ...asset,
+        purchase_date: asset.purchase_date ? dayjs(asset.purchase_date) : null,
+      });
+    } else {
+      form.setFieldsValue({ status: 'in_use', category: 'other' });
+    }
+  }, [open, asset, form]);
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      const payload = {
+        ...values,
+        purchase_date: values.purchase_date
+          ? values.purchase_date.format('YYYY-MM-DD')
+          : null,
+      };
+      if (asset) {
+        await api(`/api/it-assets/${asset.id}`, { method: 'PATCH', body: payload });
+        message.success('ИТ-актив обновлён');
+      } else {
+        await api('/api/it-assets', { method: 'POST', body: payload });
+        message.success('ИТ-актив создан');
+      }
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={asset ? `ИТ-актив #${asset.id}` : 'Новый ИТ-актив'}
+      okText={asset ? 'Сохранить' : 'Создать'}
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={560}
+      destroyOnClose
+    >
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item
+          name="name"
+          label="Название"
+          rules={[{ required: true, message: 'Укажите название' }]}
+        >
+          <Input maxLength={256} placeholder="Напр.: Сервис заказов" />
+        </Form.Item>
+        <Form.Item name="asset_code" label="Инвентарный номер">
+          <Input maxLength={64} placeholder="INV-1001" />
+        </Form.Item>
+        <Form.Item name="category" label="Категория">
+          <Select
+            options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+          />
+        </Form.Item>
+        <Form.Item name="owner" label="Владелец / подразделение">
+          <Input maxLength={256} />
+        </Form.Item>
+        <Form.Item name="status" label="Статус">
+          <Select
+            options={Object.entries(STATUS_LABELS).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+          />
+        </Form.Item>
+        <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item name="purchase_date" label="Дата покупки" style={{ flex: 1 }}>
+            <DatePicker style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="cost" label="Стоимость, ₽" style={{ flex: 1 }}>
+            <InputNumber min={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Space>
+        <Form.Item name="description" label="Описание">
+          <Input.TextArea rows={3} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Состав актива: КЕ и ПО (m2m)
+// ---------------------------------------------------------------------------
+function AttachSelect({ options, placeholder, onAdd, canWrite }) {
+  const [value, setValue] = useState();
+  if (!canWrite) return null;
+  return (
+    <Space.Compact style={{ marginBottom: 12, display: 'flex' }}>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        placeholder={placeholder}
+        value={value}
+        options={options}
+        onChange={setValue}
+        style={{ flex: 1 }}
+      />
+      <Button
+        type="primary"
+        disabled={!value}
+        onClick={() => {
+          onAdd(value);
+          setValue(undefined);
+        }}
+      >
+        Добавить
+      </Button>
+    </Space.Compact>
+  );
+}
+
+function AssetsDrawer({ assetId, onClose, canWrite }) {
+  const [detail, setDetail] = useState(null);
+  const [cis, setCis] = useState([]);
+  const [software, setSoftware] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!assetId) return;
+    setLoading(true);
+    try {
+      const [d, ciPage, swPage] = await Promise.all([
+        api(`/api/it-assets/${assetId}`),
+        api('/api/ci?page_size=200'),
+        api('/api/assets/software?page_size=200'),
+      ]);
+      setDetail(d);
+      setCis(ciPage.items);
+      setSoftware(swPage.items);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [assetId]);
+
+  useEffect(() => {
+    load();
+  }, [load, assetId]);
+
+  const ownCiIds = useMemo(
+    () => new Set((detail?.cis || []).map((c) => c.id)),
+    [detail],
+  );
+  const ownSwIds = useMemo(
+    () => new Set((detail?.software || []).map((s) => s.id)),
+    [detail],
+  );
+
+  const addCi = async (ciId) => {
+    try {
+      await api(`/api/it-assets/${assetId}/cis`, {
+        method: 'POST',
+        body: { ci_id: ciId },
+      });
+      message.success('КЕ включена в состав');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+  const removeCi = async (ciId) => {
+    try {
+      await api(`/api/it-assets/${assetId}/cis/${ciId}`, { method: 'DELETE' });
+      message.success('КЕ исключена');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+  const addSw = async (swId) => {
+    try {
+      await api(`/api/it-assets/${assetId}/software`, {
+        method: 'POST',
+        body: { software_id: swId },
+      });
+      message.success('ПО включено в состав');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+  const removeSw = async (swId) => {
+    try {
+      await api(`/api/it-assets/${assetId}/software/${swId}`, { method: 'DELETE' });
+      message.success('ПО исключено');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  return (
+    <Drawer
+      title={detail ? `ИТ-актив #${detail.id} — ${detail.name}` : 'ИТ-актив'}
+      open={!!assetId}
+      onClose={onClose}
+      width={640}
+      loading={loading}
+    >
+      {detail && (
+        <>
+          <Typography.Paragraph>
+            {detail.description || 'Без описания.'} Владелец: {detail.owner || '—'}.
+          </Typography.Paragraph>
+
+          <Typography.Title level={5}>Конфигурационные единицы</Typography.Title>
+          <AttachSelect
+            canWrite={canWrite}
+            options={cis
+              .filter((c) => !ownCiIds.has(c.id))
+              .map((c) => ({ value: c.id, label: `${c.name} (${c.type_code})` }))}
+            placeholder="Выберите КЕ для включения"
+            onAdd={addCi}
+          />
+          {detail.cis.length === 0 ? (
+            <Empty description="В состав не включено ни одной КЕ" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          ) : (
+            <Table
+              size="small"
+              rowKey="id"
+              pagination={false}
+              dataSource={detail.cis}
+              columns={[
+                { title: 'КЕ', dataIndex: 'name' },
+                { title: 'Тип', dataIndex: 'type_code' },
+                {
+                  title: 'Статус',
+                  dataIndex: 'status',
+                  render: (s) => <Tag color={s === 'in_service' ? 'green' : 'default'}>{s}</Tag>,
+                },
+                ...(canWrite
+                  ? [
+                      {
+                        title: '',
+                        key: 'act',
+                        width: 60,
+                        render: (_, rec) => (
+                          <Popconfirm title="Исключить КЕ?" onConfirm={() => removeCi(rec.id)}>
+                            <Button size="small" danger icon={<DeleteOutlined />} />
+                          </Popconfirm>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+
+          <Typography.Title level={5} style={{ marginTop: 24 }}>
+            Программное обеспечение
+          </Typography.Title>
+          <AttachSelect
+            canWrite={canWrite}
+            options={software
+              .filter((s) => !ownSwIds.has(s.id))
+              .map((s) => ({ value: s.id, label: `${s.name}${s.version ? ` ${s.version}` : ''} (${s.vendor || '—'})` }))}
+            placeholder="Выберите ПО для включения"
+            onAdd={addSw}
+          />
+          {detail.software.length === 0 ? (
+            <Empty description="В состав не включено ни одной позиции ПО" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          ) : (
+            <Table
+              size="small"
+              rowKey="id"
+              pagination={false}
+              dataSource={detail.software}
+              columns={[
+                { title: 'ПО', dataIndex: 'name' },
+                { title: 'Версия', dataIndex: 'version' },
+                { title: 'Вендор', dataIndex: 'vendor' },
+                ...(canWrite
+                  ? [
+                      {
+                        title: '',
+                        key: 'act',
+                        width: 60,
+                        render: (_, rec) => (
+                          <Popconfirm title="Исключить ПО?" onConfirm={() => removeSw(rec.id)}>
+                            <Button size="small" danger icon={<DeleteOutlined />} />
+                          </Popconfirm>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+        </>
+      )}
+    </Drawer>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Страница реестра ИТ-активов
+// ---------------------------------------------------------------------------
+export default function ItAssets() {
+  const { canWrite } = useAuth();
+
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState();
+  const [category, setCategory] = useState();
+  const [loading, setLoading] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [drawerId, setDrawerId] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page, page_size: pageSize });
+      if (q) params.set('q', q);
+      if (status) params.set('status', status);
+      if (category) params.set('category', category);
+      const data = await api(`/api/it-assets?${params}`);
+      setRows(data.items);
+      setTotal(data.total);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, pageSize, q, status, category]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const remove = async (id) => {
+    try {
+      await api(`/api/it-assets/${id}`, { method: 'DELETE' });
+      message.success('ИТ-актив удалён');
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
+  const columns = [
+    { title: '№', dataIndex: 'id', width: 60 },
+    { title: 'Название', dataIndex: 'name' },
+    { title: 'Инв. №', dataIndex: 'asset_code', width: 120 },
+    {
+      title: 'Категория',
+      dataIndex: 'category',
+      width: 130,
+      render: (c) => CATEGORY_LABELS[c] || c,
+    },
+    { title: 'Владелец', dataIndex: 'owner', width: 160 },
+    {
+      title: 'Статус',
+      dataIndex: 'status',
+      width: 140,
+      render: (s) => <Tag color={STATUS_COLORS[s]}>{STATUS_LABELS[s] || s}</Tag>,
+    },
+    {
+      title: 'Стоимость, ₽',
+      dataIndex: 'cost',
+      width: 130,
+      render: (v) => (v == null ? '—' : v.toLocaleString('ru-RU')),
+    },
+  ];
+
+  if (canWrite) {
+    columns.push({
+      title: 'Действия',
+      key: 'actions',
+      width: 150,
+      render: (_, rec) => (
+        <>
+          <Button
+            size="small"
+            icon={<EditOutlined />}
+            onClick={() => {
+              setEditing(rec);
+              setModalOpen(true);
+            }}
+          />
+          <Popconfirm title="Удалить актив?" onConfirm={() => remove(rec.id)}>
+            <Button size="small" danger icon={<DeleteOutlined />} style={{ marginLeft: 8 }} />
+          </Popconfirm>
+        </>
+      ),
+    });
+  }
+
+  return (
+    <Card
+      title="ИТ-Активы"
+      extra={
+        canWrite ? (
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => {
+              setEditing(null);
+              setModalOpen(true);
+            }}
+          >
+            Создать актив
+          </Button>
+        ) : null
+      }
+    >
+      <Space wrap style={{ marginBottom: 16 }}>
+        <Input.Search
+          allowClear
+          placeholder="Поиск по названию / инв. №"
+          style={{ width: 260 }}
+          onSearch={setQ}
+        />
+        <Select
+          allowClear
+          placeholder="Статус"
+          style={{ width: 180 }}
+          value={status}
+          onChange={setStatus}
+          options={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+        />
+        <Select
+          allowClear
+          placeholder="Категория"
+          style={{ width: 180 }}
+          value={category}
+          onChange={setCategory}
+          options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))}
+        />
+      </Space>
+
+      <Table
+        rowKey="id"
+        loading={loading}
+        dataSource={rows}
+        columns={columns}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          onChange: (p, ps) => {
+            setPage(p);
+            setPageSize(ps);
+          },
+        }}
+        onRow={(rec) => ({
+          style: { cursor: 'pointer' },
+          onClick: () => setDrawerId(rec.id),
+        })}
+      />
+
+      <AssetModal
+        open={modalOpen}
+        asset={editing}
+        onClose={() => setModalOpen(false)}
+        onSaved={load}
+      />
+      <AssetsDrawer
+        assetId={drawerId}
+        canWrite={canWrite}
+        onClose={() => setDrawerId(null)}
+      />
+    </Card>
+  );
+}

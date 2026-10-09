@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import require_auth
 from app.metrics import metrics_middleware, metrics_response
-from app.routers import admin, assets, audit, auth, ci, dashboard
+from app.routers import admin, assets, audit, auth, ci, dashboard, it_assets
 
 logging.basicConfig(level=logging.INFO)
 
@@ -70,6 +70,7 @@ async def _data_error_handler(request, _exc):
 # ТЗ 7.3: весь API требует аутентификации (логин открыт; /healthz и docs — нет)
 app.include_router(ci.router, dependencies=[Depends(require_auth)])
 app.include_router(assets.router, dependencies=[Depends(require_auth)])
+app.include_router(it_assets.router, dependencies=[Depends(require_auth)])
 app.include_router(audit.router, dependencies=[Depends(require_auth)])
 app.include_router(admin.router, dependencies=[Depends(require_auth)])
 app.include_router(dashboard.router, dependencies=[Depends(require_auth)])
