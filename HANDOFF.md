@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `06f5822`)
+## Current Progress (as of 2026‑10‑09, commit `07f704c`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -31,6 +31,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `051caf5` **Stage 8**: CI/CD (GH Actions + GitLab), внутренний УЦ (TLS), бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`, Makefile, README
    - `5d9057f` **Security remediation plan** (`SECURITY_REMEDIATION_PLAN.md`): 20 находок аудита, 5 блоков исправлений
    - `06f5822` **Security Block 1**: dev-заголовок `X-Username` выключен по умолчанию, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, прод-валидация конфигурации
+   - `73625ab` **Security Block 2**: append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов, TLS-валидация LDAP/AD, шифрованные бэкапы
+   - `07f704c` Docs: план — Блок 2 отмечен выполненным
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
@@ -147,9 +149,27 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - Тесты: `test_auth.py` обновлён, новый `test_security_regression.py`; `conftest.py` сбрасывает лимитер перед каждым тестом. **81 passed** (+11).
 - Проверено вживую: `X-Username`→401; viewer/engineer на sync→403; admin→200 (`skipped`); LDAP-injection username→422; HTTPS-логин→200; `nginx -t` ok.
 
+### Блок 2 аудита безопасности завершён (2026‑10‑09, коммит `73625ab`)
+- План: `SECURITY_REMEDIATION_PLAN.md`. Блок 2 закрывает критичные находки #3 (журнал аудита физически удаляем), #4 (приложение под владельцем БД), #5 (секреты в открытом виде), #17 (TLS LDAP/AD не валидируется).
+- `alembic/versions/b3f1c2a9d7e4_...py` (новый) — `audit_log_immutable()` + триггер `trg_audit_log_immutable` (`BEFORE UPDATE OR DELETE`, `ERRCODE=insufficient_privilege`; `TRUNCATE` намеренно разрешён, чтобы тестовый сброс `_truncate_all` работал); `CREATE EXTENSION pgcrypto`; разовое шифрование существующих `license.license_key`; провижининг least-privilege роли `cmdb_app` при заданном `CMDB_APP_DB_PASSWORD` (создание/пароль/`GRANT` + `REVOKE UPDATE, DELETE, TRUNCATE ON audit_log`).
+- `alembic/env.py` — URL миграций берётся из `MIGRATION_DATABASE_URL` (владелец БД, DDL) с фолбэком на `DATABASE_URL`.
+- `app/crypto.py` (новый) — `EncryptedText(TypeDecorator)`: `bind_expression`/`column_expression` шифруют и расшифровывают через `pgp_sym_encrypt`/`pgp_sym_decrypt` при `DATA_ENCRYPTION_KEY`; без ключа колонка работает как обычный `Text`. `cache_ok=False`. ⚠️ `pgp_sym_decrypt(bytea,text)` возвращает **text** — без `convert_from`.
+- `app/ldap_tls.py` (новый) — `build_tls(verify, ca_certs_file)` c `CERT_REQUIRED` по умолчанию; используется в `app/security.py` (LDAP) и `app/integrations/ad.py` (AD).
+- `app/audit.py` — `_is_sensitive()` исключает `password_hash`, `license_key`, `*_password`, `*_token`, `secret` из diff-ов и снимков.
+- `app/models.py` — `License.license_key` через `EncryptedText`.
+- `app/routers/assets.py` — `_license_out()`/`_is_admin()`: ключ лицензии отдаётся `***` всем, кроме ADMIN (list/create/update).
+- `app/security.py` — `validate_security_config()` требует `DATA_ENCRYPTION_KEY` ≥ 32 байт в проде; поля `ldap_tls_verify`/`ldap_ca_cert` в `DEFAULT_AUTH_SETTINGS`.
+- `app/routers/admin.py` — поля `tls_verify`/`ca_cert` (AD) и `ldap_tls_verify`/`ldap_ca_cert` (auth).
+- `infra/backup/Dockerfile` (новый, `postgres:16-alpine` + `gnupg`) + `backup.sh`/`restore.sh` — gpg AES256 (`BACKUP_ENCRYPTION_PASSWORD`, суффикс `.sql.gz.gpg`), расшифровка при restore; `docker-compose.backup.yml` теперь `build: ./infra/backup`.
+- `docker-compose.yml`, `docker-compose.test.yml`, `.env.example`, `README.md`, `infra/README.md` — роль `cmdb_app`/`MIGRATION_DATABASE_URL`/`DATA_ENCRYPTION_KEY`/шифрование бэкапов, off-host выгрузка.
+- Тесты: новый `test_security_block2.py` (иммутабельность аудита, отсутствие секретов в аудите, маскировка+шифрование ключа, TLS-дефолты), обновлён `test_auth.py::test_validate_security_config`, `conftest.py` задаёт `DATA_ENCRYPTION_KEY`. **87 passed** (+6).
+- ⚠️ Dev-БД теперь под `cmdb_app` (рантайм); миграции — под владельцем `cmdb_user` через `MIGRATION_DATABASE_URL`. Пароль роли приложения: `CMDB_APP_DB_PASSWORD` (dev: `cmdb-app-dev-pass`). Перед миграцией на dev снят бэкап `/tmp/opencode/cmdb_preblock2_20261009T072402Z.sql.gz`.
+- Проверено вживую: 2 соединения `cmdb_app` в `pg_stat_activity`; `UPDATE`/`DELETE` по `audit_log` под `cmdb_app` → `permission denied`; admin видит ключ, helpdesk — `***`; сырое `license_key` — base64-шифротекст; бэкап `.sql.gz.gpg` расшифрован и восстановлен в scratch-БД.
+- Не сделано: TLS-поля (`tls_verify`/`ca_cert`) пока не выведены в UI `Settings.jsx` (опционально); мусорные dev-артефакты (тестовые ПО/лицензия, `.gpg`-бэкапы) не чистились.
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
-- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), Блок 1 выполнен. Осталось: Блок 2 (иммутабельность аудита + least-privilege БД-роль + шифрование секретов), Блок 3 (N+1, индексы, пул, типизация, обработчики 409/422), Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
+- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–2 выполнены. Осталось: Блок 3 (N+1, индексы, пул, типизация, обработчики 409/422), Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
 - Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
@@ -171,7 +191,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 7. ~~**Testing (Этап 7)**~~ — DONE (commit `606c1ee`): pytest + TestClient, 69 тестов на изолированной БД, покрытие ~85%, найден и исправлен баг с `rel_type` (500→422). См. раздел «Этап 7».
 8. ~~**CI/CD + deploy (Этап 8)**~~ — DONE (commit `051caf5`): GitHub Actions + GitLab CI, внутренний УЦ (TLS), ежедневные бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`. См. раздел «Этап 8».
 9. ~~**Security Block 1 (аудит)**~~ — DONE (commit `06f5822`): dev-заголовок выключен по умолчанию + прод-гейт, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, валидация конфигурации. См. раздел «Блок 1 аудита».
-10. **Security Block 2–5 (аудит)** — TODO: иммутабельность аудита + least-privilege БД-роль + шифрование секретов (Блок 2); N+1/индексы/пул/типизация/обработчики (Блок 3); non-root/healthcheck/nginx-заголовки/креды (Блок 4); регрессии/CI/приёмка (Блок 5). План: `SECURITY_REMEDIATION_PLAN.md`.
+10. ~~**Security Block 2 (аудит)**~~ — DONE (commit `73625ab`, план `07f704c`): append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов (pgcrypto), TLS-валидация LDAP/AD, шифрованные бэкапы. См. раздел «Блок 2 аудита».
+11. **Security Block 3–5 (аудит)** — TODO: Блок 3 (N+1/индексы/пул/типизация/обработчики 409/422), Блок 4 (non-root/healthcheck/nginx-заголовки/креды), Блок 5 (регрессии/CI/приёмка). План: `SECURITY_REMEDIATION_PLAN.md`.
 
 ## How to run & verify (для следующего агента)
 ```bash
@@ -179,7 +200,9 @@ cd /srv/cmdb
 ./infra/ca/gen_ca.sh                  # внутренний корневой УЦ (один раз, в infra/certs/)
 ./infra/gen_cert.sh                   # серверный сертификат, подписанный УЦ (infra/certs/)
 docker compose up -d --build          # backend: http://localhost:8010, портал: https://localhost, фронт dev: http://localhost:3000
-docker compose run --rm backend alembic upgrade head   # миграции
+docker compose run --rm backend alembic upgrade head   # миграции (MIGRATION_DATABASE_URL → владелец cmdb_user)
+# восстановление зашифрованного бэкапа:
+BACKUP_ENCRYPTION_PASSWORD=... ./infra/backup/restore.sh backups/<файл>.sql.gz.gpg
 docker compose run --rm backend python -m app.seed     # типы/атрибуты/пользователи+пароли (идемпотентно)
 docker compose run --rm backend python -m scripts.smoke_integrations  # smoke интеграций
 docker compose run --rm backend python -m scripts.smoke_auth          # smoke аутентификации
@@ -236,6 +259,8 @@ curl -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
 - Docker Compose for local/staging (2 vCPU / 4 GB RAM target).
 - Language of UI/docs: Russian (per TЗ).
 - Scope: internal IT-department-only portal; graph only for critical chain Бизнес-сервис → ПО → Сервер → Сетевое устройство (no graph for PCs).
+- **DB-роли (Блок 2 аудита):** рантайм ходит под least-privilege `cmdb_app` (`DATABASE_URL`), миграции/DCL — под владельцем `cmdb_user` (`MIGRATION_DATABASE_URL`). Роль `cmdb_app` создаётся миграцией `b3f1c2a9d7e4` при заданном `CMDB_APP_DB_PASSWORD`; у неё нет `UPDATE`/`DELETE`/`TRUNCATE` на `audit_log` (плюс триггер `trg_audit_log_immutable`). Тесты НЕ провижинят роль (в `docker-compose.test.yml` пароль не задан).
+- **Шифрование секретов:** колонки с `EncryptedText` (`license.license_key`) шифруются pgcrypto при заданном `DATA_ENCRYPTION_KEY` (≥ 32 байта; в prod обязателен). Бэкапы шифруются gpg AES256 при `BACKUP_ENCRYPTION_PASSWORD` (суффикс `.sql.gz.gpg`).
 
 ## File Locations (for future agents)
 - `/srv/cmdb/HANDOFF.md` – this handoff document.
