@@ -4,7 +4,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -47,6 +49,23 @@ app.add_middleware(
 
 # Этап 8: метрики Prometheus (счётчики/гистограммы HTTP + доменные показатели)
 app.middleware("http")(metrics_middleware)
+
+# Блок 3 аудита: не валим 500 на ошибках целостности/типов, а отдаём 409/422
+@app.exception_handler(IntegrityError)
+async def _integrity_error_handler(request, _exc):
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "Конфликт данных: дубликат или нарушение целостности"},
+    )
+
+
+@app.exception_handler(DataError)
+async def _data_error_handler(request, _exc):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Некорректные данные (значение не помещается в поле)"},
+    )
+
 
 # ТЗ 7.3: весь API требует аутентификации (логин открыт; /healthz и docs — нет)
 app.include_router(ci.router, dependencies=[Depends(require_auth)])

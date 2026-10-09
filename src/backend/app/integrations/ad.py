@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.models import (
     CI,
@@ -148,6 +148,7 @@ def sync_workstations(db, conn=None) -> dict:
     run = _run_start(db, "ad_workstations")
     created = updated = processed = 0
     try:
+        db.execute(text("SELECT pg_advisory_xact_lock(7374301)"))
         conn = conn or _connection_factory(settings)
         from ldap3 import SUBTREE
 
@@ -159,7 +160,7 @@ def sync_workstations(db, conn=None) -> dict:
             days=int(settings["stale_days"])
         )
 
-        entries = conn.extend.standard.paged_search(
+        entries = list(conn.extend.standard.paged_search(
             search_base=settings["base_dn"],
             search_filter="(objectClass=computer)",
             search_scope=SUBTREE,
@@ -168,7 +169,22 @@ def sync_workstations(db, conn=None) -> dict:
                 "pwdLastSet", "managedBy", "dNSHostName", "lastLogonTimestamp",
             ],
             paged_size=int(settings["page_size"]),
-        )
+        ))
+
+        # Блок 3 (N+1): существующие ПК этого типа одним запросом по именам
+        names = [
+            str((entry.get("attributes") or {}).get("sAMAccountName")).rstrip("$")
+            for entry in entries
+            if (entry.get("attributes") or {}).get("sAMAccountName")
+        ]
+        existing_by_name: dict[str, CI] = {
+            ci.name: ci
+            for ci in db.scalars(
+                select(CI).where(
+                    CI.ci_type_id == type_id, CI.name.in_(names)
+                )
+            )
+        } if names else {}
 
         for entry in entries:
             attrs = entry.get("attributes", {}) or {}
@@ -184,12 +200,7 @@ def sync_workstations(db, conn=None) -> dict:
             managed_by = _resolve_managed_by(conn, attrs.get("managedBy"))
             dns = attrs.get("dNSHostName")
 
-            ci = db.scalar(
-                select(CI).where(
-                    CI.ci_type_id == type_id,
-                    CI.name == name,
-                )
-            )
+            ci = existing_by_name.get(name)
 
             new_attrs: dict = {}
             if os_name:

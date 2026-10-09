@@ -19,6 +19,7 @@ from app.models import (
     User,
 )
 from app.schemas import (
+    AssignSoftwareIn,
     CISoftwareItem,
     LicenseCreate,
     LicenseOut,
@@ -145,6 +146,35 @@ def _utilization(db: DbSession, software_id: int) -> tuple[int, int]:
     return int(purchased), int(assigned)
 
 
+def _utilization_map(db: DbSession, software_ids) -> dict[int, tuple[int, int]]:
+    """Пакетный расчёт утилизации: 2 запроса на все ПО (Блок 3, N+1).
+
+    Заменяет вызов ``_utilization`` в цикле, который давал 2 запроса на
+    каждую лицензию.
+    """
+    ids = list(dict.fromkeys(s for s in software_ids if s is not None))
+    if not ids:
+        return {}
+    purchased: dict[int, int] = dict(
+        db.execute(
+            select(License.software_id, func.sum(License.purchase_qty))
+            .where(License.software_id.in_(ids))
+            .group_by(License.software_id)
+        ).all()
+    )
+    assigned: dict[int, int] = dict(
+        db.execute(
+            select(CISoftware.software_id, func.count(CISoftware.id))
+            .where(CISoftware.software_id.in_(ids))
+            .group_by(CISoftware.software_id)
+        ).all()
+    )
+    return {
+        sid: (int(purchased.get(sid, 0) or 0), int(assigned.get(sid, 0) or 0))
+        for sid in ids
+    }
+
+
 def _license_out(lic: License, *, include_key: bool) -> LicenseOut:
     """Сериализовать лицензию; ключ показываем только администратору (Блок 2)."""
     data = LicenseOut.model_validate(lic)
@@ -192,8 +222,9 @@ def list_licenses(
 
     items = []
     include_key = _is_admin(user)
+    util = _utilization_map(db, [l.software_id for l in rows])
     for lic in rows:
-        purchased, assigned = _utilization(db, lic.software_id)
+        purchased, assigned = util.get(lic.software_id, (0, 0))
         items.append(
             LicenseWithUtil(
                 **_license_out(lic, include_key=include_key).model_dump(),
@@ -290,41 +321,36 @@ def delete_license(lic_id: int, db: DbSession, user: CurrentUser):
     summary="Назначить ПО на КЕ",
 )
 def assign_software(
-    ci_id: int, payload: dict, db: DbSession, user: CurrentUser
+    ci_id: int, payload: AssignSoftwareIn, db: DbSession, user: CurrentUser
 ):
-    from fastapi import HTTPException as HE
-
-    sw_id = payload.get("software_id")
-    lic_id = payload.get("license_id")
-    if not sw_id:
-        raise HE(422, "software_id обязателен")
-    sw = db.get(Software, sw_id)
+    sw = db.get(Software, payload.software_id)
     if sw is None:
-        raise HE(404, "ПО не найдено")
+        raise HTTPException(404, "ПО не найдено")
     from app.models import CI
 
     if db.get(CI, ci_id) is None:
-        raise HE(404, "КЕ не найдена")
-    if lic_id:
-        lic = db.get(License, lic_id)
-        if lic is None or lic.software_id != sw_id:
-            raise HE(422, "Лицензия не принадлежит этому ПО")
+        raise HTTPException(404, "КЕ не найдена")
+    if payload.license_id:
+        lic = db.get(License, payload.license_id)
+        if lic is None or lic.software_id != payload.software_id:
+            raise HTTPException(422, "Лицензия не принадлежит этому ПО")
 
     exists = db.scalar(
         select(CISoftware).where(
-            CISoftware.ci_id == ci_id, CISoftware.software_id == sw_id
+            CISoftware.ci_id == ci_id, CISoftware.software_id == payload.software_id
         )
     )
     if exists:
-        raise HE(409, "ПО уже назначено на эту КЕ")
+        raise HTTPException(409, "ПО уже назначено на эту КЕ")
 
-    link = CISoftware(ci_id=ci_id, software_id=sw_id, license_id=lic_id)
+    link = CISoftware(ci_id=ci_id, software_id=payload.software_id,
+                      license_id=payload.license_id)
     db.add(link)
     db.flush()
     log_action(
         db, action=AuditAction.MAPPING, entity_type="ci_software", entity_id=link.id,
         username=user.username if user else None,
-        new_value=f"ci:{ci_id} <- software:{sw_id}",
+        new_value=f"ci:{ci_id} <- software:{payload.software_id}",
     )
     db.commit()
     db.refresh(link)
@@ -373,14 +399,22 @@ def license_alerts(db: DbSession, warning_days: int = Query(default=30, ge=0)):
 
     licenses = db.scalars(select(License)).all()
     expiring, deficit = [], []
+    util = _utilization_map(db, [l.software_id for l in licenses])
+    sw_names: dict[int, str] = dict(
+        db.execute(
+            select(Software.id, Software.name).where(
+                Software.id.in_(list(dict.fromkeys(l.software_id for l in licenses)))
+            )
+        ).all()
+    ) if licenses else {}
     for lic in licenses:
-        purchased, assigned = _utilization(db, lic.software_id)
-        sw = db.get(Software, lic.software_id)
+        purchased, assigned = util.get(lic.software_id, (0, 0))
+        sw_name = sw_names.get(lic.software_id)
         available = purchased - assigned
         if available < 0:
             deficit.append({
                 "license_id": lic.id,
-                "software": sw.name if sw else None,
+                "software": sw_name,
                 "purchased": purchased,
                 "assigned": assigned,
                 "shortage": -available,
@@ -388,7 +422,7 @@ def license_alerts(db: DbSession, warning_days: int = Query(default=30, ge=0)):
         if lic.expires_at and now <= lic.expires_at <= horizon:
             expiring.append({
                 "license_id": lic.id,
-                "software": sw.name if sw else None,
+                "software": sw_name,
                 "expires_at": lic.expires_at.isoformat(),
                 "days_left": (lic.expires_at - now).days,
             })

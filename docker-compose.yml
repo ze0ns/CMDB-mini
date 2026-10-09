@@ -26,6 +26,10 @@ services:
       - LOGIN_MAX_ATTEMPTS=${LOGIN_MAX_ATTEMPTS:-10}
       - LOGIN_WINDOW_SECONDS=${LOGIN_WINDOW_SECONDS:-300}
       - LOGIN_LOCKOUT_SECONDS=${LOGIN_LOCKOUT_SECONDS:-300}
+      # Пул соединений (Блок 3 аудита): предпочитаемые значения на x5
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-5}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
+      - DB_POOL_RECYCLE=${DB_POOL_RECYCLE:-1800}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,https://localhost}
     volumes:
       - ./src/backend:/app

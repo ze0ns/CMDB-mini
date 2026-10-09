@@ -141,6 +141,15 @@ class CISoftwareItem(BaseModel):
     license_expires_at: datetime | None
 
 
+class AssignSoftwareIn(BaseModel):
+    """Типизированная нагрузка на POST /ci/{id}/software (Блок 3 аудита)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    software_id: int
+    license_id: int | None = None
+
+
 class AlarmOut(ORMModel):
     id: int
     severity: AlarmSeverity

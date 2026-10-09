@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.models import (
     Alarm,
@@ -62,8 +62,13 @@ def _client_factory(settings: dict):
     return client
 
 
-def _default_ci_type_id(db) -> int | None:
-    code = DEFAULT_ZABBIX_SETTINGS["default_type_code"]
+def _default_ci_type_id(db, settings: dict) -> int | None:
+    """Тип КЕ по умолчанию для импорта узлов.
+
+    Блок 3 аудита: уважаем настраиваемый ``default_type_code`` (раньше
+    жёстко брался код из DEFAULT_ZABBIX_SETTINGS).
+    """
+    code = settings.get("default_type_code") or DEFAULT_ZABBIX_SETTINGS["default_type_code"]
     return db.scalar(select(CIType.id).where(CIType.code == code))
 
 
@@ -72,6 +77,11 @@ def _run_start(db, kind: str) -> SyncRun:
     db.add(run)
     db.commit()
     return run
+
+
+def _acquire_lock(db, key: int) -> None:
+    """Попеременная блокировка синхронизаций (Блок 3: без двойных импортов)."""
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": key})
 
 
 def _run_finish(db, run: SyncRun, *, status: str, message: str | None = None,
@@ -97,6 +107,7 @@ def sync_hosts(db, client=None) -> dict:
     run = _run_start(db, "zabbix_hosts")
     created = updated = processed = 0
     try:
+        _acquire_lock(db, 7374101)
         client = client or _client_factory(settings)
         hosts = client.host.get(
             output=["hostid", "host", "name", "status"],
@@ -105,9 +116,21 @@ def sync_hosts(db, client=None) -> dict:
             selectGroups=["name"],
             selectParentTemplates=["name"],
         )
-        type_id = _default_ci_type_id(db)
+        type_id = _default_ci_type_id(db, settings)
         if type_id is None:
-            raise RuntimeError("Тип КЕ 'server' не найден — выполните seed")
+            raise RuntimeError(
+                f"Тип КЕ '{settings.get('default_type_code') or DEFAULT_ZABBIX_SETTINGS['default_type_code']}' "
+                "не найден — выполните seed"
+            )
+
+        # Блок 3 (N+1): все существующие КЕ этой синхронизации одним запросом
+        host_ids = [str(h["hostid"]) for h in hosts]
+        existing_by_host: dict[str, CI] = {
+            ci.zabbix_host_id: ci
+            for ci in db.scalars(
+                select(CI).where(CI.zabbix_host_id.in_(host_ids))
+            )
+        }
 
         for h in hosts:
             processed += 1
@@ -139,7 +162,7 @@ def sync_hosts(db, client=None) -> dict:
 
             groups = [g.get("name", "") for g in (h.get("groups") or [])]
 
-            ci = db.scalar(select(CI).where(CI.zabbix_host_id == host_id))
+            ci = existing_by_host.get(host_id)
             if ci is None:
                 # не импортируем узлы, отключённые в Zabbix (status=1)
                 if str(h.get("status", "0")) == "1":
@@ -207,6 +230,7 @@ def sync_alarms(db, client=None) -> dict:
 
     run = _run_start(db, "zabbix_alarms")
     try:
+        _acquire_lock(db, 7374201)
         client = client or _client_factory(settings)
         # value=1 -> триггер в состоянии PROBLEM
         triggers = client.trigger.get(
