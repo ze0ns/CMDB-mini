@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `3fa0185`)
+## Current Progress (as of 2026‑10‑09, commit `30bfd79`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -36,6 +36,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `02500e2` **Security Block 3**: N+1 в license-запросах, типизация `assign_software`, обработчики 409/422, пул соединений, индексы производительности, sync pre-fetch + advisory lock, уважение `default_type_code`
    - `651fa97` **Security Block 4**: non-root backend, `npm ci` (glibc-база, фикс npm#4828), nginx security-заголовки/лимиты/таймауты, healthcheck+restart+лимиты, креды через env
    - `3fa0185` Docs: план — Блок 4 отмечен выполненным
+   - `30bfd79` **Security Block 5** (code/CI): RBAC-матрица (12 тестов), `pip-audit`+`npm audit --omit=dev` в CI, react-router-dom 6→7 (2 CVE), фикс дефолта login в viewer UI smoke. В отдельном коммите — доки/план ниже
+   - Доки Блока 5 (план/HANDOFF/infra-README) — следующий коммит после финализации
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
@@ -196,9 +198,19 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - ⚠️ Сборка frontend теперь требует network в BuildKit (npm ci). При сбоях «rollup native» — проверить платформу сборки (glibc).
 - Не сделано: 4.6 httpOnly-cookie для JWT — отложено (SPA+proxy nginx, без CSRF-инфраструктуры); `npm audit` (4 findings) — в Блок 5.
 
+### Блок 5 аудита завершён (2026‑10‑09, коммиты `30bfd79` + доки)
+- План: `SECURITY_REMEDIATION_PLAN.md`. Блок 5 — финальная приёмка: регрессии, CI-аудит зависимостей, smoke, нагрузка, docs.
+- **5.1** `test_security_block5.py` (новый, 12 тестов) — RBAC-матрица по всем видам эндпоинтов (чтение всем ролям, запись ADMIN/ENGINEER, удаление/типы/пользователи/настройки/импорт/sync — ADMIN). Покрытие `pytest --cov` → **88%** (цель ≥86%).
+- **5.2** CI (`ci.yml`, `.gitlab-ci.yml`): `pip-audit -r requirements*.txt` (0 vulns; `--local` не берём — ловит CVE `pip` самого окружения) и `npm audit --omit=dev` (0 vulns после апгрейда).
+- **5.3** UI smoke: оба сценария зелёные — `node scripts/ui_smoke.mjs` (admin) и `UI_VIEWER=1 node scripts/ui_smoke.mjs` (helpdesk). Исправлен дефолт login в скрипте: viewer-режим логинился `admin`'ом (ошибка скрипта, не приложения).
+- Прод-CVE: `react-router-dom` **6.28 → 7.18.4** (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg). Vite-сборка, admin+viewer smoke, API-контракты не пострадали.
+- **5.4** Нагрузочный чек x5 — `test_performance.py` (5000 КЕ, список <0.5 с, граф <1.5 с) зелёный в полном прогоне.
+- **5.5** `infra/README.md` — секция hardening + CI-раздел; этот HANDOFF и план — финальные.
+- Итог: **114 passed**, покрытие 88%, `pip-audit`/`npm audit --omit=dev` — 0 уязвимостей, все сервисы healthy.
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
-- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–4 выполнены. Осталось: Блок 5 (регрессии/CI/приёмка: RBAC-матрица, `pip-audit`+`npm audit` в CI, x5-нагрузочный чек, docs).
+- **Исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`): все 5 блоков выполнены. Вне scope (рекомендации, задокументированы): 4.6 httpOnly-cookie для JWT; CVE `pip` в CI-окружении (не наши зависимости); push ветки на удалёнку.
 - Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
@@ -223,7 +235,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 10. ~~**Security Block 2 (аудит)**~~ — DONE (commit `73625ab`, план `07f704c`): append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов (pgcrypto), TLS-валидация LDAP/AD, шифрованные бэкапы. См. раздел «Блок 2 аудита».
 11. ~~**Security Block 3 (аудит)**~~ — DONE (commit `02500e2`): N+1 устранён, `assign_software` типизирован, 409/422-обработчики, пул соединений, индексы (миграция `c9083d7a56e1`), sync pre-fetch + advisory lock, `default_type_code`. См. раздел «Блок 3 аудита».
 12. ~~**Security Block 4 (аудит)**~~ — DONE (commit `651fa97`): non-root backend, `npm ci` на glibc, healthcheck/restart/лимиты, nginx headers+limits+timeouts, `/metrics` для приватных сетей, креды через env. См. раздел «Блок 4 аудита».
-13. **Security Block 5 (аудит)** — TODO: RBAC-матрица по всем эндпоинтам, `pip-audit` + `npm audit --omit=dev` в CI, x5-нагрузочный чек (5000 КЕ), UI smoke, финализация docs. План: `SECURITY_REMEDIATION_PLAN.md`.
+13. ~~**Security Block 5 (аудит)**~~ — DONE (commit `30bfd79` + доки план/HANDOFF/infra-README): RBAC-матрица (12 тестов, покрытие 88%), `pip-audit` + `npm audit --omit=dev` в CI, x5-нагрузочный чек (5000 КЕ) зелёный, UI smoke admin/viewer «ALL PASSED», react-router-dom 6→7 (2 CVE закрыты). План: `SECURITY_REMEDIATION_PLAN.md`.
+14. **Опционально (вне аудита)**: httpOnly-cookie для JWT (вместо localStorage); push ветки `main` на удалёнку; при апгрейдах зависимостей следить за `npm audit`/`pip-audit` в CI.
 
 ## How to run & verify (для следующего агента)
 ```bash

@@ -1,7 +1,7 @@
 # План действий по исправлению замечаний по безопасности и качеству
 
 > Источник: аудит сервиса CMDB Portal (код, БД, конфигурация, работающий стенд).
-> Статус: **в работе** — выполнены блоки 1–4 из 5 (см. журнал выполнения в конце).
+> Статус: **завершено — все 5 блоков выполнены** (см. журнал выполнения в конце).
 > Формат: блоки → задачи → файлы → тесты → проверка → коммит.
 
 ---
@@ -167,9 +167,12 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 
 ---
 
-## 🟩 Блок 5. Регрессии, CI и приёмка
+## 🟩 Блок 5. Регрессии, CI и приёмка — ✅ ВЫПОЛНЕНО
 
 **Цель:** закрепить результат. Оценка: **S–M (1–2 дня)**.
+**Статус:** выполнено, коммиты `30bfd79` (код/CI) и доки — ниже. Тесты: **114 passed, покрытие 88%**.
+`pip-audit` — 0 уязвимостей; `npm audit --omit=dev` — 0 (после обновления `react-router-dom` 6→7,
+закрыты 2 moderate CVE). RBAC-матрица (12 тестов), UI smoke admin/viewer — «ALL PASSED».
 
 - **5.1** Расширить `tests/`: RBAC-матрица по всем эндпоинтам, security-regression, иммутабельность аудита, N+1-счётчики, LDAP-escape. Цель покрытия — не ниже текущих ~86%.
 - **5.2** CI: `pytest` + `pip-audit` + `npm audit --omit=dev` (`.github/workflows/ci.yml`, `.gitlab-ci.yml`).
@@ -204,7 +207,7 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 - [x] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее. *(Блок 3)*
 - [x] Индексы применяются (`EXPLAIN`). *(Блок 3)*
 - [x] Контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит. *(Блок 4)*
-- [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
+- [x] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён. *(Блок 5)*
 
 ---
 
@@ -360,3 +363,30 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 Не сделано: 4.6 (токен из `localStorage` → httpOnly cookie) — рекомендация, отложено осознанно (JWT для SPA
 за прокси nginx работает без CSRF-инфраструктуры; см. HANDOFF). `npm audit`: 4 уязвимости
 dev/прод-зависимостей (3 moderate, 1 high) — переданы в Блок 5 (`pip-audit`/`npm audit --omit=dev` в CI).
+
+### Блок 5 — ✅ (коммиты `30bfd79`, 2026‑10‑09)
+
+Изменения:
+- **5.1** `tests/test_security_block5.py` (новый, 12 тестов) — RBAC-матрица: чтение реестра/журнала/
+  дашборда любой ролью (parаметризовано), аноним → 401 везде, запись КЕ/ПО/лицензий/связей (ADMIN+ENGINEER),
+  удаления/типы/пользователи/настройки/импорт/ручные sync — только ADMIN. Матрица зелёная с первого прогона
+  (зафиксировала текущие права как регрессионный контур). Покрытие: `pytest --cov` → **88%** (цель ≥86%).
+- **5.2** CI: `.github/workflows/ci.yml` и `.gitlab-ci.yml` — `pip-audit -r requirements.txt -r
+  requirements-dev.txt` (0 уязвимостей; `--local` не используем — он ловит CVE самого `pip`) и
+  `npm audit --omit=dev` в frontend-jobs.
+- **5.3** UI smoke: исправлен дефолт логина в viewer-режиме (`UI_VIEWER=1` логинился как `admin` —
+  скрипт, не приложение); `node scripts/ui_smoke.mjs` → «ALL PASSED», `UI_VIEWER=1 …` → «ALL PASSED»
+  (read-only карточки, редирект /admin/*, скрытие «Создать КЕ»).
+- Прод-зависимости: `react-router-dom` 6.28 → **7.18.4** — закрывает 2 moderate CVE (GHSA-wrjc-x8rr-h8h6,
+  GHSA-337j-9hxr-rhxg). Сборка `vite` прошла, admin+viewer smoke зелёные, API-вызовы не менялись.
+- **5.4** Нагрузочный чек x5 — `test_performance.py` (5000 КЕ, список < 0.5 с, граф < 1.5 с) зелёный
+  на новых пуле/индексах (входит в полный прогон).
+- **5.5** `infra/README.md` — секция hardening (non-root, healthcheck/лимиты, nginx-заголовки, таймауты,
+  `/metrics` для приватных сетей, единый источник кредов), CI-раздел обновлён; `HANDOFF.md` ниже.
+
+Проверка: полный `pytest -q` → **114 passed** (exit 0), покрытие 88%; `pip-audit -r …` → «No known
+vulnerabilities found»; `npm audit --omit=dev` → «found 0 vulnerabilities»; UI smoke admin/viewer →
+«ALL PASSED»; `docker compose ps` — все сервисы healthy.
+Осталось после блоков: (рекомендации, вне scope) httpOnly-cookie для JWT; выноска `pip`-CVE в CI-окружении
+(не наши зависимости); смена `react-router-dom` v7 уже применена — при новых major-релизах `npm audit` в CI
+подскажет. Код 5 блоков и все 5 коммитов плана в репозитории, ветка `main` не запушена.

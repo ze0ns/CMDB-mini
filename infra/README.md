@@ -88,6 +88,8 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 
 Метрики backend отдаются на `/metrics` (прометеевский формат) и наружу не
 публикуются — Prometheus обращается к `backend:8000` внутри compose-сети.
+У TLS-шлюза `/metrics` дополнительно ограничен приватными сетями
+(`allow 10/8, 172.16/12, 192.168/16; deny all`).
 Доменные метрики: `cmdb_ci_total`, `cmdb_ci_status_total{status}`,
 `cmdb_critical_alarms`, `cmdb_license_deficit`. HTTP-метрики:
 `cmdb_http_requests_total{method,path,status}` и
@@ -96,10 +98,32 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 Дашборд и источник данных подключаются автоматически:
 `infra/monitoring/grafana/provisioning/`.
 
+## Hardening контейнеров и nginx (Блок 4 аудита)
+
+- **Non-root backend**: образ собирается с `USER app` (`uid=999`); приложение
+  ничего не пишет на диск. Тестовый образ (`target: test`) возвращает root —
+  там `pytest` пишет кэши в `/app`.
+- **Healthcheck'и и лимиты**: backend (GET `/healthz`), nginx (https
+  `/healthz` с `--no-check-certificate`), frontend и db (`pg_isready`);
+  `restart: unless-stopped`, `mem_limit`/`cpus`. Статус: `docker compose ps`.
+- **nginx-заголовки** (и у шлюза, и у frontend-сервера): `server_tokens off`,
+  HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Permissions-Policy`,
+  `Content-Security-Policy` (для SPA: `script-src 'self'`,
+  `style-src 'self' 'unsafe-inline'` — AntD использует inline-стили).
+- **Таймауты докруток**: `client_max_body_size 10m` (импорт CSV до 5 МБ),
+  `proxy_read_timeout 900s` для `/api/admin/import` и строки синхронизаций
+  `/api/admin/integrations/*`.
+- **Спеки/метрики**: `/docs`, `/openapi.json`, `/metrics` открыты по решению
+  (портал внутренний, весь `/api` закрыт JWT); у шлюза `/metrics` — только с
+  приватных сетей.
+- **Креды**: в compose только через `${VAR:-default}` — единый источник —
+  `.env`/`.env.example` (включая роли БД `POSTGRES_*`, `CMDB_APP_DB_*`).
+
 ## CI/CD
 
-- `.github/workflows/ci.yml` — pytest (PostgreSQL-сервис), сборка фронтенда,
-  сборка Docker-образов.
+- `.github/workflows/ci.yml` — pytest (PostgreSQL-сервис) + `pip-audit`,
+  сборка фронтенда + `npm audit --omit=dev`, сборка Docker-образов.
 - `.github/workflows/release.yml` — публикация образов в GHCR по тегу `v*`;
   шаг деплоя — точка расширения под ваш стенд (Ansible/SSH/K8s/compose).
 - `.gitlab-ci.yml` — эквивалентный конвейер для GitLab CI (опционально).
