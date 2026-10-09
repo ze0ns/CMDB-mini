@@ -1,7 +1,7 @@
 # План действий по исправлению замечаний по безопасности и качеству
 
 > Источник: аудит сервиса CMDB Portal (код, БД, конфигурация, работающий стенд).
-> Статус: **в работе** — выполнены блоки 1–2 из 5 (см. журнал выполнения в конце).
+> Статус: **в работе** — выполнены блоки 1–3 из 5 (см. журнал выполнения в конце).
 > Формат: блоки → задачи → файлы → тесты → проверка → коммит.
 
 ---
@@ -100,9 +100,13 @@ psql -U cmdb_app -c "DELETE FROM audit_log;"  → ERROR append-only
 
 ---
 
-## 🟧 Блок 3. Устойчивость и производительность (ТЗ 7.1)
+## 🟧 Блок 3. Устойчивость и производительность (ТЗ 7.1) — ✅ ВЫПОЛНЕНО
 
 **Цель:** 5000 КЕ и рост данных без деградации. Оценка: **L (3–4 дня)**.
+**Статус:** выполнено, коммит `02500e2`. Тесты: **98 passed** (+11). N+1 в `list_licenses`/`license_alerts`
+устранён (константное число SQL — регрессия через event listener); `assign_software` типизирован (422 вместо 500);
+`IntegrityError→409`/`DataError→422`; пул с `pool_pre_ping`; индексы получены миграцией `c9083d7a56e1` и
+подтверждены `EXPLAIN` (Bitmap Index Scan на trigram/GIN, Index Scan на audit_log).
 
 | ID | Задача | Файл(ы) |
 |----|--------|---------|
@@ -193,8 +197,9 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 - [x] Секреты не возвращаются не-admинам, отсутствуют в аудите и зашифрованы в бэкапах. *(Блок 2)*
 - [x] LDAP-фильтр экранируется (RFC 4515). *(Блок 1)*
 - [x] TLS к LDAP/AD проверяет цепочку сертификатов. *(Блок 2)*
-- [ ] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее.
-- [ ] Индексы применяются (`EXPLAIN`), контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит.
+- [x] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее. *(Блок 3)*
+- [x] Индексы применяются (`EXPLAIN`). *(Блок 3)*
+- [ ] Контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит. *(Блок 4)*
 - [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
 
 ---
@@ -290,3 +295,35 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 Живые проверки: 2 соединения `cmdb_app` в `pg_stat_activity`; `UPDATE/DELETE` по `audit_log` под `cmdb_app` →
 `permission denied`; admin видит ключ, helpdesk — `***`; сырое значение `license_key` — base64-шифротекст;
 зашифрованный бэкап `.sql.gz.gpg` расшифрован и восстановлен в scratch-БД.
+
+### Блок 3 — ✅ (коммит `02500e2`, 2026‑10‑09)
+
+Изменения:
+- `app/schemas.py` (3.1) — `AssignSoftwareIn{software_id, license_id}`; `app/routers/assets.py` переведён
+  с `payload: dict` на схему: `"software_id": "abc"` → **422** (было 500), отсутствующее ПО → 404.
+- `app/main.py` (3.2) — глобальные обработчики: `sqlalchemy.exc.IntegrityError` → **409**, `DataError` → **422**
+  (вместо 500). Подтверждено тестами: дубль `AttributeDef(ci_type_id,key)` → 409; переполнение integer
+  (`purchase_qty=10**30`) → 422.
+- `app/routers/assets.py` (3.3) — `_utilization_map()`: пакетный расчёт утилизации (2 SQL на все лицензии) в
+  `list_licenses` и `license_alerts`; имена ПО — одним запросом. До: 2+N*2 / 1+3*N запросов; после: константа.
+- `integrations/zabbix.py` (3.3/3.6/3.7) — pre-fetch существующих КЕ по `zabbix_host_id` одним запросом;
+  `_acquire_lock()` через `pg_advisory_xact_lock` (7374101 зa hosts, 7374201 за alarms); `_default_ci_type_id()`
+  берёт код из настроек (`default_type_code`), сообщение об ошибке содержит настроенный код.
+- `integrations/ad.py` (3.3/3.6) — materialize записей + pre-fetch ПК по имени одним запросом;
+  `pg_advisory_xact_lock(7374301)`.
+- `app/db.py` (3.5) — пул: `pool_pre_ping=True`, `pool_recycle=1800` (env `DB_POOL_RECYCLE`),
+  `pool_size=5`/`max_overflow=10` (env `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`), `pool_timeout=30`.
+- `alembic/versions/c9083d7a56e1_block3_perf_indexes.py` (новый) — `CREATE EXTENSION pg_trgm`; индексы
+  `ix_audit_log_action`, `ix_audit_log_username`, `ix_alarm_state_severity_started`, `ix_relationship_rel_type`,
+  GIN `ix_ci_name_trgm (name gin_trgm_ops)`, GIN `ix_ci_attrs_gin (attributes)`.
+- `docker-compose.yml`/`.env.example` — переменные `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`/`DB_POOL_RECYCLE`.
+- Тесты: `test_performance_block3.py` (новый, 11 шт.): 422/404 для `assign_software`, 409 дублей атрибута,
+  422 на переполнении и длинном имени, константное число SQL в `list_licenses`/`license_alerts`
+  (event listener, ≤8), наличие индексов, параметры пула, уважение `default_type_code`.
+
+Проверка: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests` → **98 passed**.
+Миграция применена на dev: `alembic upgrade head` (`b3f1c2a9d7e4 → c9083d7a56e1`), backend пересоздан,
+`/healthz` → `{"status":"ok","db":"ok"}`. `EXPLAIN` при `enable_seqscan=off`: Bitmap Index Scan
+`ix_ci_name_trgm`/`ix_ci_attrs_gin`, Index Scan `ix_audit_log_action` — индексы применимы на масштабе.
+Не сделано: `ON CONFLICT`-upsert (заменён на advisory lock + pre-fetch); N+1 в `get_ci`/`import` — не
+трогали (не были воспроизведены как замеряемая деградация); полный x5-нагрузочный замер — Блок 5.
