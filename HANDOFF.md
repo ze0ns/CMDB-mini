@@ -9,6 +9,98 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
+---
+
+## Latest Session Handoff (2026‑10‑09) — IT Assets, Zabbix mapping, Dashboard
+
+> Read this block first. The detailed per‑stage history follows below in "Current Progress".
+> Current git head: **`26afb6c`** (local `main`, NOT pushed). Working tree clean.
+
+### Goal of this session
+Iterative enhancements to the CMDB after the security blocks, driven by user requests:
+1. Add an **ИТ-Актив (IT Asset / ITAM)** object that groups CIs and Software.
+2. Add **сопоставление данных из Zabbix: «узел сети (host) → ИТ‑Актив»**.
+3. Change the **dashboard summary to be by IT assets** instead of CIs.
+
+### Current Progress — all three delivered, committed, tested
+- **ИТ‑Активы** (commit `6038ef4`): entity‑container `it_asset` + m2m `it_asset_ci` / `it_asset_software`.
+  Fields: `name`, `asset_code` (unique), `category` (equipment/service/purchase/other),
+  `description`, `owner`, `status` (`ItAssetStatus`: planned/in_use/retired), `purchase_date`,
+  `cost` Numeric(12,2). Migration `9a4f2c1d7b3e`. API `/api/it-assets` (read = all roles;
+  write = admin/engineer; delete = admin). UI page `/it-assets` + menu item.
+- **Zabbix «узел сети → ИТ‑Актив»** (commit `fcb1e73`): rule table `zabbix_asset_mapping`
+  (`pattern` glob mask `*`/`?` or case‑insensitive substring, `asset_id` FK CASCADE, `comment`;
+  unique pattern+asset). Migration `4f8e2a6c1d7b` (current alembic head). `sync_hosts` applies
+  rules after import (`host_matches` + `_apply_asset_mappings`, no N+1) → auto‑links matching
+  hosts' CIs to the asset via `it_asset_ci`; returns `mapped`; writes «сопоставлено узлов: N»
+  to `sync_run.message`. `GET /api/it-assets/{id}` returns per‑CI `zabbix` block
+  (`host_id`, `status`, `groups`, `problems` = active High/Disaster, `highest_severity`;
+  schemas `AssetCIRef`/`ZabbixNodeOut`). Admin CRUD
+  `GET/POST/DELETE /api/admin/integrations/zabbix/mappings` (write = admin only; 409 dup,
+  404 no asset; audit entity_type=`zabbix_mapping`). UI: card "Сопоставление «узел сети →
+  ИТ‑Актив»" in Настройки→Zabbix; Zabbix column in the asset drawer CI table.
+- **Dashboard by IT assets** (commit `26afb6c`): `GET /api/dashboard` gains `asset_total`,
+  `asset_by_status`, `asset_by_category` (CI fields kept for backward compat). Main cards now
+  "Всего ИТ‑активов" (category tags) and "ИТ‑активы по статусам жизненного цикла"; license and
+  Zabbix alarm blocks unchanged; "КЕ в реестре: N" as secondary line. Asset labels centralized
+  in `src/frontend/src/status.js` (`ASSET_STATUS_META`, `ASSET_CATEGORY_LABELS`).
+
+### What Worked
+- **TDD + focused verification**: added tests first, then implementation; `133 passed`
+  (was 114, then 128 after IT Assets, +5 for mapping; dashboard test extended in place).
+- **Migrations applied to dev DB with pre‑dump backups**:
+  `backups/cmdb_cmdb_db_pre_it_assets_20261009.sql.gz`,
+  `backups/cmdb_cmdb_db_pre_zabbix_mapping_20261009.sql.gz`.
+- **UI smoke** in both roles passed after each frontend change
+  (`node scripts/ui_smoke.mjs`, and `UI_VIEWER=1`), all titles updated to new ones.
+- **Live end‑to‑end check of the mapping**: created a real rule via API, ran `sync_hosts`
+  with a stub client inside the `backend` container → `mapped: 1`, asset card showed
+  `highest_severity: high`, audit row `zabbix_mapping CREATE`. Test data fully cleaned up
+  (asset/rule/CI/alarm deleted, Zabbix `api_token` reset to "").
+- **Password anomaly resolved**: dev logins admin/engineer/helpdesk had drifted from the
+  documented dev password; reset all three to `cmdb-dev-pass`.
+- `api.js` has no `params` option → build query strings explicitly (e.g. `/api/ci?page_size=200`).
+- Project has **no eslint config** → verify frontend with `npx vite build`, not `npx eslint`.
+
+### What Didn't Work / Pitfalls (don't repeat)
+- **`_asset_cis_zabbix` first draft** used an accidental walrus and referenced `db` out of
+  scope; fix = pass `db: DbSession` as a parameter. Watch for this pattern.
+- **Parallel submit inside `Space.Compact`** in antd needs the JSX `<Space.Compact>` wrapper;
+  plain `Space` renders vertically — mapping card add‑form uses `Space.Compact block`.
+- **`pytest -q | grep passed`** produced no output in this shell; use
+  `... pytest 2>&1 | tail -3` to read the "N passed" line.
+- Do **not** assume dev DB is empty of user data: the user created a real asset via the UI
+  (`it_asset` id=3 «РМ - Долженко Н.А,», 13:35). Only clean up data you created yourself.
+- Enum convention (learned earlier, still relevant): PG enums are created from the **member
+  NAMES** (`PLANNED/IN_USE/RETIRED`, `HIGH/DISASTER`), while the API returns **lowercase**
+  values. Match this when writing migrations/SQL.
+
+### Next Steps
+1. **Push** the local commits when the user wants: `b45e8a1` (post‑audit plan), `576d8ab`
+   (README rewrite), `6038ef4` (IT Assets), `fcb1e73` (Zabbix mapping), `26afb6c` (dashboard).
+   Nothing is pushed yet.
+2. **POST_AUDIT_IMPROVEMENT_PLAN.md (A–F)** is not started — awaits user direction.
+3. Open post‑audit security findings for future work: **C1** backend 8010 exposed bypassing
+   TLS; **C2** frontend 3000 over HTTP; **C3** Grafana/Prometheus unprotected; **M1** JWT in
+   localStorage; **M2** in‑memory rate limiter; **M3** scheduler in every instance; **M4**
+   CSV import N+1; **M5** `CI.name` not unique → import dedup unreliable; **M6**
+   postgres‑exporter DSN uses `cmdb_pass`.
+4. If more Zabbix↔asset work is requested: consider showing the asset name on the Zabbix
+   alarm dashboard rows, and/or an "unmapped hosts" view.
+
+### Key environment facts (unchanged)
+- Backend UI/api on **host port 8010** (container 8000); nginx TLS on 80/443; frontend 3000.
+- Commands: tests `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests pytest`;
+  migrate `docker compose run --rm backend alembic upgrade head`;
+  backend reload after edits `docker compose restart backend` (bind‑mount `./src/backend`);
+  frontend `docker compose build frontend && docker compose up -d frontend`;
+  UI smoke `cd src/frontend && node scripts/ui_smoke.mjs` (`UI_VIEWER=1` for helpdesk).
+- Dev creds: `cmdb_app`/`cmdb-app-dev-pass` (runtime), `cmdb_user`/`cmdb_pass` (migrations),
+  UI logins admin/engineer/helpdesk with `cmdb-dev-pass`,
+  `DATA_ENCRYPTION_KEY=dev-data-key-change-me-0123456789abcdef`.
+
+---
+
 ## Current Progress (as of 2026‑10‑09, commit `11ea0ad`)
 
 ### Done
