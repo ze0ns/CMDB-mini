@@ -16,9 +16,11 @@
 
 ---
 
-## 🟥 Блок 1. Аутентификация и авторизация (критично)
+## 🟥 Блок 1. Аутентификация и авторизация (критично) — ✅ ВЫПОЛНЕНО
 
 **Цель:** убрать обход входа и нарушения RBAC. Оценка: **M (2–3 дня)**.
+**Статус:** выполнено, коммит `06f5822`. Тесты: **81 passed** (+11). Живые проверки: `X-Username`→401,
+viewer/engineer на sync→403, admin→200, LDAP-injection username→422, `nginx -t` ok.
 
 | ID | Задача | Файл(ы) |
 |----|--------|---------|
@@ -182,10 +184,11 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 
 ## Критерии готовности (DoD)
 
-- [ ] Вход без пароля заголовком невозможен; viewer не может вызывать admin-эндпоинты (тесты + живые `curl`).
+- [x] Вход без пароля заголовком невозможен; viewer не может вызывать admin-эндпоинты (тесты + живые `curl`). *(Блок 1)*
 - [ ] `DELETE/UPDATE` по `audit_log` завершаются ошибкой; приложение работает под least-privilege ролью.
 - [ ] Секреты не возвращаются не-admинам, отсутствуют в аудите и зашифрованы в бэкапах.
-- [ ] LDAP-фильтр экранируется; TLS к LDAP/AD проверяет цепочку.
+- [x] LDAP-фильтр экранируется (RFC 4515). *(Блок 1)*
+- [ ] TLS к LDAP/AD проверяет цепочку сертификатов.
 - [ ] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее.
 - [ ] Индексы применяются (`EXPLAIN`), контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит.
 - [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
@@ -229,3 +232,24 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 | 18 | `default_type_code` игнорируется | Среднее | 3 | `app/integrations/zabbix.py:66` |
 | 19 | Аудит читаем любой ролью, открытые docs/metrics | Среднее | 4 | `routers/audit.py`, `app/main.py` |
 | 20 | Токен в `localStorage` | Рекомендация | 4 | `src/frontend/src/api.js` |
+
+---
+
+## Журнал выполнения
+
+### Блок 1 — ✅ (коммит `06f5822`, 2026‑10‑09)
+
+Изменения:
+- `app/security.py`: `is_production()`/`_env_flag()`, `validate_security_config()` (прод требует `AUTH_SECRET` ≥ 32 байт и запрещает dev-заголовок), `is_dev_header_allowed()` (prod → всегда False; иначе env `AUTH_ALLOW_DEV_HEADER` **и** настройка `allow_dev_header`), `build_ldap_search_filter()` с `escape_filter_chars`; дефолт `allow_dev_header=False`.
+- `app/deps.py`: dev-ветка использует новый гейт и отклоняет `is_active=False`.
+- `app/routers/auth.py`: паттерн `username` против LDAP-инъекции; in-process лимитер входа → `429` + `Retry-After`.
+- `app/ratelimit.py` (новый): `SlidingWindowLimiter`, пороги из env `LOGIN_MAX_ATTEMPTS`/`LOGIN_WINDOW_SECONDS`/`LOGIN_LOCKOUT_SECONDS`.
+- `app/routers/admin.py`: `/integrations/{zabbix,ad}/(sync|alarms)` требуют `Role.ADMIN`; запрет включения `allow_dev_header` в проде.
+- `app/main.py`: `validate_security_config()` в lifespan.
+- `infra/nginx/cmdb.conf`: `limit_req_zone` + `limit_req` (10 r/m, burst 5, `limit_req_status 429`) на `= /api/auth/login`.
+- `docker-compose.yml` / `.env.example`: `APP_ENV`, `AUTH_ALLOW_DEV_HEADER`, `LOGIN_*`.
+- Тесты: `test_auth.py` (новое поведение dev-заголовка, rate-limit, escaping, конфиг-валидация, паттерн), `test_security_regression.py` (RBAC sync-триггеров, запрет dev-заголовка в проде, маскирование пароля).
+- Фронтенд: подпись поля `allow_dev_header` в `Settings.jsx`.
+
+Проверка: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests` → **81 passed**.
+Живые проверки на стенде: `X-Username`→401; viewer/engineer на sync→403; admin→200 (`skipped`); LDAP-injection username→422; HTTPS-логин через шлюз→200; `nginx -t` ok.

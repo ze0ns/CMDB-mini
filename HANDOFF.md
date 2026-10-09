@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `051caf5`)
+## Current Progress (as of 2026‑10‑09, commit `06f5822`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -29,6 +29,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `b076024` **Stage 6**: топология (React Flow+dagre), CRUD КЕ/ПО/лицензий в UI, «Лицензии и ПО», админ-раздел, ролевое меню, CSV-импорт
    - `606c1ee` **Stage 7**: автотесты backend (pytest + TestClient, 69 тестов, изолированная `cmdb_test`, покрытие ~85%)
    - `051caf5` **Stage 8**: CI/CD (GH Actions + GitLab), внутренний УЦ (TLS), бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`, Makefile, README
+   - `5d9057f` **Security remediation plan** (`SECURITY_REMEDIATION_PLAN.md`): 20 находок аудита, 5 блоков исправлений
+   - `06f5822` **Security Block 1**: dev-заголовок `X-Username` выключен по умолчанию, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, прод-валидация конфигурации
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
@@ -133,8 +135,21 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **Тесты**: +1 тест `/metrics` (публичный доступ, наличие доменных метрик) → **70 passed**, покрытие `app` ~86%.
 - **Проверено вживую**: `/metrics` на dev-backend, HTTPS с новым сертификатом + `/ca.crt`, валидность `docker compose config` для всех override-файлов (test/backup/monitoring), JSON дашборда, бэкап+восстановление, планировщик бэкапа, Prometheus/Grafana/export.
 
+### Блок 1 аудита безопасности завершён (2026‑10‑09, коммит `06f5822`)
+- План: `SECURITY_REMEDIATION_PLAN.md` (20 находок, 5 блоков). Блок 1 закрывает критичные находки #1 (dev-заголовок), #2 (RBAC sync), #6 (LDAP-инъекция), #7 (перебор паролей), #16 (JWT-секрет).
+- `app/security.py`: `is_production()`, `_env_flag()`, `validate_security_config()` (прод: `AUTH_SECRET` ≥ 32 байт, dev-заголовок запрещён), `is_dev_header_allowed()` (prod → всегда False; иначе env `AUTH_ALLOW_DEV_HEADER=true` **и** БД-настройка `allow_dev_header`), `build_ldap_search_filter()` с `escape_filter_chars` (RFC 4515); дефолт `allow_dev_header=False`, предупреждение про временный секрет.
+- `app/deps.py`: dev-ветка через новый гейт + отклонение `is_active=False`.
+- `app/routers/auth.py` + `app/ratelimit.py`: строгий паттерн `username`; in-process лимитер (`SlidingWindowLimiter`) по логину и IP → `429` + `Retry-After`; пороги `LOGIN_MAX_ATTEMPTS`/`LOGIN_WINDOW_SECONDS`/`LOGIN_LOCKOUT_SECONDS`.
+- `app/routers/admin.py`: `POST /integrations/{zabbix,ad}/(sync|alarms)` требуют `Role.ADMIN`; `PUT /integrations/auth` отклоняет `allow_dev_header=true` в проде (422).
+- `app/main.py`: `validate_security_config()` в lifespan.
+- `infra/nginx/cmdb.conf`: `limit_req_zone` + `limit_req` (10 r/m, burst 5, `limit_req_status 429`) на `= /api/auth/login`.
+- `docker-compose.yml`/`.env.example`: `APP_ENV`, `AUTH_ALLOW_DEV_HEADER`, `LOGIN_*`.
+- Тесты: `test_auth.py` обновлён, новый `test_security_regression.py`; `conftest.py` сбрасывает лимитер перед каждым тестом. **81 passed** (+11).
+- Проверено вживую: `X-Username`→401; viewer/engineer на sync→403; admin→200 (`skipped`); LDAP-injection username→422; HTTPS-логин→200; `nginx -t` ok.
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
+- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), Блок 1 выполнен. Осталось: Блок 2 (иммутабельность аудита + least-privilege БД-роль + шифрование секретов), Блок 3 (N+1, индексы, пул, типизация, обработчики 409/422), Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
 - Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
@@ -155,6 +170,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 6. ~~**License module**~~ — DONE (backend Stage 2 + UI Stage 6).
 7. ~~**Testing (Этап 7)**~~ — DONE (commit `606c1ee`): pytest + TestClient, 69 тестов на изолированной БД, покрытие ~85%, найден и исправлен баг с `rel_type` (500→422). См. раздел «Этап 7».
 8. ~~**CI/CD + deploy (Этап 8)**~~ — DONE (commit `051caf5`): GitHub Actions + GitLab CI, внутренний УЦ (TLS), ежедневные бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`. См. раздел «Этап 8».
+9. ~~**Security Block 1 (аудит)**~~ — DONE (commit `06f5822`): dev-заголовок выключен по умолчанию + прод-гейт, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, валидация конфигурации. См. раздел «Блок 1 аудита».
+10. **Security Block 2–5 (аудит)** — TODO: иммутабельность аудита + least-privilege БД-роль + шифрование секретов (Блок 2); N+1/индексы/пул/типизация/обработчики (Блок 3); non-root/healthcheck/nginx-заголовки/креды (Блок 4); регрессии/CI/приёмка (Блок 5). План: `SECURITY_REMEDIATION_PLAN.md`.
 
 ## How to run & verify (для следующего агента)
 ```bash
@@ -195,9 +212,11 @@ TOK=$(curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"cmdb-dev-pass"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
 curl -H "Authorization: Bearer $TOK" http://localhost:8010/api/auth/me
 ```
-RBAC в dev: Bearer-токен (прод-путь) **или** заголовок `X-Username: admin|engineer|helpdesk`,
-пока в настройках аутентификации `allow_dev_header=true` (по умолчанию; выключается через
-`PUT /api/admin/integrations/auth`). Без токена/заголовка API возвращает 401.
+RBAC в dev: основной путь — Bearer-токен. Заголовок `X-Username` **выключен по умолчанию**;
+включается только вне прода при одновременном `AUTH_ALLOW_DEV_HEADER=true` (env) **и**
+`allow_dev_header=true` (настройка через `PUT /api/admin/integrations/auth`). В `APP_ENV=production`
+заголовок запрещён всегда, а старт требует `AUTH_SECRET` ≥ 32 байт (`validate_security_config`).
+Без токена/заголовка API возвращает 401. Вход дополнительно защищён лимитером (429 + `Retry-After`).
 
 CSV-импорт (Этап 6, только admin; UI: Администрирование → Синхронизация):
 ```bash
@@ -220,6 +239,7 @@ curl -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
 
 ## File Locations (for future agents)
 - `/srv/cmdb/HANDOFF.md` – this handoff document.
+- `/srv/cmdb/SECURITY_REMEDIATION_PLAN.md` – план исправлений по аудиту (20 находок, 5 блоков, DoD, журнал выполнения).
 - `/srv/cmdb/TZ_CMDB_Portal.txt` – extracted requirements (read this, not the docx).
 - `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, `tests/`, Dockerfile (targets `base`/`test`), requirements).
 - `/srv/cmdb/src/frontend/` – SPA (React+AntD): `src/pages/` (Login, Dashboard, CIList, CICard, Topology, Licenses, admin/{Users,CITypes,Settings,Sync,Audit}), `src/components/` (AppLayout, CIFormModal), `Dockerfile` (multi-stage→nginx), `nginx.conf` (SPA+прокси), `scripts/ui_smoke.mjs` (env `UI_VIEWER=1` — режим хелпдеска).
