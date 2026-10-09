@@ -1,7 +1,7 @@
 # План действий по исправлению замечаний по безопасности и качеству
 
 > Источник: аудит сервиса CMDB Portal (код, БД, конфигурация, работающий стенд).
-> Статус: **в работе** — выполнены блоки 1–3 из 5 (см. журнал выполнения в конце).
+> Статус: **в работе** — выполнены блоки 1–4 из 5 (см. журнал выполнения в конце).
 > Формат: блоки → задачи → файлы → тесты → проверка → коммит.
 
 ---
@@ -145,9 +145,13 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 
 ---
 
-## 🟧 Блок 4. Инфраструктура и hardening
+## 🟧 Блок 4. Инфраструктура и hardening — ✅ ВЫПОЛНЕНО
 
 **Цель:** прод-эксплуатация. Оценка: **M (2 дня)**.
+**Статус:** выполнено, коммит `651fa97`. Тесты: **102 passed** (+4). Backend работает под `uid=999(app)`,
+все сервисы healthy (healthcheck+restart+лимиты); nginx отдаёт HSTS/CSP/XFO/Referrer-/Permissions-Policy,
+`server_tokens off`, лимит тела 10 МБ, таймауты 900с для импорта/синхронизаций; `/metrics` ограничен
+приватными сетями у шлюза; `npm ci` на glibc-базе (фикс бага npm#4828).
 
 | ID | Задача | Файл(ы) |
 |----|--------|---------|
@@ -199,7 +203,7 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 - [x] TLS к LDAP/AD проверяет цепочку сертификатов. *(Блок 2)*
 - [x] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее. *(Блок 3)*
 - [x] Индексы применяются (`EXPLAIN`). *(Блок 3)*
-- [ ] Контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит. *(Блок 4)*
+- [x] Контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит. *(Блок 4)*
 - [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
 
 ---
@@ -327,3 +331,32 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 `ix_ci_name_trgm`/`ix_ci_attrs_gin`, Index Scan `ix_audit_log_action` — индексы применимы на масштабе.
 Не сделано: `ON CONFLICT`-upsert (заменён на advisory lock + pre-fetch); N+1 в `get_ci`/`import` — не
 трогали (не были воспроизведены как замеряемая деградация); полный x5-нагрузочный замер — Блок 5.
+
+### Блок 4 — ✅ (коммит `651fa97`, 2026‑10‑09)
+
+Изменения:
+- `src/backend/Dockerfile` (4.1) — `USER app` (`groupadd --system app && useradd --system --gid app`): backend
+  стартует от `uid=999(app)`. Стадия `test` возвращает `USER root` (pytest пишет кэши в /app). Проверено
+  `docker compose exec backend id`.
+- `src/frontend/Dockerfile` (4.2) — `npm ci` + смена базы сборки на `node:20-bookworm-slim`: на
+  `node:20-alpine` (musl) `npm ci` не ставил `@rollup/rollup-linux-x64-musl` (баг npm#4828), сборка падала
+  на rollup. Рантайм-стадия остаётся `nginx:1.27-alpine` (только статика).
+- `infra/nginx/cmdb.conf` (4.3) — `server_tokens off`; `client_max_body_size 10m`; таймауты 900с для
+  `/api/admin/import` и `/api/admin/integrations/`; security-заголовки (HSTS 6 мес., X-Content-Type-Options,
+  X-Frame-Options DENY, Referrer-Policy no-referrer, Permissions-Policy, CSP); `/metrics` — `allow`
+  приватных сетей (10/8, 172.16/12, 192.168/16) + `deny all` (Prometheus опрашивает backend напрямую).
+- `src/frontend/nginx.conf` (4.3) — те же заголовки/CSP на origin'е SPA (порт 3000 открыт отдельно),
+  лимит тела, таймауты импорта/синхронизаций.
+- `docker-compose.yml` (4.1/4.4) — healthcheck'и (backend по `/healthz`, nginx по https `/healthz`
+  с `--no-check-certificate`, frontend/db), `restart: unless-stopped`, `mem_limit`/`cpus`; креды `db` через
+  `${POSTGRES_*:-...}` (единый источник с `.env.example`).
+- Тесты: `test_security_block4.py` (новый): спеки/метрики открыты по решению, `/api` без токена → 401
+  (в т.ч. import POST), импорт >5 МБ → 422, backend-образ не-root (проверка `/app/Dockerfile`).
+
+Проверка: `docker compose config -q` ok; `nginx -t` ok; все контейнеры **healthy**; `id` в backend →
+`uid=999(app)`; `curl -k -D- https://localhost/` показывает HSTS/CSP/XFO/Referrer/Permissions; SPA-ассеты
+отдаются (200), `/api/auth/me` без токена → 401; `docker compose -f docker-compose.test.yml run --rm tests`
+→ **102 passed**.
+Не сделано: 4.6 (токен из `localStorage` → httpOnly cookie) — рекомендация, отложено осознанно (JWT для SPA
+за прокси nginx работает без CSRF-инфраструктуры; см. HANDOFF). `npm audit`: 4 уязвимости
+dev/прод-зависимостей (3 moderate, 1 high) — переданы в Блок 5 (`pip-audit`/`npm audit --omit=dev` в CI).
