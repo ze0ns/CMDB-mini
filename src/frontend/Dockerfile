@@ -1,8 +1,11 @@
 # --- сборка SPA ---
-FROM node:20-alpine AS build
+# glibc-база: на alpine (musl) npm ci не ставит @rollup/rollup-linux-x64-musl
+# из-за бага npm#4828 — сборка падала на rollup (Блок 4 аудита, п. 4.2).
+FROM node:20-bookworm-slim AS build
 WORKDIR /build
-COPY package.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+# Блок 4 аудита: npm ci — детерминированная установка по lock-файлу
+RUN npm ci
 COPY index.html vite.config.js ./
 COPY src ./src
 RUN npm run build

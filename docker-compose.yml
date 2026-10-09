@@ -35,6 +35,16 @@ services:
       - ./src/backend:/app
     depends_on:
       - db
+    restart: unless-stopped
+    # Блок 4 аудита: healthcheck и разумные лимиты
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 512m
+    cpus: "1.0"
   # TLS-терминатор (ТЗ 7.3: HTTPS). Сертификаты: ./infra/gen_cert.sh
   nginx:
     image: nginx:1.27-alpine
@@ -49,6 +59,14 @@ services:
     depends_on:
       - backend
       - frontend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+    cpus: "0.5"
   frontend:
     build:
       context: ./src/frontend
@@ -56,14 +74,29 @@ services:
       - "3000:3000"
     depends_on:
       - backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+    cpus: "0.5"
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: cmdb_user
-      POSTGRES_PASSWORD: cmdb_pass
-      POSTGRES_DB: cmdb_db
+      POSTGRES_USER: ${POSTGRES_USER:-cmdb_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cmdb_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-cmdb_db}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cmdb_user} -d ${POSTGRES_DB:-cmdb_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 1024m
+    cpus: "1.0"
 volumes:
   pgdata:
