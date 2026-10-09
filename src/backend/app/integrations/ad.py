@@ -28,6 +28,8 @@ DEFAULT_AD_SETTINGS = {
     "base_dn": "",           # напр. OU=Workstations,DC=corp,DC=local
     "bind_dn": "",           # служебный пользователь для чтения
     "bind_password": "",
+    "tls_verify": True,      # проверять TLS-сертификат сервера (Блок 2)
+    "ca_cert": "",           # путь к PEM внутреннего УЦ (опц.)
     "sync_hour": 3,          # час ночного запуска (0–23)
     "stale_days": 90,        # ТЗ: pwdLastSet > 90 дней -> Архив
     "page_size": 500,
@@ -47,10 +49,17 @@ def _connection_factory(settings: dict):
     from ldap3 import ALL, Connection, Server
     from ldap3.core.exceptions import LDAPBindError
 
+    from app.ldap_tls import build_tls
+
+    use_ssl = bool(settings["use_ssl"])
     server = Server(
         settings["server"],
-        port=636 if settings["use_ssl"] else 389,
-        use_ssl=settings["use_ssl"],
+        port=636 if use_ssl else 389,
+        use_ssl=use_ssl,
+        tls=build_tls(
+            verify=settings.get("tls_verify", True),
+            ca_certs_file=settings.get("ca_cert") or None,
+        ) if use_ssl else None,
         get_info=ALL,
     )
     conn = Connection(

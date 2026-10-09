@@ -16,6 +16,7 @@ from app.models import (
     Role,
     Software,
     SoftwareType,
+    User,
 )
 from app.schemas import (
     CISoftwareItem,
@@ -144,6 +145,18 @@ def _utilization(db: DbSession, software_id: int) -> tuple[int, int]:
     return int(purchased), int(assigned)
 
 
+def _license_out(lic: License, *, include_key: bool) -> LicenseOut:
+    """Сериализовать лицензию; ключ показываем только администратору (Блок 2)."""
+    data = LicenseOut.model_validate(lic)
+    if not include_key and data.license_key:
+        data = data.model_copy(update={"license_key": "***"})
+    return data
+
+
+def _is_admin(user: User | None) -> bool:
+    return user is not None and user.role == Role.ADMIN
+
+
 @router.get(
     "/licenses",
     response_model=Page[LicenseWithUtil],
@@ -151,6 +164,7 @@ def _utilization(db: DbSession, software_id: int) -> tuple[int, int]:
 )
 def list_licenses(
     db: DbSession,
+    user: CurrentUser,
     page: PageParam = 1,
     page_size: PageSizeParam = 50,
     software_id: int | None = None,
@@ -177,11 +191,12 @@ def list_licenses(
     ).all()
 
     items = []
+    include_key = _is_admin(user)
     for lic in rows:
         purchased, assigned = _utilization(db, lic.software_id)
         items.append(
             LicenseWithUtil(
-                **LicenseOut.model_validate(lic).model_dump(),
+                **_license_out(lic, include_key=include_key).model_dump(),
                 assigned=assigned,
                 available=max(purchased - assigned, 0),
             )
@@ -213,7 +228,7 @@ def create_license(payload: LicenseCreate, db: DbSession, user: CurrentUser):
     db.refresh(lic)
     purchased, assigned = _utilization(db, lic.software_id)
     return LicenseWithUtil(
-        **LicenseOut.model_validate(lic).model_dump(),
+        **_license_out(lic, include_key=_is_admin(user)).model_dump(),
         assigned=assigned, available=max(purchased - assigned, 0),
     )
 
@@ -239,7 +254,7 @@ def update_license(
     db.refresh(lic)
     purchased, assigned = _utilization(db, lic.software_id)
     return LicenseWithUtil(
-        **LicenseOut.model_validate(lic).model_dump(),
+        **_license_out(lic, include_key=_is_admin(user)).model_dump(),
         assigned=assigned, available=max(purchased - assigned, 0),
     )
 

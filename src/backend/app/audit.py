@@ -16,6 +16,21 @@ from app.models import AuditAction, AuditLog
 
 _MAX_VALUE_LEN = 1000  # защита от раздувания больших JSON в логе
 
+# Блок 2 аудита: секреты не попадают в журнал аудита (ни в старые, ни в новые
+# значения, ни в снимки объекта).
+_SENSITIVE_FIELDS = frozenset({"password_hash", "license_key"})
+
+
+def _is_sensitive(name: str) -> bool:
+    """Поле считается секретным и исключается из аудита."""
+    n = name.lower()
+    return (
+        n in _SENSITIVE_FIELDS
+        or n.endswith("_password")
+        or n.endswith("_token")
+        or "secret" in n
+    )
+
 
 def _fmt(value: Any) -> str | None:
     if value is None:
@@ -78,7 +93,7 @@ def log_model_changes(
 
     if action is AuditAction.UPDATE:
         for attr in state.attrs:
-            if attr.key in exclude:
+            if attr.key in exclude or _is_sensitive(attr.key):
                 continue
             hist = attr.load_history()
             if not hist.has_changes():
@@ -101,7 +116,7 @@ def log_model_changes(
         snapshot = {
             attr.key: getattr(obj, attr.key, None)
             for attr in state.attrs
-            if attr.key not in exclude
+            if attr.key not in exclude and not _is_sensitive(attr.key)
         }
         log_action(
             db,

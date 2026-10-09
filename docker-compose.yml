@@ -7,7 +7,15 @@ services:
     ports:
       - "8010:8000"
     environment:
-      - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
+      # Рантайм-подключение — least-privilege роль приложения (Блок 2 аудита)
+      - DATABASE_URL=postgresql://${CMDB_APP_DB_USER:-cmdb_app}:${CMDB_APP_DB_PASSWORD:-cmdb-app-dev-pass}@db/cmdb_db
+      # Миграции/DCL выполняются владельцем БД (полные права)
+      - MIGRATION_DATABASE_URL=postgresql://${POSTGRES_USER:-cmdb_user}:${POSTGRES_PASSWORD:-cmdb_pass}@db/cmdb_db
+      # Пароль/имя роли приложения — используются миграцией для провижининга
+      - CMDB_APP_DB_USER=${CMDB_APP_DB_USER:-cmdb_app}
+      - CMDB_APP_DB_PASSWORD=${CMDB_APP_DB_PASSWORD:-cmdb-app-dev-pass}
+      # Ключ шифрования чувствительных колонок (pgcrypto); в проде >= 32 байт
+      - DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:-dev-data-key-change-me-0123456789abcdef}
       # Окружение (development | production). В production обязателен AUTH_SECRET.
       - APP_ENV=${APP_ENV:-development}
       # dev-секрет JWT; в проде задать через .env (см. .env.example), >= 32 байт

@@ -20,6 +20,7 @@ import secrets
 import time
 from typing import Any, Callable
 
+from app.ldap_tls import build_tls
 from app.models import Role, User
 
 log = logging.getLogger("cmdb.security")
@@ -115,6 +116,12 @@ def validate_security_config() -> None:
             "AUTH_ALLOW_DEV_HEADER=true недопустимо в продакшене "
             "(APP_ENV=production)"
         )
+    data_key = os.environ.get("DATA_ENCRYPTION_KEY") or ""
+    if len(data_key.encode("utf-8")) < _TOKEN_MIN_BYTES:
+        raise RuntimeError(
+            "DATA_ENCRYPTION_KEY должен быть задан и содержать не менее 32 байт "
+            "в продакшене (шифрование чувствительных колонок)"
+        )
 
 
 def issue_token(user: User) -> str:
@@ -153,6 +160,8 @@ DEFAULT_AUTH_SETTINGS: dict[str, Any] = {
     "ldap_user_filter": "",      # пусто -> (sAMAccountName={username})
     "ldap_bind_dn": "",          # служебный аккаунт для поиска (опц.)
     "ldap_bind_password": "",
+    "ldap_tls_verify": True,     # проверять TLS-сертификат сервера (Блок 2)
+    "ldap_ca_cert": "",          # путь к PEM внутреннего УЦ (опц.)
     "default_role": "viewer",    # роль новых LDAP-пользователей
     "allow_dev_header": False,   # X-Username заглушка (по умолчанию выключена)
 }
@@ -210,10 +219,15 @@ def _default_ldap_authenticate(
     from ldap3 import ALL, SUBTREE, Connection, Server
     from ldap3.core.exceptions import LDAPBindError, LDAPException
 
+    use_ssl = bool(settings["ldap_use_ssl"])
     server = Server(
         settings["ldap_server"],
         port=int(settings["ldap_port"]),
-        use_ssl=bool(settings["ldap_use_ssl"]),
+        use_ssl=use_ssl,
+        tls=build_tls(
+            verify=settings.get("ldap_tls_verify", True),
+            ca_certs_file=settings.get("ldap_ca_cert") or None,
+        ) if use_ssl else None,
         get_info=ALL,
         connect_timeout=10,
     )

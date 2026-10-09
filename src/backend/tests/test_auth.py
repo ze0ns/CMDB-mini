@@ -338,11 +338,18 @@ def test_validate_security_config(monkeypatch):
     with pytest.raises(RuntimeError):
         security.validate_security_config()
 
+    # dev-заголовок выключен, но отсутствует ключ шифрования -> всё равно ошибка
     monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "false")
+    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
+    with pytest.raises(RuntimeError):
+        security.validate_security_config()
+
+    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "y" * 40)
     security.validate_security_config()  # не бросает
 
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.delenv("AUTH_SECRET", raising=False)
+    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
     security.validate_security_config()  # вне прода — no-op
 
 

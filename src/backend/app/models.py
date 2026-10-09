@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.crypto import EncryptedText
 from app.db import Base
 
 
@@ -228,7 +229,8 @@ class License(Base):
         ForeignKey("software.id", ondelete="CASCADE"), nullable=False, index=True
     )
     contract_number: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    license_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # шифруется pgcrypto при DATA_ENCRYPTION_KEY (Блок 2 аудита)
+    license_key: Mapped[str | None] = mapped_column(EncryptedText, nullable=True)
     license_type: Mapped[LicenseType] = mapped_column(
         Enum(LicenseType, name="license_type", native_enum=True),
         nullable=False,

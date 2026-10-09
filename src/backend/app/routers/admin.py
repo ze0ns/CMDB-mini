@@ -47,6 +47,8 @@ class ADSettings(BaseModel):
     base_dn: str = ""
     bind_dn: str = ""
     bind_password: str = ""
+    tls_verify: bool = True
+    ca_cert: str = ""
     sync_hour: int = 3
     stale_days: int = 90
     page_size: int = 500
@@ -63,6 +65,8 @@ class AuthSettingsIn(BaseModel):
     ldap_user_filter: str = ""
     ldap_bind_dn: str = ""
     ldap_bind_password: str = ""
+    ldap_tls_verify: bool = True
+    ldap_ca_cert: str = ""
     default_role: str = "viewer"
     allow_dev_header: bool = False
 

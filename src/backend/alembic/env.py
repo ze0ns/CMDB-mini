@@ -15,7 +15,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_url = os.getenv("DATABASE_URL")
+# URL миграций: предпочитаем MIGRATION_DATABASE_URL (владелец БД, DDL),
+# затем общий DATABASE_URL. Приложение (рантайм) ходит под least-privilege
+# ролью (Блок 2 аудита), у которой нет прав на DDL.
+database_url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("DATABASE_URL")
 if database_url:
     config.set_main_option("sqlalchemy.url", database_url)
 

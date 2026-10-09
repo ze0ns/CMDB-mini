@@ -16,10 +16,10 @@ Directory, ролевой доступ, аудит. Реализован по Т
 ## Быстрый старт (dev)
 
 ```bash
-cp .env.example .env              # заполнить AUTH_SECRET и пароли
+cp .env.example .env              # заполнить AUTH_SECRET, DATA_ENCRYPTION_KEY, пароли
 ./infra/gen_cert.sh               # сертификат портала (внутренний УЦ)
 docker compose up -d --build
-docker compose run --rm backend alembic upgrade head
+docker compose run --rm backend alembic upgrade head   # создаёт схему и роль cmdb_app
 docker compose run --rm backend python -m app.seed
 ```
 
@@ -28,6 +28,11 @@ docker compose run --rm backend python -m app.seed
 - Health: http://localhost:8010/healthz , метрики: `/metrics` (внутренняя сеть)
 
 Dev-пользователи: `admin` / `engineer` / `helpdesk`, пароль `cmdb-dev-pass`.
+
+Приложение работает под least-privilege ролью `cmdb_app` (создаётся миграцией),
+миграции — под владельцем (`MIGRATION_DATABASE_URL`). Аудит append-only,
+`license_key` шифруется при заданном `DATA_ENCRYPTION_KEY`. См.
+[`infra/README.md`](infra/README.md).
 
 ## Тесты
 
@@ -42,12 +47,13 @@ docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
 # мониторинг: Prometheus :9090, Grafana :3001
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 
-# ежедневные бэкапы (02:00 UTC, хранение 30 дней) -> ./backups
+# ежедневные бэкапы (02:00 UTC, хранение 30 дней, опц. gpg-шифрование) -> ./backups
 docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d backup
 
 # ручной бэкап / восстановление
 ./infra/backup/backup.sh
-./infra/backup/restore.sh backups/<файл>.sql.gz
+BACKUP_ENCRYPTION_PASSWORD=... ./infra/backup/backup.sh   # зашифрованный дамп (.gpg)
+./infra/backup/restore.sh backups/<файл>.sql.gz[.gpg]
 ```
 
 CI/CD: GitHub Actions (`.github/workflows/`) — тесты, сборка фронтенда, сборка

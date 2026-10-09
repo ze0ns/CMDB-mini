@@ -20,6 +20,7 @@ import pytest
 # --- изоляция тестовой БД ДО импорта app.* ---------------------------------
 os.environ.setdefault("SEED_USER_PASSWORD", "cmdb-dev-pass")
 os.environ.setdefault("AUTH_SECRET", "test-secret-change-me-0123456789abcdef")
+os.environ.setdefault("DATA_ENCRYPTION_KEY", "test-data-key-change-me-0123456789abcdef")
 
 _SOURCE_DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql://cmdb_user:cmdb_pass@db/cmdb_db"

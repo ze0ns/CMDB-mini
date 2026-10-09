@@ -12,6 +12,8 @@ services:
       - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
       - SEED_USER_PASSWORD=cmdb-dev-pass
       - AUTH_SECRET=test-secret-change-me-0123456789abcdef
+      # шифрование чувствительных колонок включено (Блок 2 аудита)
+      - DATA_ENCRYPTION_KEY=test-data-key-change-me-0123456789abcdef
     volumes:
       - ./src/backend:/app
     depends_on:

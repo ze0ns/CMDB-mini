@@ -11,7 +11,8 @@
 #   ./infra/backup/restore.sh backups/<файл>.sql.gz
 services:
   backup:
-    image: postgres:16-alpine
+    build:
+      context: ./infra/backup
     restart: unless-stopped
     environment:
       - PGHOST=db
@@ -22,6 +23,8 @@ services:
       - BACKUP_DIR=/backups
       - BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS:-30}
       - BACKUP_IN_CONTAINER=1
+      # Блок 2: если задан — дампы шифруются (gpg AES256, суффикс .gpg)
+      - BACKUP_ENCRYPTION_PASSWORD=${BACKUP_ENCRYPTION_PASSWORD:-}
       # ежедневно в 02:00 UTC (формат crontab: мин час день месяц день_недели)
       - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 2 * * *}
     volumes:

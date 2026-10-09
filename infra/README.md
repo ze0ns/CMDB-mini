@@ -19,9 +19,36 @@ FORCE=1 ./infra/gen_cert.sh   # перевыпустить серверный с
   в доверенные на клиентских машинах, чтобы убрать предупреждения браузера.
 - Проверка цепочки: `openssl verify -CAfile infra/certs/ca.crt infra/certs/cmdb.crt`.
 
+## Роли БД и шифрование чувствительных колонок
+
+Блок 2 аудита:
+
+- Приложение (`backend`) работает под **least-privilege ролью** `cmdb_app`
+  (`DATABASE_URL`). Миграции и DCL выполняются владельцем БД под
+  `MIGRATION_DATABASE_URL` (роль `cmdb_user`).
+- У роли приложения на `audit_log` оставлены только `SELECT`/`INSERT`
+  (`UPDATE`/`DELETE`/`TRUNCATE` отозваны) плюс триггер
+  `trg_audit_log_immutable` — журнал аудита append-only (ТЗ 4.7).
+- Роль создаётся миграцией при заданном `CMDB_APP_DB_PASSWORD`
+  (`CMDB_APP_DB_USER`, по умолчанию `cmdb_app`). Проверка:
+
+```bash
+docker compose exec -T db psql -U cmdb_user -d cmdb_db \
+  -c "SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_name='audit_log' AND grantee='cmdb_app';"
+# psql -U cmdb_app -c "DELETE FROM audit_log;"  → ERROR permission denied
+```
+
+- Чувствительные колонки (например, `license.license_key`) шифруются
+  `pgcrypto` при заданном `DATA_ENCRYPTION_KEY` (в проде обязателен, ≥32 байт).
+  Без ключа (dev) колонка хранится открыто. Ключ лицензии виден только админу;
+  остальным отдаётся как `***`.
+
 ## Резервное копирование PostgreSQL
 
 Логический дамп (`pg_dump` + gzip), хранение 30 дней, ежедневно в 02:00 UTC.
+При заданном `BACKUP_ENCRYPTION_PASSWORD` дамп дополнительно шифруется
+(gpg, AES256) и получает суффикс `.sql.gz.gpg`. Сервис `backup` собирается из
+`infra/backup/Dockerfile` (postgres client + gnupg).
 
 ```bash
 # постоянный сервис-планировщик (busybox crond)
@@ -30,15 +57,22 @@ docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d backup
 # ручной запуск (на хосте без pg_dump — через docker compose exec)
 ./infra/backup/backup.sh
 
+# зашифрованный бэкап (пароль обязателен и при восстановлении)
+BACKUP_ENCRYPTION_PASSWORD=... ./infra/backup/backup.sh
+
 # восстановление (ВНИМАНИЕ: дамп содержит DROP ... IF EXISTS)
 ./infra/backup/restore.sh backups/cmdb_cmdb_db_<stamp>.sql.gz
+BACKUP_ENCRYPTION_PASSWORD=... ./infra/backup/restore.sh backups/<stamp>.sql.gz.gpg
 
 # проверка дампа на отдельной БД, не трогая рабочую
 RESTORE_DB=cmdb_restore ./infra/backup/restore.sh backups/<файл>.sql.gz
 ```
 
 Дампы складываются в `./backups` (исключён из git). Настройки —
-`BACKUP_KEEP_DAYS`, `BACKUP_SCHEDULE` (см. `.env.example`).
+`BACKUP_KEEP_DAYS`, `BACKUP_SCHEDULE`, `BACKUP_ENCRYPTION_PASSWORD`
+(см. `.env.example`). **Off-host:** смонтируйте `./backups` на внешний носитель
+или добавьте шаг выгрузки (rsync/rclone в S3/NFS) в конец `backup.sh` либо
+отдельным таймером — репозиторий намеренно не хардкодит хранилище.
 
 ## Мониторинг (Prometheus + Grafana)
 
