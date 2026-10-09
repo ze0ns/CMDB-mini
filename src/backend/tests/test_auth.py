@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 from sqlalchemy import select
 
 from app.models import AuditAction, AuditLog, IntegrationSetting, Role, User
@@ -218,18 +219,131 @@ def test_ldap_unavailable_returns_503(client, db, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Dev-заголовок X-Username
+# Dev-заголовок X-Username (по умолчанию выключен, включается явно)
 # ---------------------------------------------------------------------------
-def test_dev_header_enabled_by_default(client):
-    response = client.get("/api/auth/me", headers={"X-Username": "admin"})
-    assert response.status_code == 200
-    assert response.json()["username"] == "admin"
-
-
-def test_dev_header_can_be_disabled(client, db):
-    _set_auth_settings(db, allow_dev_header=False)
+def test_dev_header_disabled_by_default(client):
     response = client.get("/api/auth/me", headers={"X-Username": "admin"})
     assert response.status_code == 401
+
+
+def test_dev_header_requires_env_and_setting(client, db, monkeypatch):
+    # включено в БД, но env-флаг не выставлен -> всё равно 401
+    _set_auth_settings(db, allow_dev_header=True)
+    assert client.get(
+        "/api/auth/me", headers={"X-Username": "admin"}
+    ).status_code == 401
+
+    # выставлен env-флаг -> доступ разрешён
+    monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "true")
+    ok = client.get("/api/auth/me", headers={"X-Username": "admin"})
+    assert ok.status_code == 200
+    assert ok.json()["username"] == "admin"
+
+
+def test_dev_header_rejected_in_production(client, db, monkeypatch):
+    _set_auth_settings(db, allow_dev_header=True)
+    monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "true")
+    monkeypatch.setenv("APP_ENV", "production")
+    assert client.get(
+        "/api/auth/me", headers={"X-Username": "admin"}
+    ).status_code == 401
+
+
+def test_dev_header_inactive_user_denied(client, db, monkeypatch):
+    _set_auth_settings(db, allow_dev_header=True)
+    monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "true")
+    user = db.scalar(select(User).where(User.username == "helpdesk"))
+    user.is_active = False
+    db.commit()
+    assert client.get(
+        "/api/auth/me", headers={"X-Username": "helpdesk"}
+    ).status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Защита от перебора паролей (Блок 1 аудита)
+# ---------------------------------------------------------------------------
+def test_login_rate_limited_after_failures(client, monkeypatch):
+    from app.ratelimit import login_limiter
+
+    monkeypatch.setattr(login_limiter, "max_attempts", 3)
+    monkeypatch.setattr(login_limiter, "lockout_seconds", 60)
+
+    for _ in range(3):
+        r = client.post(
+            "/api/auth/login", json={"username": "admin", "password": "bad"}
+        )
+        assert r.status_code == 401
+
+    blocked = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": DEV_PASSWORD},
+    )
+    assert blocked.status_code == 429
+    assert "Retry-After" in blocked.headers
+
+
+def test_login_rate_limit_reset_on_success(client, monkeypatch):
+    from app.ratelimit import login_limiter
+
+    monkeypatch.setattr(login_limiter, "max_attempts", 3)
+    assert client.post(
+        "/api/auth/login", json={"username": "admin", "password": "bad"}
+    ).status_code == 401
+    ok = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": DEV_PASSWORD},
+    )
+    assert ok.status_code == 200
+    # счётчик пользователя сброшен: снова доступны неудачные попытки без 429
+    assert client.post(
+        "/api/auth/login", json={"username": "admin", "password": "bad"}
+    ).status_code == 401
+
+
+def test_login_rejects_injection_username(client):
+    response = client.post(
+        "/api/auth/login",
+        json={"username": "a*)(|(sAMAccountName=*)", "password": "x"},
+    )
+    assert response.status_code == 422
+
+
+def test_ldap_search_filter_escaped():
+    from app.security import build_ldap_search_filter
+
+    f = build_ldap_search_filter(None, "a*)(|(sAMAccountName=*)")
+    assert f.startswith("(sAMAccountName=")
+    assert "\\2a" in f and "\\28" in f and "\\29" in f
+    assert "*)(|" not in f
+
+
+# ---------------------------------------------------------------------------
+# Стартовая проверка конфигурации безопасности (продукшен)
+# ---------------------------------------------------------------------------
+def test_validate_security_config(monkeypatch):
+    from app import security
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("AUTH_SECRET", raising=False)
+    with pytest.raises(RuntimeError):
+        security.validate_security_config()
+
+    monkeypatch.setenv("AUTH_SECRET", "short")
+    with pytest.raises(RuntimeError):
+        security.validate_security_config()
+
+    monkeypatch.setenv("AUTH_SECRET", "x" * 40)
+    monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "true")
+    with pytest.raises(RuntimeError):
+        security.validate_security_config()
+
+    monkeypatch.setenv("AUTH_ALLOW_DEV_HEADER", "false")
+    security.validate_security_config()  # не бросает
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.delenv("AUTH_SECRET", raising=False)
+    security.validate_security_config()  # вне прода — no-op
 
 
 # ---------------------------------------------------------------------------

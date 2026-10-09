@@ -37,12 +37,14 @@ def get_current_user(
             raise HTTPException(status_code=401, detail="Пользователь недоступен")
         return user
 
-    # dev-заглушка (Этапы 1–3); выключается allow_dev_header=False
+    # dev-заглушка (Этапы 1–3); только вне прода и при явных флагах
     if x_username:
-        from app.security import get_auth_settings
+        from app.security import is_dev_header_allowed
 
-        if get_auth_settings(db).get("allow_dev_header"):
-            return db.query(User).filter(User.username == x_username).first()
+        if is_dev_header_allowed(db):
+            dev_user = db.query(User).filter(User.username == x_username).first()
+            if dev_user is not None and dev_user.is_active:
+                return dev_user
 
     return None
 

@@ -255,7 +255,7 @@ function AuthCard() {
 
         <Form.Item
           name="allow_dev_header"
-          label="Dev-заголовок X-Username (выключить в проде!)"
+          label="Dev-заголовок X-Username (только dev; нужен AUTH_ALLOW_DEV_HEADER=true)"
           valuePropName="checked"
         >
           <Switch />

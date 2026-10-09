@@ -6,18 +6,23 @@
 - AD/LDAP: режим auth_mode = 'ldap' -> bind от имени пользователя
   (search-then-bind: сначала ищем DN по sAMAccountName/uid, затем пробуем
   bind с введённым паролем). Режим 'local' -> проверка локального хеша.
-- Заглушка X-Username остаётся только при allow_dev_header=True (dev).
+- Заглушка X-Username полностью выключена по умолчанию и работает только
+  вне прода (APP_ENV != production), при env-флаге AUTH_ALLOW_DEV_HEADER=true
+  И включённой настройке allow_dev_header.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import time
 from typing import Any, Callable
 
 from app.models import Role, User
+
+log = logging.getLogger("cmdb.security")
 
 # ---------------------------------------------------------------------------
 # Пароли
@@ -59,11 +64,57 @@ _DUMMY_HASH = hash_password(secrets.token_hex(8))
 # ---------------------------------------------------------------------------
 TOKEN_TTL_SECONDS = 12 * 3600  # рабочая смена; продлится повторным логином
 
-_secret = os.environ.get("AUTH_SECRET") or secrets.token_hex(32)
+_TOKEN_MIN_BYTES = 32
+
+_secret = os.environ.get("AUTH_SECRET") or ""
+if not _secret:
+    # dev-фолбэк: без AUTH_SECRET токены не переживут перезапуск. В проде
+    # запуск будет заблокирован в validate_security_config().
+    _secret = secrets.token_hex(32)
+    log.warning(
+        "AUTH_SECRET не задан — используется временный секрет; токены станут "
+        "недействительны после перезапуска. Задайте AUTH_SECRET (>=32 байт)."
+    )
 
 
 def get_secret() -> str:
     return _secret
+
+
+# ---------------------------------------------------------------------------
+# Окружение и стартовые проверки безопасности
+# ---------------------------------------------------------------------------
+def _env_flag(name: str, default: bool = False) -> bool:
+    """Истинность env-флага: 1/true/yes/on/y/да (регистр не важен)."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on", "y", "да")
+
+
+def is_production() -> bool:
+    return os.environ.get("APP_ENV", "development").strip().lower() == "production"
+
+
+def validate_security_config() -> None:
+    """Проверки безопасности при старте приложения.
+
+    В продакшене (APP_ENV=production) запрещает слабый/отсутствующий
+    AUTH_SECRET и включённый dev-заголовок. Вне прода — no-op.
+    """
+    if not is_production():
+        return
+    secret = os.environ.get("AUTH_SECRET") or ""
+    if len(secret.encode("utf-8")) < _TOKEN_MIN_BYTES:
+        raise RuntimeError(
+            "AUTH_SECRET должен быть задан и содержать не менее 32 байт "
+            "в продакшене (APP_ENV=production)"
+        )
+    if _env_flag("AUTH_ALLOW_DEV_HEADER", False):
+        raise RuntimeError(
+            "AUTH_ALLOW_DEV_HEADER=true недопустимо в продакшене "
+            "(APP_ENV=production)"
+        )
 
 
 def issue_token(user: User) -> str:
@@ -103,7 +154,7 @@ DEFAULT_AUTH_SETTINGS: dict[str, Any] = {
     "ldap_bind_dn": "",          # служебный аккаунт для поиска (опц.)
     "ldap_bind_password": "",
     "default_role": "viewer",    # роль новых LDAP-пользователей
-    "allow_dev_header": True,    # X-Username заглушка (выключить в проде)
+    "allow_dev_header": False,   # X-Username заглушка (по умолчанию выключена)
 }
 
 
@@ -117,11 +168,36 @@ def get_auth_settings(db) -> dict[str, Any]:
     return merged
 
 
+def is_dev_header_allowed(db) -> bool:
+    """Разрешён ли вход по заголовку X-Username.
+
+    Только вне прода (APP_ENV != production), при env-флаге
+    AUTH_ALLOW_DEV_HEADER=true И включённой настройке allow_dev_header.
+    """
+    if is_production():
+        return False
+    if not _env_flag("AUTH_ALLOW_DEV_HEADER", False):
+        return False
+    return bool(get_auth_settings(db).get("allow_dev_header"))
+
+
 # ---------------------------------------------------------------------------
 # LDAP
 # ---------------------------------------------------------------------------
 class LDAPError(Exception):
     """Ошибка сервера LDAP (не «неверный пароль»)."""
+
+
+def build_ldap_search_filter(user_filter: str | None, username: str) -> str:
+    """Собрать LDAP-фильтр с экранированием пользовательского ввода (RFC 4515).
+
+    Защита от LDAP-инъекции: специальные символы ``\\ * ( ) NUL`` в username
+    экранируются через ``ldap3.utils.conv.escape_filter_chars``.
+    """
+    from ldap3.utils.conv import escape_filter_chars
+
+    template = user_filter or "(sAMAccountName={username})"
+    return template.format(username=escape_filter_chars(username))
 
 
 def _default_ldap_authenticate(
@@ -141,8 +217,9 @@ def _default_ldap_authenticate(
         get_info=ALL,
         connect_timeout=10,
     )
-    user_filter = settings["ldap_user_filter"] or "(sAMAccountName={username})"
-    search_filter = user_filter.format(username=username)
+    search_filter = build_ldap_search_filter(
+        settings["ldap_user_filter"], username
+    )
 
     # 1) поиск DN служебным аккаунтом (или анонимно)
     try:

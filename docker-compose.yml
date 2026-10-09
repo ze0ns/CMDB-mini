@@ -8,8 +8,16 @@ services:
       - "8010:8000"
     environment:
       - DATABASE_URL=postgresql://cmdb_user:cmdb_pass@db/cmdb_db
+      # Окружение (development | production). В production обязателен AUTH_SECRET.
+      - APP_ENV=${APP_ENV:-development}
       # dev-секрет JWT; в проде задать через .env (см. .env.example), >= 32 байт
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-change-me-0123456789abcdef}
+      # X-Username разрешён только вне прода и только при this флаге = true
+      - AUTH_ALLOW_DEV_HEADER=${AUTH_ALLOW_DEV_HEADER:-false}
+      # Защита от перебора паролей на /api/auth/login (in-process)
+      - LOGIN_MAX_ATTEMPTS=${LOGIN_MAX_ATTEMPTS:-10}
+      - LOGIN_WINDOW_SECONDS=${LOGIN_WINDOW_SECONDS:-300}
+      - LOGIN_LOCKOUT_SECONDS=${LOGIN_LOCKOUT_SECONDS:-300}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,https://localhost}
     volumes:
       - ./src/backend:/app

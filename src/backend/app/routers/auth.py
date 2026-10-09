@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.audit import log_action
 from app.deps import DbSession, require_auth
 from app.models import AuditAction, Role, User
+from app.ratelimit import login_limiter
 from app.security import (
     AuthError,
     AuthUnavailable,
@@ -24,7 +25,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=128)
+    # строгий паттерн: исключает LDAP-инъекцию через имя пользователя
+    username: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.@-]+$")
     password: str = Field(min_length=1, max_length=256)
 
 
@@ -56,13 +58,28 @@ class ChangePasswordRequest(BaseModel):
     response_model=LoginResponse,
     summary="Вход в портал (local или AD/LDAP)",
 )
-def login(payload: LoginRequest, db: DbSession) -> LoginResponse:
+def login(payload: LoginRequest, request: Request, db: DbSession) -> LoginResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    keys = (f"user:{payload.username.lower()}", f"ip:{client_ip}")
+    retry_after = max(login_limiter.retry_after(key) for key in keys)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Слишком много неудачных попыток входа. Повторите позже.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     try:
         user = authenticate(db, payload.username, payload.password)
     except AuthUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except AuthError as exc:
+        for key in keys:
+            login_limiter.register_failure(key)
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    for key in keys:
+        login_limiter.reset(key)
     return LoginResponse(access_token=issue_token(user), user=UserBrief.model_validate(user))
 
 

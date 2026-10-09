@@ -126,6 +126,10 @@ def db_reset(_database):
     """Чистая БД + базовый справочник перед каждым тестом."""
     _truncate_all()
     _seed_base()
+    # не переносить счётчики неудачных входов между тестами
+    from app.ratelimit import login_limiter
+
+    login_limiter.clear()
     yield
 
 

@@ -64,7 +64,7 @@ class AuthSettingsIn(BaseModel):
     ldap_bind_dn: str = ""
     ldap_bind_password: str = ""
     default_role: str = "viewer"
-    allow_dev_header: bool = True
+    allow_dev_header: bool = False
 
 
 class UserCreate(BaseModel):
@@ -201,6 +201,7 @@ def put_ad_settings(payload: ADSettings, db: DbSession, user: CurrentUser):
 # ---------------------------------------------------------------------------
 @router.post(
     "/integrations/zabbix/sync",
+    dependencies=[require_role(Role.ADMIN)],
     summary="Запустить импорт Zabbix hosts сейчас",
 )
 def trigger_zabbix_sync(db: DbSession, user: CurrentUser):
@@ -209,6 +210,7 @@ def trigger_zabbix_sync(db: DbSession, user: CurrentUser):
 
 @router.post(
     "/integrations/zabbix/alarms",
+    dependencies=[require_role(Role.ADMIN)],
     summary="Опросить аварии Zabbix сейчас",
 )
 def trigger_zabbix_alarms(db: DbSession, user: CurrentUser):
@@ -217,6 +219,7 @@ def trigger_zabbix_alarms(db: DbSession, user: CurrentUser):
 
 @router.post(
     "/integrations/ad/sync",
+    dependencies=[require_role(Role.ADMIN)],
     summary="Запустить импорт из AD сейчас",
 )
 def trigger_ad_sync(db: DbSession, user: CurrentUser):
@@ -289,8 +292,12 @@ def get_auth_settings_endpoint(db: DbSession):
     summary="Сохранить настройки аутентификации",
 )
 def put_auth_settings(payload: AuthSettingsIn, db: DbSession, user: CurrentUser):
+    from app.security import is_production
+
     if payload.auth_mode not in ("local", "ldap"):
         raise HTTPException(422, "auth_mode: local | ldap")
+    if payload.allow_dev_header and is_production():
+        raise HTTPException(422, "allow_dev_header недопустим в продакшене")
     row = db.get(IntegrationSetting, "auth")
     value = payload.model_dump()
     if value.get("ldap_bind_password") == "***":
