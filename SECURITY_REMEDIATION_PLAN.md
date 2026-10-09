@@ -1,7 +1,7 @@
 # План действий по исправлению замечаний по безопасности и качеству
 
 > Источник: аудит сервиса CMDB Portal (код, БД, конфигурация, работающий стенд).
-> Статус: **черновик плана**, задачи не начаты.
+> Статус: **в работе** — выполнены блоки 1–2 из 5 (см. журнал выполнения в конце).
 > Формат: блоки → задачи → файлы → тесты → проверка → коммит.
 
 ---
@@ -58,9 +58,13 @@ curl -X POST -H 'X-Username: helpdesk' .../sync    → 403
 
 ---
 
-## 🟥 Блок 2. Секреты, аудит и БД-права (критично)
+## 🟥 Блок 2. Секреты, аудит и БД-права (критично) — ✅ ВЫПОЛНЕНО
 
 **Цель:** выполнить ТЗ 4.7 и убрать secrets-at-rest. Оценка: **L (3–4 дня)**.
+**Статус:** выполнено, коммит `73625ab`. Тесты: **87 passed** (+6). Живые проверки: приложение ходит
+под ролью `cmdb_app`; `UPDATE`/`DELETE`/`TRUNCATE` по `audit_log` → `permission denied`; ключ лицензии
+скрыт (`***`) от не-админов и лежит в БД как pgcrypto-шифротекст; бэкап `.sql.gz.gpg` расшифрован и
+восстановлен в scratch-БД.
 
 | ID | Задача | Файл(ы) |
 |----|--------|---------|
@@ -185,10 +189,10 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 ## Критерии готовности (DoD)
 
 - [x] Вход без пароля заголовком невозможен; viewer не может вызывать admin-эндпоинты (тесты + живые `curl`). *(Блок 1)*
-- [ ] `DELETE/UPDATE` по `audit_log` завершаются ошибкой; приложение работает под least-privilege ролью.
-- [ ] Секреты не возвращаются не-admинам, отсутствуют в аудите и зашифрованы в бэкапах.
+- [x] `DELETE/UPDATE` по `audit_log` завершаются ошибкой; приложение работает под least-privilege ролью. *(Блок 2)*
+- [x] Секреты не возвращаются не-admинам, отсутствуют в аудите и зашифрованы в бэкапах. *(Блок 2)*
 - [x] LDAP-фильтр экранируется (RFC 4515). *(Блок 1)*
-- [ ] TLS к LDAP/AD проверяет цепочку сертификатов.
+- [x] TLS к LDAP/AD проверяет цепочку сертификатов. *(Блок 2)*
 - [ ] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее.
 - [ ] Индексы применяются (`EXPLAIN`), контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит.
 - [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
@@ -253,3 +257,36 @@ op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
 
 Проверка: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests` → **81 passed**.
 Живые проверки на стенде: `X-Username`→401; viewer/engineer на sync→403; admin→200 (`skipped`); LDAP-injection username→422; HTTPS-логин через шлюз→200; `nginx -t` ok.
+
+### Блок 2 — ✅ (коммит `73625ab`, 2026‑10‑09)
+
+Изменения:
+- `alembic/versions/b3f1c2a9d7e4_...py` (новый) — `audit_log_immutable()` + триггер `trg_audit_log_immutable`
+  (`BEFORE UPDATE OR DELETE`, `ERRCODE=insufficient_privilege`; `TRUNCATE` намеренно разрешён для тестового
+  сброса); `CREATE EXTENSION pgcrypto`; разовое шифрование существующих `license.license_key`; провижининг
+  least-privilege роли `cmdb_app` при заданном `CMDB_APP_DB_PASSWORD` (`REVOKE UPDATE, DELETE, TRUNCATE ON audit_log`).
+- `alembic/env.py` — URL миграций из `MIGRATION_DATABASE_URL` (владелец) с фолбэком на `DATABASE_URL`.
+- `app/crypto.py` (новый) — `EncryptedText` (TypeDecorator): `bind_expression`/`column_expression` шифруют и
+  расшифровывают через `pgp_sym_encrypt`/`pgp_sym_decrypt` при `DATA_ENCRYPTION_KEY`; без ключа — обычный `Text`.
+- `app/ldap_tls.py` (новый) — `build_tls(verify, ca_certs_file)` c `CERT_REQUIRED` по умолчанию; используется в
+  `app/security.py` (LDAP) и `app/integrations/ad.py` (AD).
+- `app/audit.py` — `_is_sensitive()` исключает `password_hash`, `license_key`, `*_password`, `*_token`, `secret`
+  из diff-ов и снимков.
+- `app/models.py` — `License.license_key` через `EncryptedText`.
+- `app/routers/assets.py` — `_license_out()`/`_is_admin()`: ключ лицензии отдаётся `***` всем, кроме ADMIN.
+- `app/security.py` — `validate_security_config()` требует `DATA_ENCRYPTION_KEY` ≥ 32 байт в проде; поля
+  `ldap_tls_verify`/`ldap_ca_cert` в `DEFAULT_AUTH_SETTINGS`.
+- `app/routers/admin.py` — поля `tls_verify`/`ca_cert` (AD) и `ldap_tls_verify`/`ldap_ca_cert` (auth).
+- `infra/backup/Dockerfile` (новый) + `backup.sh`/`restore.sh` — симметричное шифрование дампов gpg AES256
+  (`BACKUP_ENCRYPTION_PASSWORD`, суффикс `.sql.gz.gpg`) и расшифровка при restore.
+- `docker-compose.yml`, `docker-compose.backup.yml`, `docker-compose.test.yml`, `.env.example`, `README.md`,
+  `infra/README.md` — роль `cmdb_app`/`MIGRATION_DATABASE_URL`/`DATA_ENCRYPTION_KEY`/шифрование бэкапов,
+  off-host выгрузка.
+- Тесты: `test_security_block2.py` (новый: иммутабельность аудита, отсутствие секретов в аудите, маскировка
+  и шифрование ключа, TLS-дефолты), `test_auth.py::test_validate_security_config`, `conftest.py`
+  (`DATA_ENCRYPTION_KEY` по умолчанию).
+
+Проверка: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests` → **87 passed**.
+Живые проверки: 2 соединения `cmdb_app` в `pg_stat_activity`; `UPDATE/DELETE` по `audit_log` под `cmdb_app` →
+`permission denied`; admin видит ключ, helpdesk — `***`; сырое значение `license_key` — base64-шифротекст;
+зашифрованный бэкап `.sql.gz.gpg` расшифрован и восстановлен в scratch-БД.
