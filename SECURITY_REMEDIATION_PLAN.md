@@ -1,0 +1,231 @@
+# План действий по исправлению замечаний по безопасности и качеству
+
+> Источник: аудит сервиса CMDB Portal (код, БД, конфигурация, работающий стенд).
+> Статус: **черновик плана**, задачи не начаты.
+> Формат: блоки → задачи → файлы → тесты → проверка → коммит.
+
+---
+
+## Принципы и подготовка (перед началом)
+
+- **Ветка:** `hardening/security-YYYYMMDD` (прод-код не трогаем до зелёных тестов; вливаем в `main` по блокам).
+- **Регрессионные тесты пишем первыми** — они падают до фикса и зеленеют после (TDD): `src/backend/tests/test_security_regression.py`.
+- **Инвариант CI:** добавить прогон `pytest` + `pip-audit`/`npm audit` (блок 5), чтобы новые регрессии не проходили.
+- **Перед изменениями БД** — свежий бэкап (`./infra/backup/backup.sh`), т.к. блок 2 меняет права/миграции.
+- **Никаких «тихих» правок** — на каждый блок обновляем `HANDOFF.md`.
+
+---
+
+## 🟥 Блок 1. Аутентификация и авторизация (критично)
+
+**Цель:** убрать обход входа и нарушения RBAC. Оценка: **M (2–3 дня)**.
+
+| ID | Задача | Файл(ы) |
+|----|--------|---------|
+| 1.1 | Убрать `X-Username` из рантайма: включать только `AUTH_ALLOW_DEV_HEADER=true` **и** `APP_ENV != production`; в prod — принудительно `False` + падение старта при попытке включить | `app/security.py:106`, `app/deps.py:40-45`, `app/main.py` |
+| 1.2 | В dev-ветке добавить проверку `is_active` | `app/deps.py:45` |
+| 1.3 | Закрыть триггеры синхронизации ролью ADMIN | `app/routers/admin.py:202-223` |
+| 1.4 | Экранирование LDAP-фильтра + паттерн `username` в логине | `app/security.py:144`, `app/routers/auth.py:27` |
+| 1.5 | Валидация `AUTH_SECRET` (≥32 байта, обязателен в prod) | `app/security.py:62` |
+| 1.6 | Rate-limit + lockout на `/api/auth/login` (slowapi или nginx `limit_req`) | `app/routers/auth.py`, `app/main.py`, `infra/nginx/cmdb.conf` |
+
+**Эскизы ключевых фиксов:**
+```python
+# 1.1 security.get_auth_settings
+if os.environ.get("APP_ENV") == "production":
+    merged["allow_dev_header"] = False
+```
+```python
+# 1.3 admin.py
+@router.post("/integrations/zabbix/sync",
+             dependencies=[require_role(Role.ADMIN)], ...)
+```
+```python
+# 1.4 security.py
+from ldap3.utils.conv import escape_filter_chars
+search_filter = user_filter.format(username=escape_filter_chars(username))
+```
+
+**Тесты:** вход без пароля заголовком → 401/403; viewer на sync → 403; admin на sync → 200; `username=*)(...)` не разворачивает фильтр (фейк LDAP фиксирует переданный фильтр); логин не валиден без `AUTH_SECRET` в prod.
+**Проверка (живьём):**
+```
+curl -H 'X-Username: admin' .../api/auth/me        → 401
+curl -X POST -H 'X-Username: helpdesk' .../sync    → 403
+```
+**Коммит:** `Security: закрыт dev-заголовок, RBAC на sync-триггерах, LDAP-escape, rate-limit`.
+
+---
+
+## 🟥 Блок 2. Секреты, аудит и БД-права (критично)
+
+**Цель:** выполнить ТЗ 4.7 и убрать secrets-at-rest. Оценка: **L (3–4 дня)**.
+
+| ID | Задача | Файл(ы) |
+|----|--------|---------|
+| 2.1 | Миграция: **append-only** для `audit_log` (триггер `BEFORE UPDATE OR DELETE → RAISE`) | новая `alembic/versions/*_audit_immutable.py` |
+| 2.2 | Роль приложения с минимальными правами (`cmdb_app`), `REVOKE UPDATE/DELETE/TRUNCATE ON audit_log`; миграции — под owner-ролью | миграция + `docker-compose.yml`, `alembic/env.py`, README |
+| 2.3 | Исключить секреты из аудита (`license_key`, `password_hash`, `*_token`, `*_password`) | `app/audit.py:64-114` (`exclude`) |
+| 2.4 | Маскировать `license_key` для не-админов; шифровать чувствительные колонки | `app/schemas.py:212`, `app/routers/assets.py`, миграция (pgcrypto) |
+| 2.5 | Шифровать бэкапы (gpg) и предусмотреть off-host выгрузку | `infra/backup/backup.sh`, `infra/README.md` |
+| 2.6 | Включить валидацию TLS-сертификатов LDAP/AD | `app/security.py:137`, `app/integrations/ad.py:50` |
+
+**Эскиз 2.1:**
+```python
+def upgrade():
+    op.execute("""
+      CREATE OR REPLACE FUNCTION audit_log_immutable() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'audit_log is append-only'; END; $$ LANGUAGE plpgsql;
+    """)
+    op.execute("""
+      CREATE TRIGGER trg_audit_log_immutable
+      BEFORE UPDATE OR DELETE ON audit_log
+      FOR EACH ROW EXECUTE FUNCTION audit_log_immutable();
+    """)
+def downgrade():
+    op.execute("DROP TRIGGER IF EXISTS trg_audit_log_immutable ON audit_log")
+```
+
+**Тесты:** `DELETE FROM audit_log` → исключение; `UPDATE` → исключение; приложение стартует под `cmdb_app`; `license_key` не виден viewer'у и отсутствует в audit; LDAP-`Tls` с `CERT_REQUIRED`.
+**Проверка:**
+```
+psql -U cmdb_app -c "DELETE FROM audit_log;"  → ERROR append-only
+```
+**Коммит:** `Security: аудит append-only, least-privilege БД-роль, маскирование/шифрование секретов`.
+
+---
+
+## 🟧 Блок 3. Устойчивость и производительность (ТЗ 7.1)
+
+**Цель:** 5000 КЕ и рост данных без деградации. Оценка: **L (3–4 дня)**.
+
+| ID | Задача | Файл(ы) |
+|----|--------|---------|
+| 3.1 | Типизация `assign_software` (Pydantic-схема) | `app/routers/assets.py:278`, `app/schemas.py` |
+| 3.2 | Глобальные обработчики: `IntegrityError→409`, `DataError→422` (вместо 500) | `app/main.py` |
+| 3.3 | Устранить N+1: `list_licenses`, `license_alerts`, `get_ci`, `sync_hosts`, `sync_workstations`, `import` | `assets.py`, `dashboard.py`, `ci.py`, `integrations/*`, `admin.py` |
+| 3.4 | Индексы: `audit_log(action)`, `audit_log(username)`, `alarm(state,severity,started_at)`, GIN/trigram для `ci.name`/`description`, GIN `ci.attributes`, `relationship(rel_type)` | новая миграция |
+| 3.5 | Пул соединений (`pool_pre_ping`, `pool_recycle`, размеры) | `app/db.py` |
+| 3.6 | Upsert через `ON CONFLICT` + `pg_advisory_lock` на синхронизации; `UNIQUE` там, где нужен upsert | `integrations/*`, миграция |
+| 3.7 | Функциональный баг: уважать `default_type_code` | `app/integrations/zabbix.py:66` |
+
+**Эскизы:**
+```python
+# 3.1
+class AssignSoftwareIn(BaseModel):
+    software_id: int
+    license_id: int | None = None
+```
+```python
+# 3.2 main.py
+@app.exception_handler(IntegrityError)
+async def _integrity(request, exc): return JSONResponse(409, {"detail": "Конфликт данных"})
+@app.exception_handler(DataError)
+async def _data(request, exc): return JSONResponse(422, {"detail": "Некорректные данные"})
+```
+```python
+# 3.4 (миграция)
+op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+op.execute("CREATE INDEX ix_ci_name_trgm ON ci USING gin (name gin_trgm_ops)")
+op.execute("CREATE INDEX ix_ci_attrs_gin ON ci USING gin (attributes)")
+```
+
+**Тесты:** `assign_software` c `"abc"` → 422; x5-тест остаётся зелёным и ускоряется; `list_licenses`/`license_alerts` — число SQL-запросов на N растёт константно (счётчик через event listener); дубли при параллельных sync не создаются.
+**Проверка:** `EXPLAIN ANALYZE` по фильтрам — Index Scan вместо Seq Scan; замеры из `test_performance`.
+**Коммит:** `Perf/fix: устранён N+1, индексы, пул, типизация, обработка конфликтов`.
+
+---
+
+## 🟧 Блок 4. Инфраструктура и hardening
+
+**Цель:** прод-эксплуатация. Оценка: **M (2 дня)**.
+
+| ID | Задача | Файл(ы) |
+|----|--------|---------|
+| 4.1 | Не-root backend (`USER app`), healthcheck, `restart:`/лимиты для backend/nginx/frontend | `src/backend/Dockerfile`, `docker-compose.yml` |
+| 4.2 | `npm ci` вместо `npm install` | `src/frontend/Dockerfile` |
+| 4.3 | nginx: `client_max_body_size` (импорт до 5 МБ), увеличенные таймауты для `/api/admin/import` и sync, `server_tokens off`, HSTS/CSP/Referrer-Policy/Permissions-Policy | `infra/nginx/cmdb.conf`, `src/frontend/nginx.conf` |
+| 4.4 | Креды compose через `${...}`/`.env` (единый источник) | `docker-compose.yml`, `.env.example` |
+| 4.5 | Проверить, что `/metrics`, `/docs`, `/openapi.json` закрыты/ограничены по решению | `app/main.py`, `infra/nginx/cmdb.conf` |
+| 4.6 | (Рекомендация) вынести токен из `localStorage` в httpOnly cookie + CSP | `src/frontend/src/{api,auth}.jsx` |
+
+**Проверка:** `docker compose config`; контейнер не root (`docker compose exec backend id`); заголовки (`curl -D-`) содержат HSTS/CSP; импорт CSV 2 МБ проходит через `https://localhost`, не 413.
+**Коммит:** `Infra: non-root, healthcheck, nginx hardening (body/headers), креды через env`.
+
+---
+
+## 🟩 Блок 5. Регрессии, CI и приёмка
+
+**Цель:** закрепить результат. Оценка: **S–M (1–2 дня)**.
+
+- **5.1** Расширить `tests/`: RBAC-матрица по всем эндпоинтам, security-regression, иммутабельность аудита, N+1-счётчики, LDAP-escape. Цель покрытия — не ниже текущих ~86%.
+- **5.2** CI: `pytest` + `pip-audit` + `npm audit --omit=dev` (`.github/workflows/ci.yml`, `.gitlab-ci.yml`).
+- **5.3** UI smoke: сценарии read-only (helpdesk) и admin остаются зелёными.
+- **5.4** Нагрузочный чек x5 (5000 КЕ) на новом пуле/индексах.
+- **5.5** Обновить `HANDOFF.md` + `infra/README.md` (роль БД, ключ шифрования бэкапов, security-заголовки).
+
+**Коммит:** `Security: регрессионные тесты, аудит в CI, документация`.
+
+---
+
+## Граф зависимостей и порядок
+
+```
+Блок 1 (auth) ──┐
+                ├─> Блок 3 (perf) ─> Блок 5 (приёмка)
+Блок 2 (БД/секреты) ─┘
+Блок 4 (инфра) ──────────> Блок 5
+```
+- 1 и 2 делаются последовательно (обе трогают auth/БД), 3 — после 2 (миграции/роль), 4 можно параллельно, 5 — в конце.
+- Блок 2 требует остановки стека на миграцию прав → окно простоя согласовать.
+
+---
+
+## Критерии готовности (DoD)
+
+- [ ] Вход без пароля заголовком невозможен; viewer не может вызывать admin-эндпоинты (тесты + живые `curl`).
+- [ ] `DELETE/UPDATE` по `audit_log` завершаются ошибкой; приложение работает под least-privilege ролью.
+- [ ] Секреты не возвращаются не-admинам, отсутствуют в аудите и зашифрованы в бэкапах.
+- [ ] LDAP-фильтр экранируется; TLS к LDAP/AD проверяет цепочку.
+- [ ] Нет 500 на невалидных данных (422/409); N+1 устранён; x5-тесты зелёные и быстрее.
+- [ ] Индексы применяются (`EXPLAIN`), контейнеры non-root, security-заголовки на месте, импорт >1 МБ проходит.
+- [ ] Полный `pytest` зелёный, CI с аудитом зависимостей настроен, `HANDOFF.md` обновлён.
+
+---
+
+## Ориентировочная оценка
+
+| Блок | Содержание | Оценка |
+|------|-----------|--------|
+| 1 | Auth/AuthZ | 2–3 дня |
+| 2 | Секреты/аудит/БД-роли | 3–4 дня |
+| 3 | Перф/индексы/N+1 | 3–4 дня |
+| 4 | Инфра/hardening | 2 дня |
+| 5 | Тесты/CI/приёмка | 1–2 дня |
+| **Итого** | | **~2–3 недели** (один инженер) |
+
+---
+
+## Приложение. Реестр найденных замечаний (для трассировки)
+
+| # | Замечание | Severity | Блок | Файл |
+|---|-----------|----------|------|------|
+| 1 | Бэкдор аутентификации `X-Username` включён по умолчанию | Критично | 1 | `app/security.py:106`, `app/deps.py:41-45` |
+| 2 | Триггеры синхронизации доступны любой роли (viewer) | Критично | 1 | `app/routers/admin.py:202-223` |
+| 3 | Журнал аудита физически удаляем (ТЗ 4.7) | Критично | 2 | `app/audit.py:4-7`, миграции |
+| 4 | Приложение под владельцем-суперпользователем БД | Критично | 2 | `docker-compose.yml:42-45` |
+| 5 | Секреты/лицензионные ключи в открытом виде (ответы/аудит/бэкапы) | Критично | 2 | `models.py:231,369`, `schemas.py:212` |
+| 6 | LDAP-инъекция (неэкранированный username) | Критично | 1 | `app/security.py:144-145` |
+| 7 | Нет защиты от перебора паролей | Критично | 1 | `app/routers/auth.py` |
+| 8 | N+1 выборки | Среднее | 3 | `assets.py`, `ci.py`, `integrations/*` |
+| 9 | Нетипизированный `assign_software` → 500 | Среднее | 3 | `app/routers/assets.py:278` |
+| 10 | Отсутствие индексов под реальные запросы | Среднее | 3 | миграции |
+| 11 | Гонки/дубли при upsert по `name` | Среднее | 3 | `integrations/*` |
+| 12 | Нет глобальных обработчиков 4xx | Среднее | 3 | `app/main.py` |
+| 13 | Пул соединений не настроен | Среднее | 3 | `app/db.py` |
+| 14 | nginx: body/таймауты/security-заголовки | Среднее | 4 | `infra/nginx/cmdb.conf` |
+| 15 | Docker: root, нет healthcheck/restart/limits, `npm install` | Среднее | 4 | `Dockerfile*`, `docker-compose.yml` |
+| 16 | JWT: секрет-фолбэк, нет отзыва | Среднее | 1 | `app/security.py:62` |
+| 17 | TLS LDAP/AD не валидируется | Среднее | 2 | `app/security.py`, `integrations/ad.py` |
+| 18 | `default_type_code` игнорируется | Среднее | 3 | `app/integrations/zabbix.py:66` |
+| 19 | Аудит читаем любой ролью, открытые docs/metrics | Среднее | 4 | `routers/audit.py`, `app/main.py` |
+| 20 | Токен в `localStorage` | Рекомендация | 4 | `src/frontend/src/api.js` |
