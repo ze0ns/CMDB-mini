@@ -46,6 +46,11 @@ jobs:
         run: pip install -r requirements.txt -r requirements-dev.txt
       - name: Run tests
         run: pytest --cov=app --cov-report=term-missing
+      # Блок 5 аудита: проверка уязвимостей Python-зависимостей (OSV)
+      - name: Audit Python dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt -r requirements-dev.txt
 
   frontend:
     name: Frontend build (vite)
@@ -62,6 +67,9 @@ jobs:
           cache-dependency-path: src/frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      # Блок 5 аудита: уязвимости только прод-зависимостей (0 найдено после
+      # обновления react-router-dom v7; при регрессе job упадёт)
+      - run: npm audit --omit=dev
 
   docker:
     name: Docker images build

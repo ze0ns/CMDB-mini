@@ -98,7 +98,7 @@ const setInput = (el, value) => {
 const userInput = doc.querySelector('input[autocomplete="username"]');
 const passInput = doc.querySelector('input[type="password"]');
 if (!userInput || !passInput) throw new Error('поля формы логина не найдены');
-setInput(userInput, process.env.UI_USER || 'admin');
+setInput(userInput, process.env.UI_USER || (VIEWER ? 'helpdesk' : 'admin'));
 setInput(passInput, process.env.UI_PASS || 'cmdb-dev-pass');
 userInput
   .closest('form')

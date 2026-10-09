@@ -34,6 +34,9 @@ backend:test:
     - until python -c "import socket,sys; s=socket.socket(); sys.exit(s.connect_ex(('db',5432)))"; do sleep 1; done
   script:
     - pytest --cov=app --cov-report=term-missing
+    # Блок 5 аудита: уязвимости Python-зависимостей (OSV)
+    - pip install pip-audit
+    - pip-audit -r requirements.txt -r requirements-dev.txt
 
 frontend:build:
   stage: test
@@ -48,6 +51,8 @@ frontend:build:
     - cd src/frontend
     - npm ci
     - npm run build
+    # Блок 5 аудита: уязвимости только прод-зависимостей
+    - npm audit --omit=dev
 
 docker:build:
   stage: build
