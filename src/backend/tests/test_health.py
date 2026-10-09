@@ -22,3 +22,13 @@ def test_protected_endpoint_requires_auth(client):
 
 def test_ci_types_requires_auth(client):
     assert client.get("/api/ci/types").status_code == 401
+
+
+def test_metrics_public_and_exposes_domain_gauges(client):
+    """Этап 8: /metrics доступен без токена и содержит доменные метрики."""
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "text/plain" in response.headers["content-type"]
+    body = response.text
+    assert "cmdb_ci_total" in body
+    assert "cmdb_http_requests_total" in body

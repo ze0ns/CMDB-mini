@@ -1,0 +1,32 @@
+# Этап 8: сервис ежедневного резервного копирования PostgreSQL.
+#
+# Запуск (вместе с основным стеком):
+#   docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d backup
+#
+# Сервис использует busybox crond и клиент pg_dump из образа postgres:16-alpine.
+# Дампы складываются в ./backups (исключён из git), хранятся 30 дней.
+#
+# Ручной бэкап/восстановление — без этого сервиса:
+#   ./infra/backup/backup.sh
+#   ./infra/backup/restore.sh backups/<файл>.sql.gz
+services:
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - PGHOST=db
+      - PGPORT=5432
+      - PGDATABASE=${POSTGRES_DB:-cmdb_db}
+      - PGUSER=${POSTGRES_USER:-cmdb_user}
+      - PGPASSWORD=${POSTGRES_PASSWORD:-cmdb_pass}
+      - BACKUP_DIR=/backups
+      - BACKUP_KEEP_DAYS=${BACKUP_KEEP_DAYS:-30}
+      - BACKUP_IN_CONTAINER=1
+      # ежедневно в 02:00 UTC (формат crontab: мин час день месяц день_недели)
+      - BACKUP_SCHEDULE=${BACKUP_SCHEDULE:-0 2 * * *}
+    volumes:
+      - ./backups:/backups
+      - ./infra/backup:/opt/backup:ro
+    entrypoint: ["/bin/sh", "/opt/backup/run_daemon.sh"]
+    depends_on:
+      - db

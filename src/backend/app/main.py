@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import require_auth
+from app.metrics import metrics_middleware, metrics_response
 from app.routers import admin, assets, audit, auth, ci, dashboard
 
 logging.basicConfig(level=logging.INFO)
@@ -41,6 +42,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Этап 8: метрики Prometheus (счётчики/гистограммы HTTP + доменные показатели)
+app.middleware("http")(metrics_middleware)
+
 # ТЗ 7.3: весь API требует аутентификации (логин открыт; /healthz и docs — нет)
 app.include_router(ci.router, dependencies=[Depends(require_auth)])
 app.include_router(assets.router, dependencies=[Depends(require_auth)])
@@ -57,3 +61,9 @@ def healthz(db: Session = Depends(get_db)) -> dict:
     except Exception as exc:  # pragma: no cover
         raise HTTPException(status_code=503, detail=f"DB unavailable: {exc}")
     return {"status": "ok", "db": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    """Экспорт метрик Prometheus (внутренняя сеть, без аутентификации)."""
+    return metrics_response()

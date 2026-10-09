@@ -1,0 +1,63 @@
+# Резервный/альтернативный конвейер GitLab CI (Этап 8).
+# Основной — GitHub Actions (.github/workflows/ci.yml). Если ваш стенд на GitLab,
+# просто удалите .github и используйте этот файл.
+stages:
+  - test
+  - build
+
+backend:test:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:16-alpine
+      alias: db
+  variables:
+    POSTGRES_USER: cmdb_user
+    POSTGRES_PASSWORD: cmdb_pass
+    POSTGRES_DB: cmdb_db
+    # Тесты создают cmdb_test и накатывают миграции (tests/conftest.py)
+    DATABASE_URL: postgresql://cmdb_user:cmdb_pass@db:5432/cmdb_db
+    AUTH_SECRET: ci-secret-change-me-0123456789abcdef
+    SEED_USER_PASSWORD: cmdb-dev-pass
+  cache:
+    key:
+      files:
+        - src/backend/requirements.txt
+        - src/backend/requirements-dev.txt
+    paths:
+      - .cache/pip
+  before_script:
+    - cd src/backend
+    - export PIP_CACHE_DIR=.cache/pip
+    - pip install -r requirements.txt -r requirements-dev.txt
+    # ждём готовности сервиса PostgreSQL
+    - until python -c "import socket,sys; s=socket.socket(); sys.exit(s.connect_ex(('db',5432)))"; do sleep 1; done
+  script:
+    - pytest --cov=app --cov-report=term-missing
+
+frontend:build:
+  stage: test
+  image: node:20
+  cache:
+    key:
+      files:
+        - src/frontend/package-lock.json
+    paths:
+      - src/frontend/node_modules
+  script:
+    - cd src/frontend
+    - npm ci
+    - npm run build
+
+docker:build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  script:
+    - docker build -t cmdb-backend:ci --target base src/backend
+    - docker build -t cmdb-frontend:ci src/frontend
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

@@ -1,0 +1,50 @@
+# Этап 8: стек мониторинга (Prometheus + Grafana + postgres_exporter).
+#
+# Запуск:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#
+# Доступ:
+#   Prometheus — http://localhost:9090
+#   Grafana    — http://localhost:3001 (admin / ${GRAFANA_PASSWORD:-admin})
+#
+# Метрики backend отдаются на /metrics внутри compose-сети (наружу не публикуются).
+services:
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - backend
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    restart: unless-stopped
+    environment:
+      - DATA_SOURCE_NAME=${DATABASE_EXPORTER_DSN:-postgresql://cmdb_user:cmdb_pass@db:5432/cmdb_db?sslmode=disable}
+    depends_on:
+      - db
+
+volumes:
+  prometheus_data:
+  grafana_data:

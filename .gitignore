@@ -25,3 +25,4 @@ infra/certs/
 # Logs & backups
 *.log
 backups/
+.cache/

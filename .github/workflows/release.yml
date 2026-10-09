@@ -1,0 +1,65 @@
+name: Release
+
+# Сборка и публикация образов в GHCR при пуше тега v* (Этап 8).
+# Деплой на конкретный стенд выполняется отдельно (см. docs в infra/README.md);
+# шаг «Deploy» оставлен как явная точка расширения под ваш способ доставки
+# (Ansible / SSH / Kubernetes / registry pull + compose up).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Publish images to GHCR
+    runs-on: ubuntu-latest
+    outputs:
+      registry: ${{ steps.vars.outputs.registry }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Lowercase image namespace
+        id: vars
+        run: echo "registry=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish backend
+        uses: docker/build-push-action@v6
+        with:
+          context: src/backend
+          target: base
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.registry }}/backend:${{ github.ref_name }}
+            ${{ steps.vars.outputs.registry }}/backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - name: Publish frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: src/frontend
+          push: true
+          tags: |
+            ${{ steps.vars.outputs.registry }}/frontend:${{ github.ref_name }}
+            ${{ steps.vars.outputs.registry }}/frontend:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: Deploy (шаблон)
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deployment hook
+        run: |
+          echo "Образы опубликованы в ${{ needs.publish.outputs.registry }}."
+          echo "Настройте доставку под ваш стенд: Ansible / SSH / Kubernetes / docker compose pull && up -d."

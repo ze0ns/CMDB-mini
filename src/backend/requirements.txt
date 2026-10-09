@@ -9,3 +9,4 @@ ldap3
 apscheduler
 PyJWT
 python-dotenv
+prometheus-client
