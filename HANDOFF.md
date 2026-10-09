@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `02500e2`)
+## Current Progress (as of 2026‑10‑09, commit `3fa0185`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -34,6 +34,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `73625ab` **Security Block 2**: append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов, TLS-валидация LDAP/AD, шифрованные бэкапы
    - `07f704c` Docs: план — Блок 2 отмечен выполненным
    - `02500e2` **Security Block 3**: N+1 в license-запросах, типизация `assign_software`, обработчики 409/422, пул соединений, индексы производительности, sync pre-fetch + advisory lock, уважение `default_type_code`
+   - `651fa97` **Security Block 4**: non-root backend, `npm ci` (glibc-база, фикс npm#4828), nginx security-заголовки/лимиты/таймауты, healthcheck+restart+лимиты, креды через env
+   - `3fa0185` Docs: план — Блок 4 отмечен выполненным
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
@@ -182,9 +184,21 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - Проверено на стенде: `alembic upgrade head` на dev-БД (b3f1c2a9d7e4 → c9083d7a56e1), backend пересоздан, `/healthz` ok; `EXPLAIN` при `enable_seqscan=off` — Bitmap Index Scan на `ix_ci_name_trgm`/`ix_ci_attrs_gin`, Index Scan `ix_audit_log_action`.
 - Не сделано в Блоке 3: `ON CONFLICT`-upsert в синхронизациях (вместо него advisory lock + pre-fetch), N+1 в `get_ci`/`import` не измерялся как деградация, полный x5-нагрузочный замер перенесён в Блок 5.
 
+### Блок 4 аудита завершён (2026‑10‑09, коммит `651fa97`)
+- План: `SECURITY_REMEDIATION_PLAN.md`. Блок 4 закрывает прок-эксплуатацию: non-root, healthcheck, nginx-hardening.
+- `src/backend/Dockerfile` — `USER app` (`uid=999`); стадия `test` сохраняет root (pytest пишет кэши в /app).
+- `src/frontend/Dockerfile` — `npm ci`; база сборки `node:20-bookworm-slim` (**важно**: `node:20-alpine`/musl не ставит `@rollup/rollup-linux-x64-musl` при `npm ci` — известный баг npm#4828, сборка падала). Рантайм — nginx:alpine, статика.
+- `infra/nginx/cmdb.conf` + `src/frontend/nginx.conf` — `server_tokens off`, `client_max_body_size 10m`, таймауты 900s для `/api/admin/import` и `/api/admin/integrations/`, HSTS/CSP/XFO/nosniff/Referrer-Policy/Permissions-Policy.
+- `infra/nginx/cmdb.conf` — `location = /metrics`: `allow 10/8,172.16/12,192.168/16; deny all`. Prometheus scraпит backend напрямую в compose-сети.
+- `docker-compose.yml` — healthcheck'и (nginx: `wget --no-check-certificate https://127.0.0.1/healthz`), `restart: unless-stopped`, `mem_limit`/`cpus`; креды `db` через `${POSTGRES_*}`.
+- Тесты: `test_security_block4.py` (+4): docs/metrics открыты по решению, `/api` без токена → 401, импорт >5 МБ → 422, не-root-образ. **102 passed**.
+- Проверено: все контейнеры healthy, `backend id` → `uid=999(app)`, заголовки в curl, SPA-ассеты 200.
+- ⚠️ Сборка frontend теперь требует network в BuildKit (npm ci). При сбоях «rollup native» — проверить платформу сборки (glibc).
+- Не сделано: 4.6 httpOnly-cookie для JWT — отложено (SPA+proxy nginx, без CSRF-инфраструктуры); `npm audit` (4 findings) — в Блок 5.
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
-- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–3 выполнены. Осталось: Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
+- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–4 выполнены. Осталось: Блок 5 (регрессии/CI/приёмка: RBAC-матрица, `pip-audit`+`npm audit` в CI, x5-нагрузочный чек, docs).
 - Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
@@ -208,7 +222,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 9. ~~**Security Block 1 (аудит)**~~ — DONE (commit `06f5822`): dev-заголовок выключен по умолчанию + прод-гейт, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, валидация конфигурации. См. раздел «Блок 1 аудита».
 10. ~~**Security Block 2 (аудит)**~~ — DONE (commit `73625ab`, план `07f704c`): append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов (pgcrypto), TLS-валидация LDAP/AD, шифрованные бэкапы. См. раздел «Блок 2 аудита».
 11. ~~**Security Block 3 (аудит)**~~ — DONE (commit `02500e2`): N+1 устранён, `assign_software` типизирован, 409/422-обработчики, пул соединений, индексы (миграция `c9083d7a56e1`), sync pre-fetch + advisory lock, `default_type_code`. См. раздел «Блок 3 аудита».
-12. **Security Block 4–5 (аудит)** — TODO: Блок 4 (non-root/healthcheck/nginx-заголовки/креды через env), Блок 5 (регрессии/CI/приёмка). План: `SECURITY_REMEDIATION_PLAN.md`.
+12. ~~**Security Block 4 (аудит)**~~ — DONE (commit `651fa97`): non-root backend, `npm ci` на glibc, healthcheck/restart/лимиты, nginx headers+limits+timeouts, `/metrics` для приватных сетей, креды через env. См. раздел «Блок 4 аудита».
+13. **Security Block 5 (аудит)** — TODO: RBAC-матрица по всем эндпоинтам, `pip-audit` + `npm audit --omit=dev` в CI, x5-нагрузочный чек (5000 КЕ), UI smoke, финализация docs. План: `SECURITY_REMEDIATION_PLAN.md`.
 
 ## How to run & verify (для следующего агента)
 ```bash
