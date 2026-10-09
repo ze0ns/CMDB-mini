@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `07f704c`)
+## Current Progress (as of 2026‑10‑09, commit `02500e2`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -33,6 +33,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `06f5822` **Security Block 1**: dev-заголовок `X-Username` выключен по умолчанию, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, прод-валидация конфигурации
    - `73625ab` **Security Block 2**: append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов, TLS-валидация LDAP/AD, шифрованные бэкапы
    - `07f704c` Docs: план — Блок 2 отмечен выполненным
+   - `02500e2` **Security Block 3**: N+1 в license-запросах, типизация `assign_software`, обработчики 409/422, пул соединений, индексы производительности, sync pre-fetch + advisory lock, уважение `default_type_code`
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
    - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
@@ -167,9 +168,23 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - Проверено вживую: 2 соединения `cmdb_app` в `pg_stat_activity`; `UPDATE`/`DELETE` по `audit_log` под `cmdb_app` → `permission denied`; admin видит ключ, helpdesk — `***`; сырое `license_key` — base64-шифротекст; бэкап `.sql.gz.gpg` расшифрован и восстановлен в scratch-БД.
 - Не сделано: TLS-поля (`tls_verify`/`ca_cert`) пока не выведены в UI `Settings.jsx` (опционально); мусорные dev-артефакты (тестовые ПО/лицензия, `.gpg`-бэкапы) не чистились.
 
+### Блок 3 аудита завершён (2026‑10‑09, коммит `02500e2`)
+- План: `SECURITY_REMEDIATION_PLAN.md`. Блок 3 закрывает ТЗ 7.1 (поиск/фильтры <0.5с, граф <1.5с на x5) и находки о 500-ошибках на невалидных данных.
+- `app/schemas.py` — `AssignSoftwareIn`; `app/routers/assets.py` — `assign_software` на типизированной схеме: `"software_id":"abc"` → **422** (было 500), неизвестное ПО → 404.
+- `app/main.py` — глобальные `@app.exception_handler(IntegrityError)` → **409** и `(DataError)` → **422**. Тесты: дубль AttributeDef → 409, переполнение integer → 422.
+- `app/routers/assets.py` — `_utilization_map()` (2 SQL на все лицензии) вместо `_utilization()` в цикле: `list_licenses`/`license_alerts` теперь константное число запросов (регрессия: event listener, ≤8 SQL при N=6).
+- `integrations/zabbix.py` — pre-fetch КЕ по `zabbix_host_id` одним запросом; `_acquire_lock()` = `pg_advisory_xact_lock` (7374101 hosts, 7374201 alarms); `_default_ci_type_id()` из настроек.
+- `integrations/ad.py` — materialize entries + pre-fetch ПК по имени; `pg_advisory_xact_lock(7374301)`.
+- `app/db.py` — `pool_pre_ping=True`, `pool_recycle=1800`, `pool_size=5`, `max_overflow=10`, `pool_timeout=30` (env `DB_POOL_*`).
+- `alembic/versions/c9083d7a56e1_block3_perf_indexes.py` (новый) — `pg_trgm` + индексы `ix_audit_log_action`, `ix_audit_log_username`, `ix_alarm_state_severity_started`, `ix_relationship_rel_type`, GIN `ix_ci_name_trgm`/`ix_ci_attrs_gin`.
+- `docker-compose.yml`/`.env.example` — `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`/`DB_POOL_RECYCLE`.
+- Тесты: `test_performance_block3.py` (новый, 11 шт.) — 422/404/409, константное число SQL, наличие индексов, параметры пула, `default_type_code`. **98 passed** (+11).
+- Проверено на стенде: `alembic upgrade head` на dev-БД (b3f1c2a9d7e4 → c9083d7a56e1), backend пересоздан, `/healthz` ok; `EXPLAIN` при `enable_seqscan=off` — Bitmap Index Scan на `ix_ci_name_trgm`/`ix_ci_attrs_gin`, Index Scan `ix_audit_log_action`.
+- Не сделано в Блоке 3: `ON CONFLICT`-upsert в синхронизациях (вместо него advisory lock + pre-fetch), N+1 в `get_ci`/`import` не измерялся как деградация, полный x5-нагрузочный замер перенесён в Блок 5.
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
-- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–2 выполнены. Осталось: Блок 3 (N+1, индексы, пул, типизация, обработчики 409/422), Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
+- **Запланированы исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`), блоки 1–3 выполнены. Осталось: Блок 4 (non-root, healthcheck, nginx-заголовки, креды через env), Блок 5 (регрессии/CI/приёмка).
 - Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
@@ -192,7 +207,8 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 8. ~~**CI/CD + deploy (Этап 8)**~~ — DONE (commit `051caf5`): GitHub Actions + GitLab CI, внутренний УЦ (TLS), ежедневные бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`. См. раздел «Этап 8».
 9. ~~**Security Block 1 (аудит)**~~ — DONE (commit `06f5822`): dev-заголовок выключен по умолчанию + прод-гейт, RBAC на sync-триггерах, LDAP-escape, rate-limit входа, валидация конфигурации. См. раздел «Блок 1 аудита».
 10. ~~**Security Block 2 (аудит)**~~ — DONE (commit `73625ab`, план `07f704c`): append-only `audit_log`, least-privilege роль `cmdb_app`, исключение/маскирование/шифрование секретов (pgcrypto), TLS-валидация LDAP/AD, шифрованные бэкапы. См. раздел «Блок 2 аудита».
-11. **Security Block 3–5 (аудит)** — TODO: Блок 3 (N+1/индексы/пул/типизация/обработчики 409/422), Блок 4 (non-root/healthcheck/nginx-заголовки/креды), Блок 5 (регрессии/CI/приёмка). План: `SECURITY_REMEDIATION_PLAN.md`.
+11. ~~**Security Block 3 (аудит)**~~ — DONE (commit `02500e2`): N+1 устранён, `assign_software` типизирован, 409/422-обработчики, пул соединений, индексы (миграция `c9083d7a56e1`), sync pre-fetch + advisory lock, `default_type_code`. См. раздел «Блок 3 аудита».
+12. **Security Block 4–5 (аудит)** — TODO: Блок 4 (non-root/healthcheck/nginx-заголовки/креды через env), Блок 5 (регрессии/CI/приёмка). План: `SECURITY_REMEDIATION_PLAN.md`.
 
 ## How to run & verify (для следующего агента)
 ```bash
