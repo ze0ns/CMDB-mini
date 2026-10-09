@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑09, commit `606c1ee`)
+## Current Progress (as of 2026‑10‑09, commit `051caf5`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -28,9 +28,10 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `e94b05a` HANDOFF: восстановлен `TZ_CMDB_Portal.txt` (был пустой, 0 байт — теперь 77 абзацев из docx)
    - `b076024` **Stage 6**: топология (React Flow+dagre), CRUD КЕ/ПО/лицензий в UI, «Лицензии и ПО», админ-раздел, ролевое меню, CSV-импорт
    - `606c1ee` **Stage 7**: автотесты backend (pytest + TestClient, 69 тестов, изолированная `cmdb_test`, покрытие ~85%)
+   - `051caf5` **Stage 8**: CI/CD (GH Actions + GitLab), внутренний УЦ (TLS), бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`, Makefile, README
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
-   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
+   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv, **prometheus-client**; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
    - `src/backend/tests/` – автотесты (Этап 7): `conftest.py` (изолированная `cmdb_test`, очистка+сид), `fakes.py`, `test_*.py`.
    - `docker-compose.test.yml` – override-файл с сервисом `tests` (не запускается при обычном `up`).
    - `src/frontend/` – SPA React + Ant Design (Vite), сборка в Docker, nginx-прокси `/api` (см. Этап 5).
@@ -116,9 +117,25 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
   ```
 - Ручные smoke-скрипты (`scripts/smoke_integrations.py`, `scripts/smoke_auth.py`) сохранены как быстрые проверки, но **покрываются** тестами (интеграции добавлены в `tests/test_integrations.py`). ⚠️ `smoke_integrations` на dev-БД создаёт мусорные КЕ (`srv-app-01`/`sw-core-01`) — без необходимости не гонять.
 
+### Этап 8 завершён (2026‑10‑09, коммит `051caf5`)
+- **CI/CD**:
+  - `.github/workflows/ci.yml` — три job'а: `backend` (pytest на сервисном `postgres:16-alpine`, покрытие), `frontend` (`npm ci && npm run build`), `docker` (сборка образов backend/frontend через buildx, без push).
+  - `.github/workflows/release.yml` — по тегу `v*` публикация образов в GHCR (`ghcr.io/<repo lowercase>/{backend,frontend}:<tag>`), job `deploy` — явная точка расширения под конкретный стенд.
+  - `.gitlab-ci.yml` — эквивалентный конвейер (stages test/build, postgres-сервис, node build, docker:dind).
+  - В CI тесты сами создают `cmdb_test` и накатывают миграции (см. `tests/conftest.py`); рабочая БД не нужна.
+- **TLS: внутренний УЦ вместо self-signed** (развитие Этапа 4):
+  - `infra/ca/gen_ca.sh` — корневой УЦ (RSA-4096, 10 лет, `basicConstraints=critical,CA:TRUE`); `infra/gen_cert.sh` — серверный сертификат, подписанный УЦ (CN/SAN/срок через `CERT_CN`/`SERVER_NAMES`/`CERT_DAYS`, `FORCE=1` для перевыпуска).
+  - nginx отдаёт публичный корневой `ca.crt` по `https://<host>/ca.crt` (установить в доверие клиентам). `infra/certs/` по-прежнему в `.gitignore` (в т.ч. `ca.key`).
+  - Проверено: `openssl verify -CAfile ca.crt cmdb.crt` → OK; `openssl s_client` показывает issuer = «CMDB Portal Internal Root CA».
+- **Резервное копирование PostgreSQL**: `infra/backup/backup.sh` (pg_dump + gzip, `--clean --if-exists`, ротация `BACKUP_KEEP_DAYS=30`), `restore.sh` (в т.ч. `RESTORE_DB=...` для проверки на отдельной БД), `run_daemon.sh` (busybox crond). Режим `BACKUP_MODE=auto|direct|docker` — в контейнере прямой `pg_dump`, на хосте `docker compose exec db`. Сервис-планировщик — `docker-compose.backup.yml` (ежедневно 02:00 UTC, дампы в `./backups`, исключён из git). Проверено: бэкап + восстановление в `cmdb_restore` (7 КЕ / 3 пользователя / 1 миграция), обе ветки (host `docker exec` и in-container direct).
+- **Мониторинг Prometheus + Grafana**: `app/metrics.py` + эндпоинт `/metrics` (прометеевский формат, **без аутентификации**, как `/healthz`; наружу не публикуется). HTTP-метрики `cmdb_http_requests_total{method,path,status}` / `cmdb_http_request_duration_seconds` (path — шаблон маршрута, без кардинальности) + доменные `cmdb_ci_total`, `cmdb_ci_status_total{status}`, `cmdb_critical_alarms`, `cmdb_license_deficit` (собираются на каждый scrape, обёрнуты try/except). Новый пакет `prometheus-client`. `docker-compose.monitoring.yml` — Prometheus (:9090, retention 30 дн.), Grafana (:3001, `GRAFANA_PASSWORD`), postgres_exporter; `infra/monitoring/` — scrape-конфиг, провижининг датасорса и дашборда «CMDB Portal» (9 панелей). Проверено: все 3 target'а Prometheus `up`, Grafana healthy, датасорс и дашборд провижинятся автоматически.
+- **Прочее**: `Makefile` (help/up/down/migrate/seed/test/monitoring/backup/restore/logs), `README.md` (обзор + быстрый старт), `infra/README.md` (УЦ, бэкапы, мониторинг, CI), расширенный `.env.example` (POSTGRES_*, BACKUP_*, GRAFANA_PASSWORD, DATABASE_EXPORTER_DSN, CERT_*), `.gitignore` += `.cache/`.
+- **Тесты**: +1 тест `/metrics` (публичный доступ, наличие доменных метрик) → **70 passed**, покрытие `app` ~86%.
+- **Проверено вживую**: `/metrics` на dev-backend, HTTPS с новым сертификатом + `/ca.crt`, валидность `docker compose config` для всех override-файлов (test/backup/monitoring), JSON дашборда, бэкап+восстановление, планировщик бэкапа, Prometheus/Grafana/export.
+
 ### Не сделано (остаток продукта)
-- Backend-продукт и UI по ТЗ готовы; автотесты backend (Этап 7) готовы. Остаётся: **E2E-тест фронтенда** (сейчас только jsdom-smoke `ui_smoke.mjs`), опционально — код-сплиттинг бандла (1.5 МБ / 491 КБ gzip).
-- Нет CI/CD pipeline файлов (`.github/workflows` отсутствует) — Этап 8.
+- Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
+- Опциональные улучшения (не требуются ТЗ): **E2E-тест фронтенда** в браузере (сейчас только jsdom-smoke `ui_smoke.mjs`); код-сплиттинг бандла (1.5 МБ / 491 КБ gzip); подключение реальных Zabbix/AD (сейчас интеграции проверены фейками и ручными запусками).
 
 ## What Worked
 - Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
@@ -137,12 +154,13 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 5. ~~**Frontend-остаток (Этап 6)**~~ — DONE (commit `b076024`): топология (React Flow+dagre), админ-раздел (пользователи, типы/атрибуты, настройки, синхронизация+CSV-импорт, аудит), CRUD КЕ/ПО/лицензий, «Лицензии и ПО», ролевое меню. См. раздел «Этап 6».
 6. ~~**License module**~~ — DONE (backend Stage 2 + UI Stage 6).
 7. ~~**Testing (Этап 7)**~~ — DONE (commit `606c1ee`): pytest + TestClient, 69 тестов на изолированной БД, покрытие ~85%, найден и исправлен баг с `rel_type` (500→422). См. раздел «Этап 7».
-8. **CI/CD + deploy (Этап 8)** – GitHub Actions/GitLab CI, замена self-signed сертификата на внутренний CA, ежедневные бэкапы PostgreSQL (30 дней), мониторинг (Prometheus/Grafana).
+8. ~~**CI/CD + deploy (Этап 8)**~~ — DONE (commit `051caf5`): GitHub Actions + GitLab CI, внутренний УЦ (TLS), ежедневные бэкапы PostgreSQL (30 дн.), мониторинг Prometheus/Grafana, `/metrics`. См. раздел «Этап 8».
 
 ## How to run & verify (для следующего агента)
 ```bash
 cd /srv/cmdb
-./infra/gen_cert.sh                   # self-signed TLS-сертификаты (один раз, в infra/certs/)
+./infra/ca/gen_ca.sh                  # внутренний корневой УЦ (один раз, в infra/certs/)
+./infra/gen_cert.sh                   # серверный сертификат, подписанный УЦ (infra/certs/)
 docker compose up -d --build          # backend: http://localhost:8010, портал: https://localhost, фронт dev: http://localhost:3000
 docker compose run --rm backend alembic upgrade head   # миграции
 docker compose run --rm backend python -m app.seed     # типы/атрибуты/пользователи+пароли (идемпотентно)
@@ -151,12 +169,19 @@ docker compose run --rm backend python -m scripts.smoke_auth          # smoke а
 # автотесты (Этап 7) — изолированная БД cmdb_test, рабочая cmdb_db не затрагивается:
 docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
 curl http://localhost:8010/healthz    # {"status":"ok","db":"ok"}
+curl http://localhost:8010/metrics    # метрики Prometheus (cmdb_ci_total, ...)
 curl -k https://localhost/healthz     # HTTPS через nginx
+curl -k https://localhost/ca.crt      # корневой сертификат УЦ (установить в доверие)
+# эксплуатация (Этап 8):
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d   # Prometheus :9090, Grafana :3001
+docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d backup # ежедневные бэкапы -> ./backups
+./infra/backup/backup.sh              # ручной бэкап
+./infra/backup/restore.sh backups/<файл>.sql.gz   # восстановление (аварийное)
 # UI smoke (портал должен быть собран и запущен: docker compose up -d --build frontend)
 cd src/frontend && npm i --no-save jsdom && node scripts/ui_smoke.mjs && cd -
 UI_VIEWER=1 UI_USER=helpdesk node scripts/ui_smoke.mjs   # режим read-only (хелпдеск)
 ```
-Портал (Этапы 5–6): `https://localhost` (self-signed → принять предупреждение) или dev `http://localhost:3000` —
+Портал (Этапы 5–6): `https://localhost` (сертификат внутреннего УЦ — принять предупреждение либо установить `ca.crt`) или dev `http://localhost:3000` —
 логин `admin` / `cmdb-dev-pass` (инженер `engineer`, читатель `helpdesk`). Страницы: Дашборд, Реестр КЕ,
 Топология, Лицензии и ПО; для admin — «Администрирование» (пользователи, типы/атрибуты, настройки,
 синхронизация+CSV-импорт, аудит). SPA ходит в API по относительным путям `/api/...` (прокси nginx),
@@ -198,7 +223,9 @@ curl -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
 - `/srv/cmdb/TZ_CMDB_Portal.txt` – extracted requirements (read this, not the docx).
 - `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, `tests/`, Dockerfile (targets `base`/`test`), requirements).
 - `/srv/cmdb/src/frontend/` – SPA (React+AntD): `src/pages/` (Login, Dashboard, CIList, CICard, Topology, Licenses, admin/{Users,CITypes,Settings,Sync,Audit}), `src/components/` (AppLayout, CIFormModal), `Dockerfile` (multi-stage→nginx), `nginx.conf` (SPA+прокси), `scripts/ui_smoke.mjs` (env `UI_VIEWER=1` — режим хелпдеска).
-- `/srv/cmdb/docker-compose.yml` – backend + nginx (TLS 80/443) + frontend (3000) + postgres; `/srv/cmdb/docker-compose.test.yml` – сервис `tests`.
+- `/srv/cmdb/docker-compose.yml` – backend + nginx (TLS 80/443) + frontend (3000) + postgres; `/srv/cmdb/docker-compose.test.yml` – сервис `tests`; `docker-compose.backup.yml` – планировщик бэкапов; `docker-compose.monitoring.yml` – Prometheus/Grafana/postgres_exporter.
+- `/srv/cmdb/infra/` – `gen_cert.sh` + `ca/gen_ca.sh` (внутренний УЦ), `nginx/cmdb.conf` (TLS-терминатор), `backup/` (backup.sh/restore.sh/run_daemon.sh), `monitoring/` (prometheus.yml + провижининг Grafana), `README.md` (эксплуатация).
+- `/srv/cmdb/.github/workflows/` – `ci.yml` (тесты/сборка) и `release.yml` (публикация в GHCR); `/srv/cmdb/.gitlab-ci.yml` – альтернатива; `/srv/cmdb/Makefile` – типовые операции.
 
 ## Contact & Escalation
 - Lead Architect: [Name]
