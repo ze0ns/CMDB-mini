@@ -9,7 +9,7 @@ Build an internal web portal (CMDB) that provides:
 
 Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extracted plain text). The TЗ covers: scale (x5, ~5000 CI max), CI lifecycle, Zabbix API integration, AD/LDAP integration, software/license utilization, topology graph (React Flow/vis.js), audit trail, RBAC (Admin / Engineer / Helpdesk), performance (0.5s search, 1.5s graph), stack (FastAPI/DRF + PostgreSQL + React/Vue), HTTPS, daily backups (30-day retention).
 
-## Current Progress (as of 2026‑10‑08, commit `b076024`)
+## Current Progress (as of 2026‑10‑09, commit `606c1ee`)
 
 ### Done
 1. **Requirements Analysis** – TЗ extracted from `TZ_CMDB_Portal.docx` and parsed into `TZ_CMDB_Portal.txt`.
@@ -27,9 +27,12 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
    - `b644bbd` **Stage 5**: frontend SPA (login, dashboard, CI registry/card), `/api/dashboard`, портал через HTTPS
    - `e94b05a` HANDOFF: восстановлен `TZ_CMDB_Portal.txt` (был пустой, 0 байт — теперь 77 абзацев из docx)
    - `b076024` **Stage 6**: топология (React Flow+dagre), CRUD КЕ/ПО/лицензий в UI, «Лицензии и ПО», админ-раздел, ролевое меню, CSV-импорт
+   - `606c1ee` **Stage 7**: автотесты backend (pytest + TestClient, 69 тестов, изолированная `cmdb_test`, покрытие ~85%)
 4. **Infra baseline**:
    - `docker-compose.yml` – `backend` (**host port 8010** → container 8000; bind-mount `./src/backend:/app`), `nginx` (**80→443 TLS-терминатор**, см. `infra/nginx/cmdb.conf`), `frontend` (3000), `db` (postgres:16-alpine, `cmdb_user`/`cmdb_pass`/`cmdb_db`, volume `pgdata`).
-   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv.
+   - `src/backend/requirements.txt` – fastapi, uvicorn[standard], sqlalchemy, alembic, **psycopg[binary]**, pydantic, pyzabbix, ldap3, **apscheduler**, **PyJWT**, python-dotenv; `requirements-dev.txt` – pytest/httpx/pytest-cov (только образ-цель `test`).
+   - `src/backend/tests/` – автотесты (Этап 7): `conftest.py` (изолированная `cmdb_test`, очистка+сид), `fakes.py`, `test_*.py`.
+   - `docker-compose.test.yml` – override-файл с сервисом `tests` (не запускается при обычном `up`).
    - `src/frontend/` – SPA React + Ant Design (Vite), сборка в Docker, nginx-прокси `/api` (см. Этап 5).
 
 ### Этап 1 завершён (2026‑10‑08, коммит `8c5e509`)
@@ -99,9 +102,23 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 - **UI smoke расширен** (`ui_smoke.mjs`): admin-режим — 14 проверок (карточка-кнопки, топология с узлами React Flow, лицензии/столбцы/вкладки, админ-раздел, 5 админ-страниц); режим `UI_VIEWER=1 UI_USER=helpdesk` — read-only (нет кнопок записи и админ-меню, `/admin/*` → дашборд). **ALL PASSED в обоих режимах**, ноль runtime-ошибок.
 - **Проверено вживую**: `https://localhost` отдаёт новую сборку (бандл `index-DYWvXR3f.js`), граф через HTTPS `nodes:5 edges:3 build_ms:6.54`, 401 без токена, редирект 80→443, импорт CSV (created/updated + построчные ошибки), `npm run build` без ошибок (предупреждение о размере чанка 1.5МБ/491КБ gzip — внутренний портал, не критично).
 
+### Этап 7 завершён (2026‑10‑09, коммит `606c1ee`)
+- **Тестовая обвязка** `src/backend/tests/` на **изолированной БД `cmdb_test`** (создаётся автоматически + `alembic upgrade head` в session-фикстуре; URL принудительно переписывается в `conftest.py` ДО импорта `app.*` — **рабочая `cmdb_db` не затрагивается**). Перед каждым тестом: `TRUNCATE ... RESTART IDENTITY CASCADE` всех таблиц, затем сид базового справочника (типы КЕ, атрибуты, пользователи admin/engineer/helpdesk; pbkdf2-хеш считается один раз на сессию). `TestClient` создаётся без контекстного менеджера → lifespan/планировщик не стартует.
+- **69 тестов** (21–30 с, покрытие `app` ~85%): `test_health`, `test_auth` (пароли/JWT/просрочка/подделка, local+LDAP-вход с автосозданием, `AuthUnavailable`→503, смена пароля, `allow_dev_header` on/off, RBAC), `test_ci` (CRUD/валидация атрибутов, фильтры q/type/status/os/ip, пагинация, аудит изменений, типы+конструктор атрибутов, связи включая некорректный `rel_type`, граф с исключением рабочих станций), `test_assets` (ПО/лицензии CRUD, утилизация, дефицит+экспирация, назначение/снятие ПО на КЕ), `test_audit` (фильтры, отсутствие эндпоинтов удаления → 405), `test_admin` (пользователи, самоблокировка 422, маскировка секретов+сохранение `***`, sync-runs, уведомления, импорт CSV ci/software с построчными ошибками), `test_integrations` (Zabbix hosts/alarms и AD фейковыми клиентами: маппинг, дубли, архив, дедуп уведомлений, resolve), `test_dashboard` (агрегаты + только High/Disaster), `test_seed` (идемпотентность + демо-цепочка), `test_performance` (**x5 масштаб: 5000 КЕ**, список < 0.5 с, граф < 1.5 с).
+- **Найден и исправлен баг**: `POST /api/ci/{id}/relationships` принимал нетипизированный `payload: dict` и вручную строил схему → невалидный `rel_type` давал необработанный `ValidationError` (500) вместо **422**. Теперь сигнатура типизирована `RelationshipCreate` (FastAPI валидирует сам).
+- **Инфраструктура тестов**: `Dockerfile` multi-stage (`base` — прод; `test` — ставит `requirements-dev.txt`), `docker-compose.yml` backend получил `target: base`, новый `docker-compose.test.yml` (сервис `tests`, накатывается как override — `docker compose up` его не запускает), `pytest.ini` (`pythonpath=.`), `.gitignore` += `.coverage`/`htmlcov/`/`.pytest_cache/`.
+- **Запуск**:
+  ```bash
+  cd /srv/cmdb
+  docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
+  # покрытие:
+  docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests pytest --cov=app --cov-report=term-missing
+  ```
+- Ручные smoke-скрипты (`scripts/smoke_integrations.py`, `scripts/smoke_auth.py`) сохранены как быстрые проверки, но **покрываются** тестами (интеграции добавлены в `tests/test_integrations.py`). ⚠️ `smoke_integrations` на dev-БД создаёт мусорные КЕ (`srv-app-01`/`sw-core-01`) — без необходимости не гонять.
+
 ### Не сделано (остаток продукта)
-- Product-остаток минимален: CSV-импорт и весь UI по ТЗ готовы; опционально — код-сплиттинг бандла (1.5 МБ) и нагрузочный прогон на x5 масштабе (~5000 КЕ).
-- No automated tests (pytest), no CI/CD pipeline files (`.github/workflows` absent) — Этапы 7–8. Есть ручной smoke: `python -m scripts.smoke_integrations`, `python -m scripts.smoke_auth`, `node scripts/ui_smoke.mjs` (+`UI_VIEWER=1`).
+- Backend-продукт и UI по ТЗ готовы; автотесты backend (Этап 7) готовы. Остаётся: **E2E-тест фронтенда** (сейчас только jsdom-smoke `ui_smoke.mjs`), опционально — код-сплиттинг бандла (1.5 МБ / 491 КБ gzip).
+- Нет CI/CD pipeline файлов (`.github/workflows` отсутствует) — Этап 8.
 
 ## What Worked
 - Extraction of docx content via Python `zipfile` + `xml.etree.ElementTree` (read `word/document.xml`, collect `w:t` nodes). `pandoc`/`docx2txt` are NOT installed in this environment.
@@ -119,7 +136,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 4. ~~**Auth & RBAC (Этап 4)**~~ — DONE: JWT + local пароли + LDAP-bind режим, `require_auth` на всём API, управление пользователями, HTTPS (nginx). См. раздел «Этап 4».
 5. ~~**Frontend-остаток (Этап 6)**~~ — DONE (commit `b076024`): топология (React Flow+dagre), админ-раздел (пользователи, типы/атрибуты, настройки, синхронизация+CSV-импорт, аудит), CRUD КЕ/ПО/лицензий, «Лицензии и ПО», ролевое меню. См. раздел «Этап 6».
 6. ~~**License module**~~ — DONE (backend Stage 2 + UI Stage 6).
-7. **Testing (Этап 7)** – pytest + FastAPI TestClient; injection points уже есть (`client=`/`conn=` в интеграциях, `security.ldap_authenticate` подменяется в smoke_auth); E2E.
+7. ~~**Testing (Этап 7)**~~ — DONE (commit `606c1ee`): pytest + TestClient, 69 тестов на изолированной БД, покрытие ~85%, найден и исправлен баг с `rel_type` (500→422). См. раздел «Этап 7».
 8. **CI/CD + deploy (Этап 8)** – GitHub Actions/GitLab CI, замена self-signed сертификата на внутренний CA, ежедневные бэкапы PostgreSQL (30 дней), мониторинг (Prometheus/Grafana).
 
 ## How to run & verify (для следующего агента)
@@ -131,6 +148,8 @@ docker compose run --rm backend alembic upgrade head   # миграции
 docker compose run --rm backend python -m app.seed     # типы/атрибуты/пользователи+пароли (идемпотентно)
 docker compose run --rm backend python -m scripts.smoke_integrations  # smoke интеграций
 docker compose run --rm backend python -m scripts.smoke_auth          # smoke аутентификации
+# автотесты (Этап 7) — изолированная БД cmdb_test, рабочая cmdb_db не затрагивается:
+docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
 curl http://localhost:8010/healthz    # {"status":"ok","db":"ok"}
 curl -k https://localhost/healthz     # HTTPS через nginx
 # UI smoke (портал должен быть собран и запущен: docker compose up -d --build frontend)
@@ -177,9 +196,9 @@ curl -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
 ## File Locations (for future agents)
 - `/srv/cmdb/HANDOFF.md` – this handoff document.
 - `/srv/cmdb/TZ_CMDB_Portal.txt` – extracted requirements (read this, not the docx).
-- `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, Dockerfile, requirements).
+- `/srv/cmdb/src/backend/` – backend (FastAPI in `app/`, `db.py`, `tests/`, Dockerfile (targets `base`/`test`), requirements).
 - `/srv/cmdb/src/frontend/` – SPA (React+AntD): `src/pages/` (Login, Dashboard, CIList, CICard, Topology, Licenses, admin/{Users,CITypes,Settings,Sync,Audit}), `src/components/` (AppLayout, CIFormModal), `Dockerfile` (multi-stage→nginx), `nginx.conf` (SPA+прокси), `scripts/ui_smoke.mjs` (env `UI_VIEWER=1` — режим хелпдеска).
-- `/srv/cmdb/docker-compose.yml` – backend + nginx (TLS 80/443) + frontend (3000) + postgres.
+- `/srv/cmdb/docker-compose.yml` – backend + nginx (TLS 80/443) + frontend (3000) + postgres; `/srv/cmdb/docker-compose.test.yml` – сервис `tests`.
 
 ## Contact & Escalation
 - Lead Architect: [Name]
