@@ -13,6 +13,10 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ## UI P2 (2026‑10‑12) — информационная архитектура и фичи (Cmd+K, KPI, CSV, топология)
 
+> **СЕССИЯ ЗАВЕРШЕНА И ЗАПУШЕНА.** Коммит `c61ca1e` (UI P2) — локально и на
+> `origin/main`; всё отправлено (`9152958..c61ca1e`, 42 коммита, рабочий
+> каталог чист). См. «Итоги сессии» в конце главы.
+
 Этап P2 из `UI_IMPROVEMENT_PLAN.md`. Пять задач реализованы единым набором
 правок фронтенда + бэкенд. Прогоны `ui_smoke` admin (25 проверок) и
 `UI_VIEWER=1` (18 проверок) — **ALL PASSED** и на vite preview (:3011), и на
@@ -95,8 +99,54 @@ BOM `\uFEFF`** (русский Excel) + data:`-URL` через `<a download>` (�
 `routers/ci.py` (`status` в `get_graph`, `zabbix_web_url`), `schemas.py`;
 тесты — `tests/test_ci.py` (+2), smoke — `scripts/ui_smoke.mjs` (3b/3c/4d/6b/8b/9c).
 
-**Дальше по плану:** P3 (a11y, тёмная тема, валидация форм, адаптивность) и
-пост-аудит A–F (по указанию пользователя).
+---
+
+### Итоги сессии P2 (финальный статус)
+
+**Готово и проверено:**
+- Все 5 задач P2 — реализованы, smoke admin (25 проверок) + `UI_VIEWER=1`
+  (18) — **ALL PASSED** на vite preview (:3011) и docker-frontend (:3000,
+  образ пересобран); `pytest` — **139 passed** (exit 0).
+- Доки обновлены: `UI_IMPROVEMENT_PLAN.md` (P2 → «выполнено»), эта глава
+  HANDOFF; README правок не требовал.
+- **Push выполнен** (`git -c credential.helper= push …`): `9152958..c61ca1e`,
+  все 42 локальных коммита теперь на `origin/main` (GitHub, `ze0ns/SDWork-`).
+
+**Токены/доступ (важно для будущих пушей):**
+- Push прошёл токеном со scopes `repo + workflow`, переданным пользователем
+  ВРУЧНУЮ на эту команду; на диск он НЕ записан.
+- В `~/.my-credentials` хранится СТАРЫЙ PAT **без** scope `workflow`. Пока
+  коммиты не трогают `.github/workflows/*`, он пушит нормально; как только
+  в историю попадёт правка workflow-файла — push снова упадёт с
+  «Personal Access Token … without workflow scope». Тогда: обновить
+  сохранённый токен (scopes `repo` + `workflow`) или передать токен на
+  одноразовую команду `git -c credential.helper= push https://x-access-token:<TOKEN>@github.com/ze0ns/SDWork-.git main`.
+- SSH-ключей нет, `gh` CLI не установлен; remote — HTTPS.
+
+**Что не сработало в ходе отладки (не повторять):**
+1. `setInput(el, '')` (сырой сеттер value + `input` event) для ОЧИСТКИ
+   antd-полей в jsdom ненадёжен (react value-tracker гонялся с DOM; в одном
+   прогоне не сработало 10 с подряд). Решение: очистка детерминированными
+   путями — кнопка «Сброс» (реестр) и `goto()` на URL без `q` (топология).
+   Для УСТАНОВКИ значений `setInput` работает стабильно с `el.focus()`
+   перед установкой — focus() обязателен.
+2. Клик по иконке очистки antd (`allowClear`) из smoke НЕ вызывает
+   `onChange('')` корректно (rc-input кликает span без value) — не
+   использовать как способ очистки.
+3. rc-motion в jsdom зависает на leave-анимации (`transitionend` не
+   приходит) → у Modal глобального поиска `transitionName=""` +
+   `maskTransitionName=""` (мгновенно; для Cmd+K это даже лучше).
+4. antd Modal рендерит контент в портал `document.body` — проверки модалки —
+   по селекторам `doc`, не `text()` корня.
+5. antd Input с `prefix` кладёт className на `ant-input-affix-wrapper` —
+   маркер поля через `classNames={{ input }}`.
+6. `pkill -f "[v]ite preview --port 3011"` выполнять ОТДЕЛЬНОЙ командой от
+   старта preview (иначе pkill убивает собственную bash-команду).
+
+**Дальше по плану:** P3 (a11y/aria+keyboard, тёмная тема, валидация форм,
+единые форматы дат, адаптивность) и пост-аудит A–F — по указанию
+пользователя. Исходник задач — `UI_IMPROVEMENT_PLAN.md`, разделы «Этап P3»
+и 6. Метрики приёмки (Lighthouse a11y ≥ 90 на Login/CIList).
 
 ---
 
@@ -226,6 +276,10 @@ UI smoke extended (admin + viewer) with «реестр КЕ — группиро
 ---
 
 ## Latest Session Handoff (2026‑10‑09) — IT Assets, Zabbix mapping, Dashboard
+
+> 📌 **Историческая запись (более свежее состояние — глава «UI P2» вверху).**
+> Git head на момент этой записи: `26afb6c` — давно устарело (текущий head
+> см. в начале файла); «NOT pushed» больше не актуально — всё запушено 2026‑10‑12.
 
 > Read this block first. The detailed per‑stage history follows below in "Current Progress".
 > Current git head: **`26afb6c`** (local `main`, NOT pushed). Working tree clean.
