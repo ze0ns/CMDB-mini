@@ -6,8 +6,10 @@ import {
   Empty,
   Progress,
   Row,
+  Space,
   Spin,
   Statistic,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -26,18 +28,35 @@ function daysTag(days) {
   return <Tag color={color}>{days} дн.</Tag>;
 }
 
+// P2-2: авто-обновление дашборда (60 с) + метка «Обновлено в HH:MM:SS»
+const AUTO_REFRESH_MS = 60_000;
+
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [auto, setAuto] = useState(true);
 
   useDocumentTitle('Дашборд');
 
   const load = useCallback(() => {
     setError(null);
-    api('/api/dashboard').then(setData).catch((e) => setError(e.message));
+    api('/api/dashboard')
+      .then((d) => {
+        setData(d);
+        setUpdatedAt(dayjs());
+      })
+      .catch((e) => setError(e.message));
   }, []);
 
   useEffect(load, [load]);
+
+  // P2-2: интервал авто-обновления; останавливается при переходе со страницы
+  useEffect(() => {
+    if (!auto) return undefined;
+    const timer = setInterval(load, AUTO_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [auto, load]);
 
   if (error) {
     return (
@@ -54,16 +73,45 @@ export default function Dashboard() {
 
   return (
     <>
-      <PageHeader title="Дашборд" />
+      <PageHeader
+        title="Дашборд"
+        extra={
+          <Space size="middle" wrap>
+            {updatedAt && (
+              <Typography.Text type="secondary">
+                Обновлено в {updatedAt.format('HH:mm:ss')}
+              </Typography.Text>
+            )}
+            <Switch
+              checked={auto}
+              checkedChildren="авто"
+              unCheckedChildren="вручную"
+              onChange={setAuto}
+              title="Авто-обновление каждые 60 секунд"
+            />
+            <Button size="small" icon={<ReloadOutlined />} onClick={load}>
+              Обновить
+            </Button>
+          </Space>
+        }
+      />
       <Row gutter={[16, 16]}>
       <Col xs={24} md={8}>
         <Card title="Всего ИТ-активов">
-          <Statistic value={data.asset_total} />
+          <Link to="/it-assets" title="Перейти к реестру ИТ-активов">
+            <Statistic value={data.asset_total} style={{ cursor: 'pointer' }} />
+          </Link>
           <div style={{ marginTop: 12 }}>
             {assetByCategory.map((c) => (
-              <Tag key={c.category} style={{ margin: 4 }}>
-                {ASSET_CATEGORY_LABELS[c.category] || c.category}: {c.count}
-              </Tag>
+              <Link
+                key={c.category}
+                to={`/it-assets?category=${c.category}`}
+                title="Показать активы этой категории"
+              >
+                <Tag style={{ margin: 4 }}>
+                  {ASSET_CATEGORY_LABELS[c.category] || c.category}: {c.count}
+                </Tag>
+              </Link>
             ))}
           </div>
           <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
@@ -77,15 +125,30 @@ export default function Dashboard() {
           {Object.entries(assetByStatus).map(([code, count]) => {
             const meta = ASSET_STATUS_META[code] || { label: code, hex: '#1677ff' };
             return (
-              <div key={code} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ width: 150, flexShrink: 0 }}>{meta.label}</span>
-                <Progress
-                  percent={Math.round((count / assetStatusMax) * 100)}
-                  format={() => count}
-                  strokeColor={meta.hex}
-                  style={{ flex: 1, marginBottom: 2 }}
-                />
-              </div>
+              <Link
+                key={code}
+                to={`/it-assets?status=${code}`}
+                title={`Показать активы: ${meta.label}`}
+                style={{ display: 'block' }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '2px 4px',
+                    borderRadius: 6,
+                  }}
+                >
+                  <span style={{ width: 150, flexShrink: 0 }}>{meta.label}</span>
+                  <Progress
+                    percent={Math.round((count / assetStatusMax) * 100)}
+                    format={() => count}
+                    strokeColor={meta.hex}
+                    style={{ flex: 1, marginBottom: 2 }}
+                  />
+                </div>
+              </Link>
             );
           })}
         </Card>
@@ -126,10 +189,7 @@ export default function Dashboard() {
       </Col>
 
       <Col xs={24} md={12}>
-        <Card
-          title="Zabbix: критичные алармы"
-          extra={<Button size="small" icon={<ReloadOutlined />} onClick={load}>Обновить</Button>}
-        >
+        <Card title="Zabbix: критичные алармы">
           <Table
             size="small"
             rowKey="id"

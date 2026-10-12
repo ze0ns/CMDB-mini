@@ -297,3 +297,57 @@ def test_graph_custom_types(client, auth, create_ci):
         "/api/ci/graph", params={"types": "workstation"}, headers=auth()
     ).json()
     assert pc["id"] in {n["id"] for n in graph["nodes"]}
+
+
+def test_graph_status_filter(client, auth, create_ci):
+    """P2-5: фильтр графа по статусам (CSV) — архивные узлы отсекаются."""
+    alive = create_ci("gf-alive", "server", status="in_service")
+    archived = create_ci("gf-arch", "server", status="archive")
+
+    graph = client.get(
+        "/api/ci/graph",
+        params={"types": "server", "status": "in_service"},
+        headers=auth(),
+    ).json()
+    ids = {n["id"] for n in graph["nodes"]}
+    assert alive["id"] in ids
+    assert archived["id"] not in ids
+
+    # недопустимый код статуса — 422
+    assert client.get(
+        "/api/ci/graph", params={"status": "bogus"}, headers=auth()
+    ).status_code == 422
+
+
+def test_card_zabbix_web_url(client, auth, create_ci, db):
+    """P2-3: карточка КЕ с zabbix_host_id отдаёт ссылку на узел в Zabbix UI."""
+    from app.models import CI, IntegrationSetting
+
+    db.add(
+        IntegrationSetting(
+            key="zabbix",
+            value={"url": "https://zb.example.ru/zabbix", "enabled": False},
+        )
+    )
+    db.commit()
+
+    ci = create_ci("zb-link", "server")
+    # без zabbix_host_id ссылки нет
+    body = client.get(f"/api/ci/{ci['id']}", headers=auth()).json()
+    assert body["zabbix_web_url"] is None
+
+    # привязываем узел Zabbix (как это делает sync_hosts) напрямую в БД
+    row = db.get(CI, ci["id"])
+    row.zabbix_host_id = "10102"
+    db.commit()
+
+    body = client.get(f"/api/ci/{ci['id']}", headers=auth()).json()
+    assert body["zabbix_web_url"] == (
+        "https://zb.example.ru/zabbix/zabbix.php?action=host.view&hostids[]=10102"
+    )
+
+    # без настройки интеграции (url пуст) ссылки нет даже при host_id
+    db.get(IntegrationSetting, "zabbix").value = {"url": "", "enabled": False}
+    db.commit()
+    body = client.get(f"/api/ci/{ci['id']}", headers=auth()).json()
+    assert body["zabbix_web_url"] is None

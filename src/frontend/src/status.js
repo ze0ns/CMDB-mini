@@ -55,6 +55,17 @@ export const GRAPH_TYPE_META = {
   network_device: { label: 'Сетевое устройство', color: '#52c41a' },
 };
 
+// P2-5: типы связей в топологии — русские метки и цвета рёбер (легенда)
+export const EDGE_TYPE_META = {
+  runs_on: { label: 'работает на', color: '#1677ff' },
+  uses: { label: 'использует', color: '#722ed1' },
+  connected_to: { label: 'соединён с', color: '#13c2c2' },
+  depends_on: { label: 'зависит от', color: '#faad14' },
+  includes: { label: 'включает', color: '#52c41a' },
+  hosts: { label: 'размещён на', color: '#eb2f96' },
+  part_of: { label: 'часть', color: '#8c8c8c' },
+};
+
 export const SW_TYPE_LABELS = { system: 'Системное', application: 'Прикладное' };
 
 export const LICENSE_TYPE_LABELS = {

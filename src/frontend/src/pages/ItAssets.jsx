@@ -1,4 +1,4 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   Button,
   Card,
@@ -30,6 +30,7 @@ import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
+import { csvFilename, exportCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
@@ -436,8 +437,53 @@ export default function ItAssets() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [drawerId, setDrawerId] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   useDocumentTitle('ИТ-Активы');
+
+  // P2-4: экспорт CSV — текущие фильтры (q/status/category), все страницы
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      const filters = {};
+      if (q) filters.q = q;
+      if (status) filters.status = status;
+      if (category) filters.category = category;
+      const data = await apiAll('/api/it-assets', filters);
+      const headers = [
+        '№',
+        'Название',
+        'Инв. №',
+        'Категория',
+        'Владелец',
+        'Статус',
+        'Стоимость, ₽',
+        'Дата покупки',
+        'Описание',
+      ];
+      const rows = data.items.map((r) => [
+        r.id,
+        r.name,
+        r.asset_code ?? '',
+        CATEGORY_LABELS[r.category] || r.category,
+        r.owner ?? '',
+        STATUS_LABELS[r.status] || r.status,
+        r.cost == null ? '' : String(r.cost),
+        r.purchase_date || '',
+        r.description ?? '',
+      ]);
+      exportCsv(csvFilename('cmdb_it_assets'), headers, rows);
+      if (data.truncated) {
+        message.warning(
+          `Экспортированы первые ${data.items.length} из ${data.total} записей`,
+        );
+      }
+    } catch (e) {
+      message.error(`Не удалось выгрузить CSV: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -628,6 +674,14 @@ export default function ItAssets() {
           <Switch checked={grouped} onChange={setGrouped} />
           <span>Группировать по категории</span>
         </Space>
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          onClick={exportRows}
+          title="Выгрузить текущие фильтры в CSV (до 2000 записей)"
+        >
+          Экспорт CSV
+        </Button>
       </Space>
 
       {error && (

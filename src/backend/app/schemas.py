@@ -194,6 +194,9 @@ class CIDetail(CIOut):
     software: list[CISoftwareItem]
     alarms: list[AlarmOut]
     history: list[AuditOut]
+    # P2-3: прямая ссылка на узел в веб-интерфейсе Zabbix
+    # (заполняется только когда у КЕ есть zabbix_host_id и задан URL интеграции)
+    zabbix_web_url: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Input, Select, Space, Switch, Tag, message } from 'antd';
+import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, apiAll } from '../api';
@@ -12,6 +13,7 @@ import PageHeader from '../components/PageHeader';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { STATUS_META } from '../status';
+import { csvFilename, exportCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -28,6 +30,7 @@ export default function CIList() {
   const [createOpen, setCreateOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [grouped, setGrouped] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useDocumentTitle('Реестр КЕ');
 
@@ -107,6 +110,39 @@ export default function CIList() {
   }, [page, pageSize, q, type, status, sort, order, refresh, grouped]);
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
+
+  // P2-4: экспорт CSV — текущие фильтры (q/type/status), все страницы (cap 2000)
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      const filters = { q, type, status };
+      Object.entries(filters).forEach(([k, v]) => {
+        if (!v) delete filters[k];
+      });
+      const data = await apiAll('/api/ci', filters);
+      const headers = ['ID', 'Имя', 'Тип', 'Статус', 'IP', 'ОС', 'Ответственный', 'Создано'];
+      const rows = data.items.map((r) => [
+        r.id,
+        r.name,
+        typeName(r.ci_type_id),
+        (STATUS_META[r.status] || { label: r.status }).label,
+        r.attributes?.ip ?? '',
+        r.attributes?.os ?? '',
+        r.managed_by ?? '',
+        r.created_at ? dayjs(r.created_at).format('DD.MM.YYYY HH:mm') : '',
+      ]);
+      exportCsv(csvFilename('cmdb_ci'), headers, rows);
+      if (data.truncated) {
+        message.warning(
+          `Экспортированы первые ${data.items.length} из ${data.total} записей`,
+        );
+      }
+    } catch (e) {
+      message.error(`Не удалось выгрузить CSV: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const sortOrderFor = (field) =>
     sort === field ? (order === 'asc' ? 'ascend' : 'descend') : null;
@@ -218,6 +254,14 @@ export default function CIList() {
           ))}
         </Select>
         <Button onClick={resetFilters}>Сброс</Button>
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          onClick={exportRows}
+          title="Выгрузить текущие фильтры в CSV (до 2000 записей)"
+        >
+          Экспорт CSV
+        </Button>
         {canWrite && (
           <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
             Создать КЕ

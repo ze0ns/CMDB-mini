@@ -6,6 +6,7 @@ import {
   GoldOutlined,
   HistoryOutlined,
   LogoutOutlined,
+  SearchOutlined,
   SettingOutlined,
   SyncOutlined,
   TagsOutlined,
@@ -13,11 +14,13 @@ import {
   TrademarkOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Avatar, Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
+import { Avatar, Button, Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
+import { useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { ROLE_COLORS, ROLE_LABELS } from '../status';
 import AsyncBoundary from './AsyncBoundary';
+import GlobalSearch from './GlobalSearch';
 
 const { Sider, Header, Content } = Layout;
 
@@ -41,6 +44,7 @@ export default function AppLayout() {
   const { user, logout, isAdmin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const items = isAdmin
     ? [
@@ -93,16 +97,39 @@ export default function AppLayout() {
           <Typography.Text type="secondary">
             Управление конфигурацией ИТ
           </Typography.Text>
-          <Dropdown menu={userMenu} trigger={['click']}>
-            <Space size="small" style={{ cursor: 'pointer', padding: '0 4px' }}>
-              <Avatar size="small" icon={<UserOutlined />} />
-              <span>{user?.full_name || user?.username}</span>
-              <Tag color={ROLE_COLORS[user?.role]} style={{ marginInlineEnd: 0 }}>
-                {ROLE_LABELS[user?.role] || user?.role}
-              </Tag>
-              <DownOutlined style={{ fontSize: 10, color: '#8c8c8c' }} />
-            </Space>
-          </Dropdown>
+          <Space size="large" align="center">
+            <Button
+              icon={<SearchOutlined />}
+              onClick={() => setSearchOpen(true)}
+              style={{ display: 'flex', alignItems: 'center' }}
+            >
+              Поиск
+              <kbd
+                className="kbd-hint"
+                style={{
+                  marginLeft: 8,
+                  padding: '0 5px',
+                  border: '1px solid #d9d9d9',
+                  borderRadius: 4,
+                  background: '#fafafa',
+                  fontSize: 11,
+                  color: '#8c8c8c',
+                }}
+              >
+                Ctrl+K
+              </kbd>
+            </Button>
+            <Dropdown menu={userMenu} trigger={['click']}>
+              <Space size="small" style={{ cursor: 'pointer', padding: '0 4px' }}>
+                <Avatar size="small" icon={<UserOutlined />} />
+                <span>{user?.full_name || user?.username}</span>
+                <Tag color={ROLE_COLORS[user?.role]} style={{ marginInlineEnd: 0 }}>
+                  {ROLE_LABELS[user?.role] || user?.role}
+                </Tag>
+                <DownOutlined style={{ fontSize: 10, color: '#8c8c8c' }} />
+              </Space>
+            </Dropdown>
+          </Space>
         </Header>
         <Content style={{ margin: 24 }}>
           <AsyncBoundary resetKey={pathname}>
@@ -110,6 +137,11 @@ export default function AppLayout() {
           </AsyncBoundary>
         </Content>
       </Layout>
+      <GlobalSearch
+        open={searchOpen}
+        onOpen={() => setSearchOpen(true)}
+        onClose={() => setSearchOpen(false)}
+      />
     </Layout>
   );
 }

@@ -1,7 +1,9 @@
 import {
+  CopyOutlined,
   DeleteOutlined,
   DisconnectOutlined,
   EditOutlined,
+  ExportOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
 import {
@@ -34,6 +36,7 @@ import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
+import { copyText } from '../utils/clipboard';
 
 const REL_OPTIONS = [
   'uses',
@@ -480,6 +483,50 @@ export default function CICard() {
           </>
         }
       />
+
+      <Card size="small" style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            title="Скопировать имя в буфер обмена"
+            onClick={() =>
+              copyText(ci.name)
+                .then(() => message.success('Имя скопировано'))
+                .catch(() => message.error('Не удалось скопировать'))
+            }
+          >
+            Скопировать имя
+          </Button>
+          <Button
+            size="small"
+            icon={<CopyOutlined />}
+            title="Скопировать ID в буфер обмена"
+            onClick={() =>
+              copyText(String(ci.id))
+                .then(() => message.success('ID скопирован'))
+                .catch(() => message.error('Не удалось скопировать'))
+            }
+          >
+            Скопировать ID
+          </Button>
+          {ci.zabbix_web_url && (
+            <Button
+              size="small"
+              icon={<ExportOutlined />}
+              href={ci.zabbix_web_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Открыть узел в веб-интерфейсе Zabbix"
+            >
+              В Zabbix
+            </Button>
+          )}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            Узел Zabbix: {ci.zabbix_host_id || 'не сопоставлен'}
+          </Typography.Text>
+        </Space>
+      </Card>
 
       <Row gutter={[16, 16]}>
         <Col xs={24} md={12}>

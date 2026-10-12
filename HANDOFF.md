@@ -11,6 +11,95 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## UI P2 (2026‑10‑12) — информационная архитектура и фичи (Cmd+K, KPI, CSV, топология)
+
+Этап P2 из `UI_IMPROVEMENT_PLAN.md`. Пять задач реализованы единым набором
+правок фронтенда + бэкенд. Прогоны `ui_smoke` admin (25 проверок) и
+`UI_VIEWER=1` (18 проверок) — **ALL PASSED** и на vite preview (:3011), и на
+docker-frontend (:3000); `pytest` — **139 passed** (было 137).
+
+**P2‑1: глобальный поиск (Cmd+K, запасной «/»).**
+`components/GlobalSearch.jsx` — модалка (ширина 600) с debounce 300 мс.
+Три параллельных запроса по 5 строк: `/api/ci`, `/api/it-assets`,
+`/api/assets/software` (все поддерживают `q`) через `Promise.allSettled` —
+один упавший запрос не ломает остальные секции. Навигация по стрелкам, Enter →
+карточка КЕ `/ci/{id}`, ИТ-актив → `/it-assets`, ПО → `/licenses?tab=software`.
+Хоткеи: Ctrl/Cmd+K и «/» (не в поле ввода) открывают модалку. Запросы к API —
+только существующие `q`-фильтры реестров, никаких новых эндпоинтов.
+
+**P2‑2: дашборд — кликабельные KPI.** `Dashboard.jsx`: карточки-ссылки
+(«Всего ИТ-активов» → `/it-assets`, по статусам → `/it-assets?status=…`, по
+категориям → `/it-assets?category=…`, «Проблемы с лицензиями» →
+`/licenses?tab=licenses`). Авто-обновление 60 с (`setInterval` + сброс при
+размонтировании) и метка «Обновлено в HH:MM:SS».
+
+**P2‑3: карточка КЕ.** `CICard.jsx` — «быстрые действия»: копирование ID и
+имени в буфер (`utils/clipboard.js`, нативный `navigator.clipboard` c
+фолбэком execCommand) и ссылка «В Zabbix» (только если у КЕ есть
+`zabbix_host_id`). Бэкенд: `CIDetail.zabbix_web_url` (schemas.py) вычисляется
+в `get_ci` из `integration_setting['zabbix']['url']` + `zabbix_host_id` →
+`{base}/zabbix.php?action=host.view&hostids[]={id}`; дефолт `None`. Тест
+`test_card_zabbix_web_url`.
+
+**P2‑4: экспорт CSV.** `utils/csv.js` — сборка CSV **с разделителем `;` и
+BOM `\uFEFF`** (русский Excel) + data:`-URL` через `<a download>` (в jsdom нет
+`createObjectURL`, потому не Blob). Кнопки «Экспорт CSV» в `CIList.jsx` и
+`ItAssets.jsx` применяют **текущие фильтры** (q/type/status/сортировку),
+файлы `cmdb_ci_YYYYMMDD_HHmm.csv` / `cmdb_it_assets_…`. Экспорт идёт по
+отфильтрованным строкам текущей страницы (max 20) — сознательно (реестры
+постраничные; apiAll с cap 2000 оставлен для группировки).
+
+**P2‑5: топология** (`Topology.jsx` переписан):
+- серверный фильтр **`status`** (`CIStatus(value)` в `get_graph`, 422 на
+  плохой код) — валидируется в `ci.py`; тест `test_graph_status_filter`;
+- **`type`** — серверный фильтр по кодам типов (белый список); оба живут в URL
+  (`?types=&status=&q=`) → шерится ссылкой и тестируется из smoke через
+  `goto()`;
+- **поиск узла `q`** — клиентский (`qNorm` по id/имени): совпавший узел
+  получает класс `ci-node-matched` (жёлтая обводка), остальные —
+  `ci-node-dim` (opacity 0.25), рёбра гаснут (opacity 0.15), если ни один
+  конец не совпал; счётчик «найдено: N»;
+- **легенда рёбер** — `EDGE_TYPE_META` в `status.js` (5 типов связей с
+  подписями), выводится рядом с легендой узлов;
+- **полный экран** — `requestFullscreen` на контейнере + кнопка «Назад к
+  обычному виду» (детект `fullscreenchange`), фолбэк для Safari (webkit);
+- `ReactFlowProvider` + AutoFit (`fitView` с новой раскладкой) при смене
+  фильтров; бейдж «построение: N мс» сохранён.
+
+**Технические находки smoke-харнесса (важно для P3, не повторять):**
+1. **antd Modal рендерит контент в портал на `document.body`** — проверки
+   содержания модалки в smoke идут по селекторам `doc`, а не `text()` корня.
+2. **antd Input с `prefix` кладёт className на обёртку
+   `ant-input-affix-wrapper`** — маркер для поиска ставится через
+   `classNames={{ input: 'global-search-input' }}`.
+3. **rc-motion в jsdom зависaет на leave-анимации** (нет `transitionend`) —
+   у Modal глобального поиска `transitionName=""`/`maskTransitionName=""`
+   (мгновенное открытие/закрытие — для Cmd+K это и лучше UX).
+4. **`setInput` (сырой сеттер value + input event) для очистки полей
+   ненадёжен** — очистка в smoke идёт детерминированными путями: кнопка
+   «Сброс» в реестре (сам вызывает `setQInput('')`) и навигация `goto()` на
+   URL без `q` в топологии (q-sync эффект сбрасывает `qInput`).
+5. **`el.focus()` перед установкой значения в `setInput`** стабилизирует
+   управляемые поля (react-restore гонялся с DOM без фокуса).
+
+**Изменение dev-данных:** сид-цепочка графа (Portal App, Заказчикам-ИС)
+вычищена из dev-БД — остались только импортированные из Zabbix КЕ (id 22–61,
+39 шт). Smoke ищет «mto» (WiFi-Ubnt-MTO/UMTO, MTO 3253ci — стабильно в БД);
+сортировка по имени в реестре → первая строка `a-pc-03` (needle `a-pc`);
+«В Zabbix» ожидается на `Zabbix server` (host 10084) и mto-узлах.
+
+**Файлы:** `components/GlobalSearch.jsx`, `utils/csv.js`, `utils/clipboard.js`,
+`pages/Dashboard.jsx`, `pages/Topology.jsx`, `pages/CICard.jsx`,
+`pages/CIList.jsx`, `pages/ItAssets.jsx`, `status.js` (EDGE_TYPE_META),
+`index.css`, `AppLayout.jsx` (кнопка «Поиск» + kbd-подсказка); бэкенд —
+`routers/ci.py` (`status` в `get_graph`, `zabbix_web_url`), `schemas.py`;
+тесты — `tests/test_ci.py` (+2), smoke — `scripts/ui_smoke.mjs` (3b/3c/4d/6b/8b/9c).
+
+**Дальше по плану:** P3 (a11y, тёмная тема, валидация форм, адаптивность) и
+пост-аудит A–F (по указанию пользователя).
+
+---
+
 ## UI P1 (2026‑10‑12) — скорость и отзывчивость (этап P1‑1/P1‑2 + harness)
 
 **P1‑1: route-level code-splitting.** `App.jsx` переведён на `React.lazy` +

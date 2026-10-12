@@ -1,8 +1,15 @@
-import { ReloadOutlined } from '@ant-design/icons';
+import {
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
 import {
   Button,
   Card,
   Empty,
+  Input,
+  Select,
   Space,
   Spin,
   Tag,
@@ -17,15 +24,19 @@ import {
   MiniMap,
   Position,
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import {
+  EDGE_TYPE_META,
   GRAPH_TYPE_META,
   STATUS_META,
 } from '../status';
@@ -33,10 +44,19 @@ import {
 const NODE_W = 210;
 const NODE_H = 76;
 
-// Собственный узел: узел-карточка с цветом по типу КЕ
+// Собственный узел: узел-карточка с цветом по типу КЕ.
+// P2-5: при поиске узел подсвечивается рамкой (ci-node-matched),
+// остальные затемняются (ci-node-dim).
 function CiNode({ data }) {
+  const cls = [
+    'ci-node',
+    data.matched ? 'ci-node-matched' : '',
+    data.dimmed ? 'ci-node-dim' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <div className="ci-node" style={{ borderColor: data.color }}>
+    <div className={cls} style={{ borderColor: data.color }}>
       <Handle type="target" position={Position.Top} />
       <div className="ci-node-type" style={{ color: data.color }}>
         {data.typeName}
@@ -85,6 +105,8 @@ function layoutGraph(graph) {
         statusLabel: statusMeta.label,
         statusColor: statusMeta.hex,
         ciId: n.id,
+        matched: true,
+        dimmed: false,
       },
     };
   });
@@ -95,34 +117,120 @@ function layoutGraph(graph) {
     target: String(e.target),
     label: e.rel_type,
     markerEnd: { type: MarkerType.ArrowClosed },
+    // P2-5: цвет ребра по типу связи (легенда)
+    style: { stroke: EDGE_TYPE_META[e.rel_type]?.color || '#bfbfbf' },
   }));
 
   return { nodes, edges };
 }
 
-export default function Topology() {
+// P2-5: подгон вьюпорта при смене фильтров/поиска (первый кадр — fitView пропом)
+function AutoFit({ nodes, edges, qNorm }) {
+  const { fitView } = useReactFlow();
+  const prev = useRef('');
+  useEffect(() => {
+    const sig = `${nodes.map((n) => n.id).join(',')}|${edges.length}|${qNorm}`;
+    if (prev.current && prev.current !== sig) {
+      fitView({ padding: 0.15 });
+    }
+    prev.current = sig;
+  }, [nodes, edges, qNorm, fitView]);
+  return null;
+}
+
+function TopologyInner() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [graph, setGraph] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const boxRef = useRef(null);
 
   useDocumentTitle('Топология');
+
+  // P2-5: фильтры в URL — types/status (CSV) и q (клиентский поиск узла)
+  const types = searchParams.get('types') || '';
+  const status = searchParams.get('status') || '';
+  const q = searchParams.get('q') || '';
+  const typesCsv = types.split(',').filter(Boolean).join(',');
+  const statusCsv = status.split(',').filter(Boolean).join(',');
+
+  const [qInput, setQInput] = useState(q);
+  const qDeb = useDebouncedValue(qInput, 250);
+  useEffect(() => setQInput(q), [q]);
+  useEffect(() => {
+    if (qDeb !== q) updateParams({ q: qDeb || undefined });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qDeb]);
+
+  const updateParams = (patch) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      Object.entries(patch).forEach(([key, value]) => {
+        if (value === undefined || value === null || value === '') next.delete(key);
+        else next.set(key, String(value));
+      });
+      return next;
+    });
+  };
 
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
-    api('/api/ci/graph')
+    const params = new URLSearchParams();
+    if (typesCsv) params.set('types', typesCsv);
+    if (statusCsv) params.set('status', statusCsv);
+    const qs = params.toString();
+    api(`/api/ci/graph${qs ? `?${qs}` : ''}`)
       .then(setGraph)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [typesCsv, statusCsv]);
 
   useEffect(load, [load]);
 
-  const { nodes, edges } = useMemo(
-    () => (graph ? layoutGraph(graph) : { nodes: [], edges: [] }),
-    [graph],
-  );
+  // P2-5: полный экран карточки графа (кнопка в шапке)
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      el.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  // P2-5: клиентская подсветка узлов по поисковому запросу
+  const qNorm = qDeb.trim().toLowerCase();
+  const { nodes, edges, matchedCount } = useMemo(() => {
+    if (!graph) return { nodes: [], edges: [], matchedCount: 0 };
+    const base = layoutGraph(graph);
+    const nodeSet = new Set(
+      base.nodes
+        .filter((n) => qNorm && n.data.label.toLowerCase().includes(qNorm))
+        .map((n) => n.id),
+    );
+    const nodes = base.nodes.map((n) => {
+      const matched = !qNorm || nodeSet.has(n.id);
+      return { ...n, data: { ...n.data, matched, dimmed: !!qNorm && !matched } };
+    });
+    const edges = base.edges.map((e) => ({
+      ...e,
+      style: {
+        ...e.style,
+        opacity:
+          qNorm && !(nodeSet.has(e.source) || nodeSet.has(e.target)) ? 0.2 : 1,
+      },
+    }));
+    return { nodes, edges, matchedCount: qNorm ? nodeSet.size : base.nodes.length };
+  }, [graph, qNorm]);
 
   const onNodeClick = useCallback(
     (_event, node) => navigate(`/ci/${node.data.ciId}`),
@@ -135,69 +243,138 @@ export default function Topology() {
   if (!graph) return <Spin size="large" />;
 
   const slow = graph.build_ms > 1500;
+  const typesValue = typesCsv ? typesCsv.split(',') : [];
+  const statusValue = statusCsv ? statusCsv.split(',') : [];
 
   return (
     <>
       <PageHeader
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Топология' }]}
       />
-      <Card
-        title="Визуализатор связей — критическая цепочка"
-      extra={
-        <Space>
-          <Tag color={slow ? 'red' : 'green'}>
-            построение: {graph.build_ms} мс (норма ≤ 1500 мс)
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="Поиск узла…"
+          style={{ width: 240 }}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+        />
+        <Select
+          mode="multiple"
+          allowClear
+          placeholder="Типы (критическая цепочка)"
+          style={{ minWidth: 220 }}
+          value={typesValue}
+          onChange={(v) => updateParams({ types: v.length ? v.join(',') : undefined })}
+          options={Object.entries(GRAPH_TYPE_META).map(([code, meta]) => ({
+            value: code,
+            label: meta.label,
+          }))}
+        />
+        <Select
+          mode="multiple"
+          allowClear
+          placeholder="Статусы"
+          style={{ minWidth: 180 }}
+          value={statusValue}
+          onChange={(v) => updateParams({ status: v.length ? v.join(',') : undefined })}
+          options={Object.entries(STATUS_META).map(([code, meta]) => ({
+            value: code,
+            label: meta.label,
+          }))}
+        />
+        {qNorm && (
+          <Tag color={matchedCount ? 'blue' : 'red'}>
+            найдено: {matchedCount}
           </Tag>
-          <Tag>КЕ: {graph.nodes.length}</Tag>
-          <Tag>связей: {graph.edges.length}</Tag>
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={load}
-            loading={loading}
-          >
-            Обновить
-          </Button>
-        </Space>
-      }
-      style={{ height: 'calc(100vh - 140px)' }}
-      styles={{ body: { height: 'calc(100% - 56px)', padding: 0 } }}
-    >
-      {graph.nodes.length === 0 ? (
-        <div className="center-block">
-          <Empty description="Нет КЕ в критической цепочке" />
-        </div>
-      ) : (
-        <div style={{ width: '100%', height: '100%' }}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            onNodeClick={onNodeClick}
-            fitView
-            minZoom={0.2}
-            maxZoom={2}
-            proOptions={{ hideAttribution: true }}
-            nodesDraggable
-          >
-            <Background />
-            <Controls />
-            <MiniMap pannable zoomable />
-          </ReactFlow>
-          <div className="graph-legend">
-            {Object.entries(GRAPH_TYPE_META).map(([code, meta]) => (
-              <span key={code} className="legend-item">
-                <span className="legend-dot" style={{ background: meta.color }} />
-                {meta.label}
-              </span>
-            ))}
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              клик по узлу — карточка КЕ
-            </Typography.Text>
+        )}
+      </Space>
+      <Card
+        ref={boxRef}
+        title="Визуализатор связей — критическая цепочка"
+        extra={
+          <Space wrap>
+            <Tag color={slow ? 'red' : 'green'}>
+              построение: {graph.build_ms} мс (норма ≤ 1500 мс)
+            </Tag>
+            <Tag>КЕ: {nodes.length}</Tag>
+            <Tag>связей: {edges.length}</Tag>
+            <Button
+              size="small"
+              icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              onClick={toggleFullscreen}
+              title="Полный экран"
+            >
+              {fullscreen ? 'Свернуть' : 'Полный экран'}
+            </Button>
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={load}
+              loading={loading}
+            >
+              Обновить
+            </Button>
+          </Space>
+        }
+        style={{ height: fullscreen ? '100vh' : 'calc(100vh - 190px)' }}
+        styles={{ body: { height: 'calc(100% - 56px)', padding: 0 } }}
+      >
+        {nodes.length === 0 ? (
+          <div className="center-block">
+            <Empty description="Нет КЕ в критической цепочке" />
           </div>
-        </div>
-      )}
+        ) : (
+          <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              onNodeClick={onNodeClick}
+              fitView
+              minZoom={0.2}
+              maxZoom={2}
+              proOptions={{ hideAttribution: true }}
+              nodesDraggable
+            >
+              <Background />
+              <Controls />
+              <MiniMap pannable zoomable />
+              <AutoFit nodes={nodes} edges={edges} qNorm={qNorm} />
+            </ReactFlow>
+            <div className="graph-legend">
+              {Object.entries(GRAPH_TYPE_META).map(([code, meta]) => (
+                <span key={code} className="legend-item">
+                  <span className="legend-dot" style={{ background: meta.color }} />
+                  {meta.label}
+                </span>
+              ))}
+              <span className="legend-sep" />
+              {Object.entries(EDGE_TYPE_META).map(([code, meta]) => (
+                <span key={code} className="legend-item">
+                  <span
+                    className="legend-line"
+                    style={{ background: meta.color }}
+                  />
+                  {meta.label}
+                </span>
+              ))}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                клик по узлу — карточка КЕ
+              </Typography.Text>
+            </div>
+          </div>
+        )}
       </Card>
     </>
+  );
+}
+
+export default function Topology() {
+  return (
+    <ReactFlowProvider>
+      <TopologyInner />
+    </ReactFlowProvider>
   );
 }

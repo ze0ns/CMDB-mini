@@ -227,6 +227,11 @@ def get_graph(
         default=None,
         description="CSV кодов типов КЕ (по умолчанию критическая цепочка)",
     ),
+    status: str | None = Query(
+        default=None,
+        description="CSV кодов статусов КЕ (P2-5): purchased, deployment, "
+        "in_service, repair, archive",
+    ),
 ):
     started = time.perf_counter()
     codes = (
@@ -234,6 +239,12 @@ def get_graph(
         if types
         else GRAPH_TYPE_CODES
     )
+    status_codes: tuple[CIStatus, ...] = ()
+    if status:
+        try:
+            status_codes = tuple(CIStatus(s.strip()) for s in status.split(",") if s.strip())
+        except ValueError:
+            raise HTTPException(422, "Недопустимый код статуса в параметре status")
 
     stmt = (
         select(CI)
@@ -241,6 +252,8 @@ def get_graph(
         .where(CIType.code.in_(codes))
         .order_by(CI.id)
     )
+    if status_codes:
+        stmt = stmt.where(CI.status.in_(status_codes))
     nodes = db.scalars(stmt).all()
     node_ids = {c.id for c in nodes}
 
@@ -400,6 +413,19 @@ def get_ci(ci_id: int, db: DbSession):
         .limit(100)
     ).all()
 
+    # P2-3: прямая ссылка на узел в веб-интерфейсе Zabbix (витрина в карточке).
+    # URL интеграции хранится в integration_setting['zabbix']['url'] и уже
+    # нормализован до https:// (см. integrations/zabbix.py), без концевой «/».
+    from app.integrations.zabbix import get_settings as zabbix_settings
+
+    zabbix_base = (zabbix_settings(db).get("url") or "").rstrip("/")
+    zabbix_web_url = None
+    if ci.zabbix_host_id and zabbix_base:
+        zabbix_web_url = (
+            f"{zabbix_base}/zabbix.php?action=host.view"
+            f"&hostids[]={ci.zabbix_host_id}"
+        )
+
     return CIDetail(
         **CIOut.model_validate(ci).model_dump(),
         ci_type=CITypeOut.model_validate(ci.ci_type),
@@ -407,6 +433,7 @@ def get_ci(ci_id: int, db: DbSession):
         software=software_items,
         alarms=[AlarmOut.model_validate(a) for a in alarms],
         history=[AuditOut.model_validate(h) for h in history],
+        zabbix_web_url=zabbix_web_url,
     )
 
 
