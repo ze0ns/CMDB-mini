@@ -126,6 +126,18 @@ window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
 await waitFor(() => text().includes('Всего:'), 'filtered list');
 console.log('OK: фильтрация реестра работает');
 
+// 5b. группировка по типу в реестре КЕ
+const ciGroupSwitch = doc.querySelector('.ant-switch');
+if (!ciGroupSwitch) throw new Error('переключатель «Группировать по типу» не найден');
+ciGroupSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => doc.querySelectorAll('.grouped-table-group').length, 'grouped CI table');
+if (doc.querySelector('.ant-pagination'))
+  throw new Error('в режиме группировки пагинация не должна показываться');
+console.log('OK: реестр КЕ — группировка по типу (секции со счётчиками)');
+// вернуть обычный табличный вид
+doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => text().includes('Всего:'), 'ungrouped CI list');
+
 // 6. карточка КЕ (первый столбец — ссылка на КЕ)
 const nameLink = [...doc.querySelectorAll('a')].find((a) => /^[\w-]+$/.test(a.textContent) && a.getAttribute('href')?.startsWith('/ci/'));
 if (!nameLink) throw new Error('ссылка на КЕ в реестре не найдена');
@@ -203,6 +215,18 @@ for (const header of ['Куплено', 'Доступно*', 'Истекает']
 if (!text().includes('Добавить лицензию')) throw new Error('нет кнопки создания лицензии (admin)');
 if (doc.querySelectorAll('.ant-tabs-tab').length < 2) throw new Error('вкладки Лицензии/ПО не отрисованы');
 console.log('OK: лицензии — таблицы, утилизация, вкладки и кнопки CRUD отрисованы');
+
+// 9b. ИТ-Активы: реестр + группировка по категории
+goto('/it-assets');
+await waitFor(() => doc.querySelector('.ant-switch'), 'it assets page');
+const assetGroupSwitch = doc.querySelector('.ant-switch');
+if (!assetGroupSwitch) throw new Error('переключатель «Группировать по категории» не найден');
+assetGroupSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(
+  () => doc.querySelectorAll('.grouped-table-group').length || doc.querySelector('.ant-empty'),
+  'grouped assets',
+);
+console.log('OK: ИТ-Активы — реестр и группировка по категории');
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)
 const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(

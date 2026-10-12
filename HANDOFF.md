@@ -37,6 +37,19 @@ now expects `https://`).
 
 ---
 
+## Feature (2026‑10‑12) — группировка по типу в реестрах КЕ и ИТ‑активов
+
+Both lists gained a **«Группировать …»** toggle (`Switch`). When on, rows are fetched across
+all pages (`apiAll()` in `src/frontend/src/api.js`, cap 2000, warning if truncated) and shown
+as **collapsible sections by type**: КЕ → `ci_type_id` (name from `/api/ci/types`),
+ИТ‑активы → `category` (label from `ASSET_CATEGORY_LABELS`). Shared component
+`src/frontend/src/components/GroupedTable.jsx` (per-group header with count Tag, pagination
+hidden). The now-redundant type/category column is dropped in grouped mode.
+UI smoke extended (admin + viewer) with «реестр КЕ — группировка по типу» and
+«ИТ‑Активы — реестр и группировка по категории» — **ALL PASSED**.
+
+---
+
 ## Latest Session Handoff (2026‑10‑09) — IT Assets, Zabbix mapping, Dashboard
 
 > Read this block first. The detailed per‑stage history follows below in "Current Progress".

@@ -12,6 +12,7 @@ import {
   Popconfirm,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -19,8 +20,9 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api';
+import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
+import GroupedTable from '../components/GroupedTable';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META } from '../status';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
@@ -385,6 +387,7 @@ export default function ItAssets() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState();
   const [category, setCategory] = useState();
+  const [grouped, setGrouped] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -394,19 +397,30 @@ export default function ItAssets() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page, page_size: pageSize });
-      if (q) params.set('q', q);
-      if (status) params.set('status', status);
-      if (category) params.set('category', category);
-      const data = await api(`/api/it-assets?${params}`);
-      setRows(data.items);
-      setTotal(data.total);
+      const filters = {};
+      if (q) filters.q = q;
+      if (status) filters.status = status;
+      if (category) filters.category = category;
+
+      if (grouped) {
+        const data = await apiAll('/api/it-assets', filters);
+        setRows(data.items);
+        setTotal(data.total);
+        if (data.truncated) {
+          message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
+        }
+      } else {
+        const params = new URLSearchParams({ page, page_size: pageSize, ...filters });
+        const data = await api(`/api/it-assets?${params}`);
+        setRows(data.items);
+        setTotal(data.total);
+      }
     } catch (e) {
       message.error(e.message);
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, q, status, category]);
+  }, [page, pageSize, q, status, category, grouped]);
 
   useEffect(() => {
     load();
@@ -511,28 +525,47 @@ export default function ItAssets() {
           onChange={setCategory}
           options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))}
         />
+        <Space>
+          <Switch checked={grouped} onChange={setGrouped} />
+          <span>Группировать по категории</span>
+        </Space>
       </Space>
 
-      <Table
-        rowKey="id"
-        loading={loading}
-        dataSource={rows}
-        columns={columns}
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          onChange: (p, ps) => {
-            setPage(p);
-            setPageSize(ps);
-          },
-        }}
-        onRow={(rec) => ({
-          style: { cursor: 'pointer' },
-          onClick: () => setDrawerId(rec.id),
-        })}
-      />
+      {grouped ? (
+        <GroupedTable
+          loading={loading}
+          columns={columns.filter((c) => c.dataIndex !== 'category')}
+          rows={rows}
+          groupKey={(r) => r.category}
+          groupLabel={(k) => CATEGORY_LABELS[k] || k || 'Без категории'}
+          groupOrder={Object.keys(CATEGORY_LABELS)}
+          onRow={(rec) => ({
+            style: { cursor: 'pointer' },
+            onClick: () => setDrawerId(rec.id),
+          })}
+        />
+      ) : (
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={rows}
+          columns={columns}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            onChange: (p, ps) => {
+              setPage(p);
+              setPageSize(ps);
+            },
+          }}
+          onRow={(rec) => ({
+            style: { cursor: 'pointer' },
+            onClick: () => setDrawerId(rec.id),
+          })}
+        />
+      )}
 
       <AssetModal
         open={modalOpen}

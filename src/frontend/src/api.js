@@ -54,3 +54,19 @@ export async function api(
   }
   return data;
 }
+
+// Собрать все страницы списка (для режима группировки).
+// Возвращает { items, total, truncated }. Ограничено cap записями.
+export async function apiAll(path, params = {}, { pageSize = 200, cap = 2000 } = {}) {
+  const items = [];
+  let total = 0;
+  for (let page = 1; ; page += 1) {
+    const sp = new URLSearchParams({ ...params, page: String(page), page_size: String(pageSize) });
+    const data = await api(`${path}?${sp}`);
+    const batch = data.items || [];
+    items.push(...batch);
+    total = data.total ?? items.length;
+    if (batch.length < pageSize || items.length >= total || items.length >= cap) break;
+  }
+  return { items, total, truncated: items.length < total };
+}

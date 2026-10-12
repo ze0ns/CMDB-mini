@@ -1,10 +1,11 @@
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Form, Input, Select, Table, Tag } from 'antd';
+import { Button, Form, Input, Select, Space, Switch, Table, Tag, message } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
+import GroupedTable from '../components/GroupedTable';
 import { STATUS_META } from '../status';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -20,6 +21,7 @@ export default function CIList() {
   const [error, setError] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [grouped, setGrouped] = useState(false);
 
   const page = Number(searchParams.get('page')) || 1;
   const pageSize = Number(searchParams.get('page_size')) || 20;
@@ -32,21 +34,45 @@ export default function CIList() {
   }, []);
 
   useEffect(() => {
-    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-    if (q) params.set('q', q);
-    if (type) params.set('type', type);
-    if (status) params.set('status', status);
-
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    api(`/api/ci?${params}`)
+
+    const filters = {};
+    if (q) filters.q = q;
+    if (type) filters.type = type;
+    if (status) filters.status = status;
+
+    const request = grouped
+      ? apiAll('/api/ci', filters)
+      : api(
+          `/api/ci?${new URLSearchParams({
+            page: String(page),
+            page_size: String(pageSize),
+            ...filters,
+          })}`,
+        );
+
+    request
       .then((d) => {
+        if (cancelled) return;
         setRows(d.items);
         setTotal(d.total);
+        if (d.truncated) {
+          message.warning(`Показаны первые ${d.items.length} из ${d.total} записей`);
+        }
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [page, pageSize, q, type, status, refresh]);
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [page, pageSize, q, type, status, refresh, grouped]);
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
 
@@ -147,31 +173,53 @@ export default function CIList() {
 
       {error && <div style={{ color: '#cf1322', marginBottom: 12 }}>Ошибка: {error}</div>}
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={loading}
-        columns={columns}
-        dataSource={rows}
-        onRow={(record) => ({
-          style: { cursor: 'pointer' },
-          onClick: () => navigate(`/ci/${record.id}`),
-        })}
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          showSizeChanger: true,
-          pageSizeOptions: PAGE_SIZE_OPTIONS,
-          showTotal: (t) => `Всего: ${t}`,
-          onChange: (p, ps) =>
-            setSearchParams({
-              ...Object.fromEntries(searchParams),
-              page: String(p),
-              page_size: String(ps),
-            }),
-        }}
-      />
+      <div style={{ marginBottom: 12 }}>
+        <Space>
+          <Switch checked={grouped} onChange={setGrouped} />
+          <span>Группировать по типу</span>
+        </Space>
+      </div>
+
+      {grouped ? (
+        <GroupedTable
+          loading={loading}
+          columns={columns.filter((c) => c.dataIndex !== 'ci_type_id')}
+          rows={rows}
+          groupKey={(r) => r.ci_type_id}
+          groupLabel={(k) => typeName(k)}
+          groupOrder={types.map((t) => t.id)}
+          onRow={(record) => ({
+            style: { cursor: 'pointer' },
+            onClick: () => navigate(`/ci/${record.id}`),
+          })}
+        />
+      ) : (
+        <Table
+          rowKey="id"
+          size="middle"
+          loading={loading}
+          columns={columns}
+          dataSource={rows}
+          onRow={(record) => ({
+            style: { cursor: 'pointer' },
+            onClick: () => navigate(`/ci/${record.id}`),
+          })}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (t) => `Всего: ${t}`,
+            onChange: (p, ps) =>
+              setSearchParams({
+                ...Object.fromEntries(searchParams),
+                page: String(p),
+                page_size: String(ps),
+              }),
+          }}
+        />
+      )}
 
       <CIFormModal
         open={createOpen}
