@@ -84,6 +84,27 @@ def test_list_filters(client, auth, create_ci):
     assert client.get("/api/ci", params={"status": "archive"}, headers=auth()).json()["total"] == 0
 
 
+def test_list_sort(client, auth, create_ci):
+    """Серверная сортировка (P1-4): sort/order, стабильный порядок, unknown — без 500."""
+    create_ci("zzsort-b")
+    create_ci("zzsort-a")
+    create_ci("zzsort-c")
+    params = {"q": "zzsort-", "page_size": 10}
+
+    asc = client.get("/api/ci", params={**params, "sort": "name", "order": "asc"}, headers=auth()).json()
+    desc = client.get("/api/ci", params={**params, "sort": "name", "order": "desc"}, headers=auth()).json()
+    assert [i["name"] for i in asc["items"]] == ["zzsort-a", "zzsort-b", "zzsort-c"]
+    assert [i["name"] for i in desc["items"]] == ["zzsort-c", "zzsort-b", "zzsort-a"]
+
+    by_status = client.get("/api/ci", params={**params, "sort": "status", "order": "asc"}, headers=auth())
+    assert by_status.status_code == 200
+
+    # неизвестное поле сортировки не должно ронять запрос
+    unknown = client.get("/api/ci", params={**params, "sort": "unknown"}, headers=auth())
+    assert unknown.status_code == 200
+    assert unknown.json()["total"] == 3
+
+
 def test_list_pagination(client, auth, create_ci):
     for i in range(5):
         create_ci(f"pg-{i}", "server")

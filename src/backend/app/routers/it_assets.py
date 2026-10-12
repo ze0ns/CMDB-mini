@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
 
@@ -110,7 +112,23 @@ def list_assets(
     category: str | None = Query(
         default=None, description="Категория (equipment | service | purchase | other)"
     ),
+    sort: str | None = Query(
+        default=None,
+        description="Серверная сортировка (P1-4): name, asset_code, category, status, cost, owner, created_at",
+    ),
+    order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
+    # Белый список колонок: никакой пользовательский ввод в order_by не попадает.
+    SORT_FIELDS = {
+        "name": ItAsset.name,
+        "asset_code": ItAsset.asset_code,
+        "category": ItAsset.category,
+        "status": ItAsset.status,
+        "cost": ItAsset.cost,
+        "owner": ItAsset.owner,
+        "created_at": ItAsset.created_at,
+    }
+
     conditions = []
     if q:
         pattern = f"%{q}%"
@@ -129,8 +147,15 @@ def list_assets(
         count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
+    order_col = SORT_FIELDS.get(sort or "")
+    if order_col is None:
+        stmt = stmt.order_by(ItAsset.id)
+    else:
+        # Стабильная страницация: вторичный ключ — id.
+        order_col = order_col.asc() if order == "asc" else order_col.desc()
+        stmt = stmt.order_by(order_col, ItAsset.id)
     rows = db.scalars(
-        stmt.order_by(ItAsset.id).offset((page - 1) * page_size).limit(page_size)
+        stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
     return Page[ItAssetOut](
         items=[ItAssetOut.model_validate(r) for r in rows],

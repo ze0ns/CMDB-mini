@@ -1,4 +1,4 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import {
   Button,
   Card,
@@ -22,12 +22,15 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import PageHeader from '../components/PageHeader';
+import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
+import { highlight } from '../utils/highlight';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
 
@@ -407,12 +410,23 @@ export default function ItAssets() {
     status: undefined,
     category: undefined,
     grouped: undefined,
+    sort: undefined,
+    order: undefined,
     page: 1,
     page_size: 20,
   });
-  const { q, status, category, page, page_size: pageSize } = query;
+  const { q, status, category, page, page_size: pageSize, sort, order } = query;
   const grouped = query.grouped === '1';
   const setGrouped = (value) => setQuery({ grouped: value ? '1' : undefined });
+
+  // P1-6: debounce-поиск (250 мс) без кнопки
+  const [qInput, setQInput] = useState(q);
+  const qDeb = useDebouncedValue(qInput, 250);
+  useEffect(() => setQInput(q), [q]);
+  useEffect(() => {
+    if (qDeb !== q) setQuery({ q: qDeb || undefined, page: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qDeb]);
 
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
@@ -442,7 +456,14 @@ export default function ItAssets() {
           message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
         }
       } else {
-        const params = new URLSearchParams({ page, page_size: pageSize, ...filters });
+        // P1-4: серверная сортировка sort/order передаются в URL
+        const params = new URLSearchParams({
+          page,
+          page_size: pageSize,
+          ...filters,
+          ...(sort ? { sort } : {}),
+          ...(order ? { order } : {}),
+        });
         const data = await api(`/api/it-assets?${params}`);
         setRows(data.items);
         setTotal(data.total);
@@ -452,7 +473,7 @@ export default function ItAssets() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, q, status, category, grouped]);
+  }, [page, pageSize, q, status, category, sort, order, grouped]);
 
   useEffect(() => {
     load();
@@ -468,27 +489,55 @@ export default function ItAssets() {
     }
   };
 
+  const sortOrderFor = (field) =>
+    sort === field ? (order === 'asc' ? 'ascend' : 'descend') : null;
+
   const columns = [
     { title: '№', dataIndex: 'id', width: 60 },
-    { title: 'Название', dataIndex: 'name' },
-    { title: 'Инв. №', dataIndex: 'asset_code', width: 120 },
+    {
+      title: 'Название',
+      dataIndex: 'name',
+      sorter: true,
+      sortOrder: sortOrderFor('name'),
+      render: (v) => highlight(v, q),
+    },
+    {
+      title: 'Инв. №',
+      dataIndex: 'asset_code',
+      width: 120,
+      sorter: true,
+      sortOrder: sortOrderFor('asset_code'),
+      render: (v) => highlight(v, q),
+    },
     {
       title: 'Категория',
       dataIndex: 'category',
       width: 130,
+      sorter: true,
+      sortOrder: sortOrderFor('category'),
       render: (c) => CATEGORY_LABELS[c] || c,
     },
-    { title: 'Владелец', dataIndex: 'owner', width: 160 },
+    {
+      title: 'Владелец',
+      dataIndex: 'owner',
+      width: 160,
+      sorter: true,
+      sortOrder: sortOrderFor('owner'),
+    },
     {
       title: 'Статус',
       dataIndex: 'status',
       width: 140,
+      sorter: true,
+      sortOrder: sortOrderFor('status'),
       render: (s) => <Tag color={STATUS_COLORS[s]}>{STATUS_LABELS[s] || s}</Tag>,
     },
     {
       title: 'Стоимость, ₽',
       dataIndex: 'cost',
       width: 130,
+      sorter: true,
+      sortOrder: sortOrderFor('cost'),
       render: (v) => (v == null ? '—' : v.toLocaleString('ru-RU')),
     },
   ];
@@ -516,6 +565,18 @@ export default function ItAssets() {
     });
   }
 
+  const onTableChange = (pag, _filters, sorter) => {
+    const patch = { page: pag.current, page_size: pag.pageSize };
+    if (sorter && sorter.order && sorter.field != null) {
+      patch.sort = sorter.field;
+      patch.order = sorter.order === 'ascend' ? 'asc' : 'desc';
+    } else {
+      patch.sort = undefined;
+      patch.order = undefined;
+    }
+    setQuery(patch);
+  };
+
   return (
     <>
       <PageHeader
@@ -539,13 +600,13 @@ export default function ItAssets() {
       }
     >
       <Space wrap style={{ marginBottom: 16 }}>
-        <Input.Search
-          key={q}
+        <Input
           allowClear
-          defaultValue={q}
+          prefix={<SearchOutlined />}
           placeholder="Поиск по названию / инв. №"
           style={{ width: 260 }}
-          onSearch={(v) => setQuery({ q: v, page: 1 })}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
         />
         <Select
           allowClear
@@ -578,7 +639,9 @@ export default function ItAssets() {
       {grouped ? (
         <GroupedTable
           loading={loading}
-          columns={columns.filter((c) => c.dataIndex !== 'category')}
+          columns={columns
+            .filter((c) => c.dataIndex !== 'category')
+            .map(({ sorter, sortOrder, ...plain }) => plain)}
           rows={rows}
           groupKey={(r) => r.category}
           groupLabel={(k) => CATEGORY_LABELS[k] || k || 'Без категории'}
@@ -589,17 +652,17 @@ export default function ItAssets() {
           })}
         />
       ) : (
-        <Table
+        <DataTable
           rowKey="id"
           loading={loading}
           dataSource={rows}
           columns={columns}
+          onChange={onTableChange}
           pagination={{
             current: page,
             pageSize,
             total,
             showSizeChanger: true,
-            onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
           }}
           onRow={(rec) => ({
             style: { cursor: 'pointer' },

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
@@ -283,7 +284,22 @@ def list_cis(
     status: CIStatus | None = None,
     os: str | None = Query(default=None, description="фильтр по атрибуту OS"),
     ip: str | None = Query(default=None, description="фильтр по атрибуту IP"),
+    sort: str | None = Query(
+        default=None,
+        description="Серверная сортировка (P1-4): name, status, ci_type_id, managed_by, created_at, updated_at",
+    ),
+    order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
+    # Белый список колонок: никакой пользовательский ввод в order_by не попадает.
+    SORT_FIELDS = {
+        "name": CI.name,
+        "status": CI.status,
+        "ci_type_id": CI.ci_type_id,
+        "managed_by": CI.managed_by,
+        "created_at": CI.created_at,
+        "updated_at": CI.updated_at,
+    }
+
     def attr_like(key: str, value: str):
         return CI.attributes[key].astext.ilike(f"%{value}%")
 
@@ -315,8 +331,15 @@ def list_cis(
         count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
+    order_col = SORT_FIELDS.get(sort or "")
+    if order_col is None:
+        stmt = stmt.order_by(CI.id)
+    else:
+        # Стабильная страницация: вторичный ключ — id.
+        order_col = order_col.asc() if order == "asc" else order_col.desc()
+        stmt = stmt.order_by(order_col, CI.id)
     rows = db.scalars(
-        stmt.order_by(CI.id).offset((page - 1) * page_size).limit(page_size)
+        stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
     return Page[CIOut](
         items=[CIOut.model_validate(r) for r in rows],

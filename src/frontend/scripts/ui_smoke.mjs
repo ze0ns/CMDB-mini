@@ -192,6 +192,41 @@ if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title н
 console.log('OK: реестр КЕ — таблица и пагинация загружены');
 console.log('OK: реестр КЕ — breadcrumbs и заголовок вкладки');
 
+// 4b. P1-4: серверная сортировка — клик по заголовку «Имя» ставит ?sort=name
+const totalText = () => doc.querySelector('.ant-pagination-total-text')?.textContent || '';
+if (!totalText().startsWith('Всего:')) throw new Error(`showTotal не отрисован: ${totalText()}`);
+const nameTh = [...doc.querySelectorAll('th')].find((th) => th.textContent.trim() === 'Имя');
+if (!nameTh) throw new Error('заголовок колонки «Имя» не найден');
+nameTh.querySelector('.ant-table-column-sorters').dispatchEvent(
+  new window.MouseEvent('click', { bubbles: true }),
+);
+await waitFor(() => new URLSearchParams(window.location.search).get('sort') === 'name', 'sort param');
+const sortOrder = new URLSearchParams(window.location.search).get('order');
+if (!sortOrder) throw new Error('order не установлен при сортировке');
+await waitFor(() => text().includes('Всего:'), 'sorted CI list');
+console.log(`OK: реестр КЕ — серверная сортировка (?sort=name&order=${sortOrder})`);
+
+// 4c. P1-6: debounce-поиск (250 мс) без кнопки «Найти» + подсветка совпадений
+const firstLink = doc.querySelector('tbody a[href^="/ci/"]');
+if (!firstLink) throw new Error('нет строк в реестре для поиска');
+const needle = firstLink.textContent.trim().slice(0, 4);
+const searchInput = doc.querySelector('input[placeholder*="Поиск: имя"]');
+if (!searchInput) throw new Error('поисковое поле реестра не найдено');
+const totalBeforeSearch = totalText();
+setInput(searchInput, needle);
+await waitFor(
+  () => new URLSearchParams(window.location.search).get('q') === needle,
+  'debounced q param',
+);
+await waitFor(() => doc.querySelector('mark.search-hit'), 'search highlight');
+if (!text().includes('Всего:')) throw new Error('после поиска нет total');
+console.log(`OK: реестр КЕ — debounce-поиск «${needle}» и подсветка <mark>`);
+// очистить поиск (пустой запрос убирает q из URL)
+setInput(searchInput, '');
+await waitFor(() => !new URLSearchParams(window.location.search).has('q'), 'clear q param');
+await waitFor(() => totalText() === totalBeforeSearch, 'full list restored');
+console.log('OK: реестр КЕ — очистка поиска возвращает полный список');
+
 // 5. фильтр по типу через query-параметр
 window.history.pushState({}, '', '/ci?type=server');
 window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
@@ -303,6 +338,11 @@ await waitFor(
   'grouped assets',
 );
 if (!doc.title.includes('ИТ-Активы')) throw new Error(`document.title ИТ-Активов: ${doc.title}`);
+// обратно в табличный вид: showTotal должен присутствовать (P1-5)
+doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => doc.querySelector('.ant-pagination-total-text'), 'assets table view');
+if (!doc.querySelector('.ant-pagination-total-text').textContent.startsWith('Всего:'))
+  throw new Error('showTotal ИТ-Активов не отрисован');
 console.log('OK: ИТ-Активы — реестр и группировка по категории');
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)

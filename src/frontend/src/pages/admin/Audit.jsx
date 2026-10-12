@@ -1,10 +1,11 @@
-import { SearchOutlined } from '@ant-design/icons';
-import { Button, Form, Input, InputNumber, Select, Table, Tag, Tooltip } from 'antd';
+import { Button, Input, InputNumber, Select, Space, Tag, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
+import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
+import useDebouncedValue from '../../hooks/useDebouncedValue';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import useQueryState from '../../hooks/useQueryState';
 import { ACTION_LABELS } from '../../status';
@@ -41,6 +42,22 @@ export default function Audit() {
 
   useDocumentTitle('Журнал аудита');
 
+  // P1-6: текстовые фильтры применяются с debounce 250 мс
+  const [userInput, setUserInput] = useState(username || '');
+  const [entityInput, setEntityInput] = useState(entity_type || '');
+  const userDeb = useDebouncedValue(userInput);
+  const entityDeb = useDebouncedValue(entityInput);
+  useEffect(() => setUserInput(username || ''), [username]);
+  useEffect(() => setEntityInput(entity_type || ''), [entity_type]);
+  useEffect(() => {
+    if (userDeb !== (username || '')) setQuery({ username: userDeb || undefined, page: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userDeb]);
+  useEffect(() => {
+    if (entityDeb !== (entity_type || '')) setQuery({ entity_type: entityDeb || undefined, page: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entityDeb]);
+
   useEffect(() => {
     const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     const filters = { action, username, entity_type, entity_id };
@@ -57,16 +74,6 @@ export default function Audit() {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [action, username, entity_type, entity_id, page, pageSize]);
-
-  const applyFilters = (values) => {
-    setQuery({
-      action: values.action || undefined,
-      username: values.username || undefined,
-      entity_type: values.entity_type || undefined,
-      entity_id: values.entity_id ?? undefined,
-      page: 1,
-    });
-  };
 
   const columns = [
     {
@@ -128,6 +135,22 @@ export default function Audit() {
     },
   ];
 
+  const onTableChange = (pag) => {
+    setQuery({ page: pag.current, page_size: pag.pageSize });
+  };
+
+  const resetFilters = () => {
+    setUserInput('');
+    setEntityInput('');
+    setQuery({
+      action: undefined,
+      username: undefined,
+      entity_type: undefined,
+      entity_id: undefined,
+      page: 1,
+    });
+  };
+
   return (
     <>
       <PageHeader
@@ -138,46 +161,38 @@ export default function Audit() {
           { title: 'Журнал аудита' },
         ]}
       />
-      <Form
-        layout="inline"
-        style={{ marginBottom: 16, rowGap: 12 }}
-        key={`${action}|${username}|${entity_type}|${entity_id}`}
-        initialValues={{ action, username, entity_type, entity_id }}
-        onFinish={applyFilters}
-      >
-        <Form.Item name="action" label="Действие">
-          <Select allowClear placeholder="Все" style={{ width: 170 }} options={ACTION_OPTIONS} />
-        </Form.Item>
-        <Form.Item name="username" label="Пользователь">
-          <Input allowClear placeholder="логин" style={{ width: 150 }} />
-        </Form.Item>
-        <Form.Item name="entity_type" label="Объект">
-          <Input allowClear placeholder="ci, license, user…" style={{ width: 150 }} />
-        </Form.Item>
-        <Form.Item name="entity_id" label="ID">
-          <InputNumber min={1} style={{ width: 110 }} />
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>
-            Найти
-          </Button>
-        </Form.Item>
-        <Form.Item>
-          <Button
-            onClick={() =>
-              setQuery({
-                action: undefined,
-                username: undefined,
-                entity_type: undefined,
-                entity_id: undefined,
-                page: 1,
-              })
-            }
-          >
-            Сброс
-          </Button>
-        </Form.Item>
-      </Form>
+      <Space wrap style={{ marginBottom: 16, rowGap: 12 }}>
+        <Select
+          allowClear
+          placeholder="Действие"
+          style={{ width: 170 }}
+          value={action}
+          onChange={(v) => setQuery({ action: v || undefined, page: 1 })}
+          options={ACTION_OPTIONS}
+        />
+        <Input
+          allowClear
+          placeholder="Пользователь"
+          style={{ width: 150 }}
+          value={userInput}
+          onChange={(e) => setUserInput(e.target.value)}
+        />
+        <Input
+          allowClear
+          placeholder="Объект: ci, license, user…"
+          style={{ width: 180 }}
+          value={entityInput}
+          onChange={(e) => setEntityInput(e.target.value)}
+        />
+        <InputNumber
+          min={1}
+          placeholder="ID"
+          style={{ width: 110 }}
+          value={entity_id}
+          onChange={(v) => setQuery({ entity_id: v ?? undefined, page: 1 })}
+        />
+        <Button onClick={resetFilters}>Сброс</Button>
+      </Space>
 
       {error && (
         <div style={{ marginBottom: 12 }}>
@@ -185,20 +200,19 @@ export default function Audit() {
         </div>
       )}
 
-      <Table
+      <DataTable
         rowKey="id"
         size="small"
         loading={loading}
         columns={columns}
         dataSource={rows}
         scroll={{ x: 1000 }}
+        onChange={onTableChange}
         pagination={{
           current: page,
           pageSize,
           total,
           showSizeChanger: true,
-          showTotal: (t) => `Всего записей: ${t}`,
-          onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
         }}
       />
     </>

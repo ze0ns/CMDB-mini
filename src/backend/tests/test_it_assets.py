@@ -288,6 +288,28 @@ def test_list_filters_and_pagination(client, auth):
     assert len(page2["items"]) == 1
 
 
+def test_list_sort(client, auth):
+    """Серверная сортировка (P1-4): sort/order по name и cost."""
+    _create_asset(client, auth, name="Актив-Б", asset_code="INV-B2")
+    _create_asset(client, auth, name="Актив-А", asset_code="INV-A1")
+
+    asc = client.get(
+        "/api/it-assets", params={"sort": "name", "order": "asc", "page_size": 10}, headers=auth()
+    ).json()["items"]
+    desc = client.get(
+        "/api/it-assets", params={"sort": "name", "order": "desc", "page_size": 10}, headers=auth()
+    ).json()["items"]
+    assert [i["name"] for i in asc][:2] == ["Актив-А", "Актив-Б"]
+    assert [i["name"] for i in desc][:2] == ["Актив-Б", "Актив-А"]
+
+    # числовая сортировка по стоимости
+    by_cost = client.get(
+        "/api/it-assets", params={"sort": "cost", "order": "desc", "page_size": 10}, headers=auth()
+    ).json()["items"]
+    costs = [i["cost"] for i in by_cost if i["cost"] is not None]
+    assert costs == sorted(costs, reverse=True)
+
+
 # ---------------------------------------------------------------------------
 # Аудит
 # ---------------------------------------------------------------------------

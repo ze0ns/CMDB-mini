@@ -42,11 +42,29 @@ gzip), на дашборд не грузится.
 **Прогоны против split-сборки: admin — ALL PASSED (17 проверок),**
 `UI_VIEWER=1` **— ALL PASSED (11 проверок)**; топология — 38 узлов.
 
-**Дальше по плану:** P1‑3 (skeleton для ленивых страниц), P1‑5
-(`DataTable`: `scroll.x`, `showTotal`, плотность), P1‑4 (серверная сортировка
-колонок: `sort`/`order` в `list_cis`/`list_assets` + `sorter` в таблицах),
-P1‑6 (debounce-поиск 250 мс + подсветка) — P1‑4/P1‑6 затрагивают бэкенд и
-`ui_smoke`.
+**P1‑3…P1‑6 (этот же день):**
+- **P1‑3:** `components/DataTable.jsx` (общая таблица реестров): при первой
+  загрузке вместо таблицы — скелетон `Skeleton` (фиксированный блок, CLS→0);
+  фолбэк `Suspense` в `App.jsx` заменён на `PageSkeleton` (заголовок + блок).
+- **P1‑5:** `DataTable` по умолчанию даёт `scroll={{x:'max-content'}}`,
+  `showTotal: «Всего: N»`, `showSizeChanger`; плотность по страницам.
+- **P1‑4 (серверная сортировка):** бэкенд — `sort`/`order` (белый список
+  колонок + стабильный вторичный ключ `id`) в `list_cis` (name/status/
+  ci_type_id/managed_by/created_at/updated_at) и `list_assets` (name/
+  asset_code/category/status/cost/owner/created_at); фронт — `sorter: true`
+  + `sortOrder` в колонках CIList/ItAssets, клик по заголовку пишет
+  `sort`/`order` в URL. Тесты `test_list_sort` в `test_ci.py`/`test_it_assets.py`.
+- **P1‑6:** хук `useDebouncedValue` (250 мс) + `utils/highlight.jsx`
+  (подсветка `<mark class="search-hit">`). CIList/ItAssets — поиск без кнопки
+  «Найти», подсветка в name/IP/OS и name/инв.№; Audit — текстовые фильтры
+  с debounce, селекты/ID применяются мгновенно. Кнопка «Найти» из форм убрана.
+- **Smoke расширен:** сортировка кликом по заголовку (?sort=name), поиск
+  с debounce и `<mark>`, очистка поиска; showTotal в реестре и ИТ-Активах.
+  Прогоны admin + `UI_VIEWER=1` против локальной сборки и docker (:3000) —
+  **ALL PASSED**. Полный pytest-набор зелёный.
+
+**Дальше по плану:** P2 (Cmd+K, кликабельные KPI, экспорт CSV, фильтры/
+легенда топологии) и P3 (a11y, тёмная тема, валидация форм, адаптивность).
 
 ---
 

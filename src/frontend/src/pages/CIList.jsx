@@ -1,15 +1,18 @@
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Form, Input, Select, Space, Switch, Table, Tag, message } from 'antd';
+import { Button, Input, Select, Space, Switch, Tag, message } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import PageHeader from '../components/PageHeader';
+import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { STATUS_META } from '../status';
+import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
@@ -33,6 +36,30 @@ export default function CIList() {
   const q = searchParams.get('q') || '';
   const type = searchParams.get('type') || undefined;
   const status = searchParams.get('status') || undefined;
+  const sort = searchParams.get('sort') || undefined;
+  const order = searchParams.get('order') || 'asc';
+
+  // P1-6: debounce-поиск (250 мс) без кнопки «Найти»
+  const [qInput, setQInput] = useState(q);
+  const qDeb = useDebouncedValue(qInput, 250);
+  useEffect(() => setQInput(q), [q]);
+  useEffect(() => {
+    if (qDeb !== q) {
+      updateParams({ q: qDeb || undefined, page: 1 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qDeb]);
+
+  const updateParams = (patch) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      Object.entries(patch).forEach(([key, value]) => {
+        if (value === undefined || value === null || value === '') next.delete(key);
+        else next.set(key, String(value));
+      });
+      return next;
+    });
+  };
 
   useEffect(() => {
     api('/api/ci/types').then(setTypes).catch(() => setTypes([]));
@@ -43,10 +70,10 @@ export default function CIList() {
     setLoading(true);
     setError(null);
 
-    const filters = {};
-    if (q) filters.q = q;
-    if (type) filters.type = type;
-    if (status) filters.status = status;
+    const filters = { q, type, status, sort, order };
+    Object.entries(filters).forEach(([k, v]) => {
+      if (!v) delete filters[k];
+    });
 
     const request = grouped
       ? apiAll('/api/ci', filters)
@@ -77,29 +104,35 @@ export default function CIList() {
     return () => {
       cancelled = true;
     };
-  }, [page, pageSize, q, type, status, refresh, grouped]);
+  }, [page, pageSize, q, type, status, sort, order, refresh, grouped]);
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
 
-  const applyFilters = (values) => {
-    const next = { page: '1', page_size: String(pageSize) };
-    if (values.q) next.q = values.q;
-    if (values.type) next.type = values.type;
-    if (values.status) next.status = values.status;
-    setSearchParams(next);
-  };
+  const sortOrderFor = (field) =>
+    sort === field ? (order === 'asc' ? 'ascend' : 'descend') : null;
 
   const columns = [
     {
       title: 'Имя',
       dataIndex: 'name',
-      render: (name, row) => <Link to={`/ci/${row.id}`}>{name}</Link>,
+      sorter: true,
+      sortOrder: sortOrderFor('name'),
+      render: (name, row) => <Link to={`/ci/${row.id}`}>{highlight(name, q)}</Link>,
     },
-    { title: 'Тип', dataIndex: 'ci_type_id', width: 170, render: typeName },
+    {
+      title: 'Тип',
+      dataIndex: 'ci_type_id',
+      width: 170,
+      sorter: true,
+      sortOrder: sortOrderFor('ci_type_id'),
+      render: typeName,
+    },
     {
       title: 'Статус',
       dataIndex: 'status',
       width: 160,
+      sorter: true,
+      sortOrder: sortOrderFor('status'),
       render: (s) => {
         const meta = STATUS_META[s] || { label: s, color: 'default' };
         return <Tag color={meta.color}>{meta.label}</Tag>;
@@ -108,19 +141,39 @@ export default function CIList() {
     {
       title: 'IP',
       width: 150,
-      render: (_, row) => row.attributes?.ip || '—',
+      render: (_, row) => highlight(row.attributes?.ip, q),
     },
     {
       title: 'ОС',
-      render: (_, row) => row.attributes?.os || '—',
+      render: (_, row) => highlight(row.attributes?.os, q),
     },
     {
       title: 'Ответственный',
       dataIndex: 'managed_by',
       width: 170,
+      sorter: true,
+      sortOrder: sortOrderFor('managed_by'),
       render: (v) => v || '—',
     },
   ];
+
+  // P1-4: серверная сортировка — клик по заголовку перезаписывает sort/order в URL
+  const onTableChange = (pag, _filters, sorter) => {
+    const patch = { page: String(pag.current), page_size: String(pag.pageSize) };
+    if (sorter && sorter.order && sorter.field != null) {
+      patch.sort = sorter.field;
+      patch.order = sorter.order === 'ascend' ? 'asc' : 'desc';
+    } else {
+      patch.sort = undefined;
+      patch.order = undefined;
+    }
+    updateParams(patch);
+  };
+
+  const resetFilters = () => {
+    setQInput('');
+    updateParams({ q: undefined, type: undefined, status: undefined, page: 1 });
+  };
 
   return (
     <>
@@ -128,57 +181,49 @@ export default function CIList() {
         title="Реестр конфигурационных единиц"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Реестр КЕ' }]}
       />
-      <Form
-        layout="inline"
-        style={{ marginBottom: 16, rowGap: 12 }}
-        key={searchParams.toString()}
-        initialValues={{ q, type, status }}
-        onFinish={applyFilters}
-      >
-        <Form.Item name="q">
-          <Input
-            allowClear
-            placeholder="Поиск: имя, IP, ОС, описание"
-            style={{ width: 260 }}
-            prefix={<SearchOutlined />}
-          />
-        </Form.Item>
-        <Form.Item name="type">
-          <Select allowClear placeholder="Тип КЕ" style={{ width: 180 }}>
-            {types.map((t) => (
-              <Select.Option key={t.code} value={t.code}>
-                {t.name}
-              </Select.Option>
-            ))}
-          </Select>
-        </Form.Item>
-        <Form.Item name="status">
-          <Select allowClear placeholder="Статус" style={{ width: 180 }}>
-            {Object.entries(STATUS_META).map(([value, meta]) => (
-              <Select.Option key={value} value={value}>
-                {meta.label}
-              </Select.Option>
-            ))}
-          </Select>
-        </Form.Item>
-        <Form.Item>
-          <Button type="primary" htmlType="submit" icon={<SearchOutlined />}>
-            Найти
-          </Button>
-        </Form.Item>
-        <Form.Item>
-          <Button onClick={() => setSearchParams({ page: '1', page_size: String(pageSize) })}>
-            Сброс
-          </Button>
-        </Form.Item>
+
+      <Space wrap style={{ marginBottom: 16, rowGap: 12 }}>
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="Поиск: имя, IP, ОС, описание"
+          style={{ width: 260 }}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+        />
+        <Select
+          allowClear
+          placeholder="Тип КЕ"
+          style={{ width: 180 }}
+          value={type}
+          onChange={(v) => updateParams({ type: v || undefined, page: 1 })}
+        >
+          {types.map((t) => (
+            <Select.Option key={t.code} value={t.code}>
+              {t.name}
+            </Select.Option>
+          ))}
+        </Select>
+        <Select
+          allowClear
+          placeholder="Статус"
+          style={{ width: 180 }}
+          value={status}
+          onChange={(v) => updateParams({ status: v || undefined, page: 1 })}
+        >
+          {Object.entries(STATUS_META).map(([value, meta]) => (
+            <Select.Option key={value} value={value}>
+              {meta.label}
+            </Select.Option>
+          ))}
+        </Select>
+        <Button onClick={resetFilters}>Сброс</Button>
         {canWrite && (
-          <Form.Item>
-            <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-              Создать КЕ
-            </Button>
-          </Form.Item>
+          <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+            Создать КЕ
+          </Button>
         )}
-      </Form>
+      </Space>
 
       {error && (
         <div style={{ marginBottom: 12 }}>
@@ -196,7 +241,9 @@ export default function CIList() {
       {grouped ? (
         <GroupedTable
           loading={loading}
-          columns={columns.filter((c) => c.dataIndex !== 'ci_type_id')}
+          columns={columns
+            .filter((c) => c.dataIndex !== 'ci_type_id')
+            .map(({ sorter, sortOrder, ...plain }) => plain)}
           rows={rows}
           groupKey={(r) => r.ci_type_id}
           groupLabel={(k) => typeName(k)}
@@ -207,30 +254,23 @@ export default function CIList() {
           })}
         />
       ) : (
-        <Table
+        <DataTable
           rowKey="id"
-          size="middle"
-          loading={loading}
           columns={columns}
           dataSource={rows}
-          onRow={(record) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => navigate(`/ci/${record.id}`),
-          })}
+          loading={loading}
+          onChange={onTableChange}
           pagination={{
             current: page,
             pageSize,
             total,
             showSizeChanger: true,
             pageSizeOptions: PAGE_SIZE_OPTIONS,
-            showTotal: (t) => `Всего: ${t}`,
-            onChange: (p, ps) =>
-              setSearchParams({
-                ...Object.fromEntries(searchParams),
-                page: String(p),
-                page_size: String(ps),
-              }),
           }}
+          onRow={(record) => ({
+            style: { cursor: 'pointer' },
+            onClick: () => navigate(`/ci/${record.id}`),
+          })}
         />
       )}
 

@@ -1,4 +1,4 @@
-import { Spin } from 'antd';
+import { Skeleton, Spin } from 'antd';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
@@ -27,6 +27,28 @@ function Spinner() {
   );
 }
 
+// P1-3: скелетон на время загрузки ленивой страницы (первый вход) — вместо
+// пустого экрана/спиннера страница «проявляется» своей формой: заголовок и
+// блок таблицы. CLS → 0 (фиксированная высота блока).
+function PageSkeleton() {
+  return (
+    <div style={{ maxWidth: 1200, margin: '0 auto', padding: 24 }}>
+      <Skeleton active title paragraph={false} />
+      <div style={{ height: 24 }} />
+      <div
+        style={{
+          border: '1px solid #f0f0f0',
+          borderRadius: 8,
+          padding: 16,
+          background: '#fff',
+        }}
+      >
+        <Skeleton active title={{ width: '100%' }} paragraph={{ rows: 8, width: '100%' }} />
+      </div>
+    </div>
+  );
+}
+
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <Spinner />;
@@ -47,7 +69,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Suspense fallback={<Spinner />}>
+        <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route
