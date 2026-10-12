@@ -11,6 +11,45 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## UI P1 (2026‑10‑12) — скорость и отзывчивость (этап P1‑1/P1‑2 + harness)
+
+**P1‑1: route-level code-splitting.** `App.jsx` переведён на `React.lazy` +
+`Suspense` для всех 12 страниц; `AppLayout`/обвязка остаются в основном бандле.
+**P1‑2: без `manualChunks`** — чанки дробит сам Rollup по динамическим импортам
+маршрутов (ручное дробление давало «Circular chunk» → TDZ и отвергнуто).
+В `vite.config.js` добавлен `preview.proxy` (тот же `/api` → `localhost:8010`)
+для локального прогона smoke без пересборки docker-образа.
+
+**Замеры сборки:** entry `index-*.js` = 670 KB (220 KB gzip) против прежних
+1.64 MB (522 KB gzip) → **−58%**. Topology — отдельный чанк 228 KB (75.5 KB
+gzip), на дашборд не грузится.
+
+**Harness `ui_smoke.mjs` переписан** (jsdom не умеет `<script type="module">`):
+- граф чанков исполняется через `vm.SourceTextModule` в контексте
+  `dom.getInternalVMContext()`, исходники тянутся по HTTP (`cmdbchunk:`-схема);
+- критично: **V8 не вычисляет модуль, возвращённый `importModuleDynamically`**
+  (статус остаётся `linked`) → в `importModuleDynamically` вызываем
+  `module.evaluate()`, иначе TDZ (`Cannot access 'B' before initialization`)
+  в общих чанках (Login → `index-*.js`);
+- загрузка субресурсов: jsdom 29 (без `ResourceLoader`) — включили
+  `resources + requestInterceptor`: CSS отвечает пустым `Response`. Без этого
+  Vite-хелпер `__vitePreload` вечно ждал `<link rel=stylesheet>` чанка
+  Topology (`@xyflow/react/dist/style.css`) и переход на маршрут «зависал»
+  (React в transition продолжает показывать старую страницу);
+- запуск: `node --experimental-vm-modules scripts/ui_smoke.mjs`, добавлен
+  npm-скрипт `npm run smoke` (README обновлён).
+
+**Прогоны против split-сборки: admin — ALL PASSED (17 проверок),**
+`UI_VIEWER=1` **— ALL PASSED (11 проверок)**; топология — 38 узлов.
+
+**Дальше по плану:** P1‑3 (skeleton для ленивых страниц), P1‑5
+(`DataTable`: `scroll.x`, `showTotal`, плотность), P1‑4 (серверная сортировка
+колонок: `sort`/`order` в `list_cis`/`list_assets` + `sorter` в таблицах),
+P1‑6 (debounce-поиск 250 мс + подсветка) — P1‑4/P1‑6 затрагивают бэкенд и
+`ui_smoke`.
+
+---
+
 ## UI P0 (2026‑10‑12) — дефекты и единообразие интерфейса
 
 Реализован этап **P0** из `UI_IMPROVEMENT_PLAN.md` (TDD-сборка + UI smoke).

@@ -133,10 +133,19 @@ docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests p
 
 ### UI smoke (терминальный, без браузера)
 
+Сборка SPA разбита на чанки (`React.lazy` + динамические `import()`), поэтому
+smoke прогоняет граф ES-модулей через `vm.SourceTextModule` в контексте
+jsdom-окна — для этого нужен флаг `--experimental-vm-modules` (и установленный
+`jsdom` v29+). Также рекомендуется поднять статику локально
+(`npx vite build && npx vite preview --port 3011`) и указать `UI_BASE`.
+
 ```bash
 cd src/frontend
-node scripts/ui_smoke.mjs                # сценарий администратора
-UI_VIEWER=1 node scripts/ui_smoke.mjs    # сценарий read-only (helpdesk)
+npm i --no-save jsdom
+npm run smoke                            # сценарий администратора
+UI_VIEWER=1 npm run smoke                # сценарий read-only (helpdesk)
+# против локального preview вместо docker-frontend:
+UI_BASE=http://localhost:3011 npm run smoke
 ```
 
 ### Миграции

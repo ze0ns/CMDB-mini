@@ -1,14 +1,27 @@
 // UI smoke-тест портала (ТЗ): страница логина → вход через реальный API →
-// дашборд → реестр КЕ → фильтр → карточка КЕ. Без браузера: jsdom + бандл Vite.
+// дашборд → реестр КЕ → фильтр → карточка КЕ. Без браузера: jsdom + сборка Vite.
 //
 // Запуск (frontend-контейнер должен быть поднят):
-//   cd src/frontend && npm i --no-save jsdom && node scripts/ui_smoke.mjs
+//   cd src/frontend && npm i --no-save jsdom
+//   node --experimental-vm-modules scripts/ui_smoke.mjs
 // Базовый URL: env UI_BASE (по умолчанию http://localhost:3000).
-import { JSDOM, VirtualConsole } from 'jsdom';
+import vm from 'node:vm';
+import jsdom from 'jsdom';
+
+const { JSDOM, VirtualConsole, requestInterceptor } = jsdom;
 
 const BASE = process.env.UI_BASE || 'http://localhost:3000';
 // UI_VIEWER=1 — прогон от имени хелпдеска (проверка read-only, ТЗ 5)
 const VIEWER = !!process.env.UI_VIEWER;
+
+// Сборка использует code-splitting (ES-модули + динамические чанки), которые
+// jsdom сам исполнять не умеет (<script type="module"> не поддерживается).
+// Поэтому граф модулей прогоняем через vm.SourceTextModule в контексте
+// jsdom-окна (dom.getInternalVMContext()), а исходники чанков тянем по HTTP.
+// Требуется флаг --experimental-vm-modules (см. заголовок файла).
+const CHUNK_SCHEME = 'cmdbchunk:';
+const chunkId = (path) => `${CHUNK_SCHEME}///${String(path).replace(/^\/+/, '')}`;
+const chunkUrl = (identifier) => BASE.replace(/\/$/, '') + identifier.slice(`${CHUNK_SCHEME}//`.length - 1);
 
 const errors = [];
 const vc = new VirtualConsole();
@@ -19,6 +32,25 @@ vc.on('log', () => {});
 
 const nodeFetch = globalThis.fetch;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// jsdom по умолчанию НЕ грузит субресурсы страницы, а Vite-хелпер __vitePreload
+// ПЕРЕД вызовом import() ждёт загрузки CSS-зависимостей чанка (для Topology это
+// @xyflow/react/dist/style.css). Без загрузчика промис import() «висит» вечно,
+// и React при Suspense в transition так и не переключает маршрут. Поэтому
+// включаем загрузку субресурсов и отвечаем синтетическими пустыми ответами:
+// стили в jsdom всё равно не применяются, а сеть не дёргается.
+const resources = {
+  interceptors: [
+    requestInterceptor((request) => {
+      const url = request.url;
+      if (/\.css(\?|$)/.test(url))
+        return new Response('', { headers: { 'Content-Type': 'text/css' } });
+      if (/\.(png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot)(\?|$)/.test(url))
+        return new Response('', { status: 204 });
+      return undefined; // прочее (напр. modulepreload) — обычным путём
+    }),
+  ],
+};
 
 async function waitFor(fn, label, timeout = 10000, step = 100) {
   const start = Date.now();
@@ -36,18 +68,18 @@ async function waitFor(fn, label, timeout = 10000, step = 100) {
   throw new Error(`timeout [${label}] last=${last}`);
 }
 
-// забираем страницу и бандл с работающего сервера фронтенда
+// забираем страницу и адрес точки входа с работающего сервера фронтенда
 const pageRes = await nodeFetch(BASE + '/');
 if (!pageRes.ok) throw new Error(`frontend недоступен: ${pageRes.status} (${BASE})`);
 const pageHtml = await pageRes.text();
-const bundlePath = (pageHtml.match(/\/assets\/index-[^"]+\.js/) || [])[0];
-if (!bundlePath) throw new Error('бандл /assets/index-*.js не найден в index.html');
-const bundle = await (await nodeFetch(BASE + bundlePath)).text();
+const entryPath = (pageHtml.match(/\/assets\/index-[^"]+\.js/) || [])[0];
+if (!entryPath) throw new Error('точка входа /assets/index-*.js не найдена в index.html');
 
 const dom = await JSDOM.fromURL(BASE + '/', {
   runScripts: 'dangerously',
   pretendToBeVisual: true,
   virtualConsole: vc,
+  resources,
   beforeParse(window) {
     // полифилы для antd / React в jsdom
     window.matchMedia = (media) => ({
@@ -82,8 +114,44 @@ const doc = window.document;
 const root = () => doc.getElementById('root');
 const text = () => (root() ? root().textContent : '');
 
-// jsdom не исполняет <script type="module"> — выполняем бандл вручную
-window.eval(bundle);
+// Мини-загрузчик ES-модулей поверх jsdom-контекста: чанки подтягиваются
+// по HTTP и линкуются между собой (в т.ч. динамические import()).
+// Кэшируем именно промис модуля: параллельный импорт одного и того же чанка
+// не должен создавать несколько его экземпляров (иначе ломается init-порядок).
+const modules = new Map();
+function loadModule(identifier) {
+  if (modules.has(identifier)) return modules.get(identifier);
+  const pending = (async () => {
+    const res = await nodeFetch(chunkUrl(identifier));
+    if (!res.ok) throw new Error(`чанк ${identifier}: HTTP ${res.status}`);
+    const module = new vm.SourceTextModule(await res.text(), {
+      context: dom.getInternalVMContext(),
+      identifier,
+      initializeImportMeta(meta) {
+        meta.url = chunkUrl(identifier);
+      },
+      // ВАЖНО: V8 не вычисляет модуль, возвращённый importModuleDynamically
+      // (он остаётся в статусе 'linked'), поэтому вычисляем его сами —
+      // evaluate() рекурсивно исполняет и все его зависимости (иначе TDZ
+      // у общих чанков, напр. Login → index-*.js).
+      importModuleDynamically: async (specifier, referencing) => {
+        const module = await loadModule(new URL(specifier, referencing.identifier).href);
+        if (module.status === 'linked') await module.evaluate();
+        return module;
+      },
+    });
+    await module.link((specifier, referencing) =>
+      loadModule(new URL(specifier, referencing.identifier).href),
+    );
+    return module;
+  })();
+  modules.set(identifier, pending);
+  return pending;
+}
+
+// Исполняем приложение (страницы подтягиваются лениво динамическими чанками).
+const entry = await loadModule(chunkId(entryPath));
+await entry.evaluate();
 
 // 1. страница логина
 await waitFor(() => text().includes('CMDB Portal') && text().includes('Войти'), 'login page');
