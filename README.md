@@ -217,6 +217,7 @@ HANDOFF.md     журнал разработки по этапам («как э�
 docs/samples/  примеры CSV для ручного импорта (КЕ по типам, ПО) + README
 SECURITY_REMEDIATION_PLAN.md   план и журнал 5 блоков аудита
 POST_AUDIT_IMPROVEMENT_PLAN.md план улучшений после аудита (этапы A–F)
+UI_IMPROVEMENT_PLAN.md план улучшения интерфейса (этапы P0–P3)
 infra/README.md  эксплуатация: TLS/УЦ, роли БД, бэкапы, hardening, порты
 ```
 
@@ -226,3 +227,4 @@ infra/README.md  эксплуатация: TLS/УЦ, роли БД, бэкапы
 - [infra/README.md](infra/README.md) — эксплуатация и инфраструктура
 - [SECURITY_REMEDIATION_PLAN.md](SECURITY_REMEDIATION_PLAN.md) — аудит и DoD
 - [POST_AUDIT_IMPROVEMENT_PLAN.md](POST_AUDIT_IMPROVEMENT_PLAN.md) — план улучшений
+- [UI_IMPROVEMENT_PLAN.md](UI_IMPROVEMENT_PLAN.md) — анализ и план улучшения интерфейса
