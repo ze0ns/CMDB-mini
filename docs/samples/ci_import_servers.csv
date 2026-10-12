@@ -1,0 +1,4 @@
+name,type_code,status,description,managed_by,ip,dns,os,serial,cpu,ram_gb,virtual
+srv-app-01,server,in_service,Портал заказов,Ivanov,10.0.10.1,srv-app-01.corp.local,Ubuntu 22.04,SN-001,8,32,1
+srv-db-01,server,in_service,СУБД PostgreSQL,Petrov,10.0.10.2,srv-db-01.corp.local,Ubuntu 22.04,SN-002,16,64,1
+srv-old-01,server,archive,Выведен из эксплуатации,,10.0.10.9,,Windows Server 2019,SN-003,4,16,0

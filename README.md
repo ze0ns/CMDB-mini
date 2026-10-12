@@ -214,6 +214,7 @@ alembic/       (в src/backend) ревизии схемы
 docker-compose*.yml   основной стек + overrides: test, backup, monitoring
 TZ_CMDB_Portal.docx   техническое задание (источник требований)
 HANDOFF.md     журнал разработки по этапам («как это устроено», «как проверить»)
+docs/samples/  примеры CSV для ручного импорта (КЕ по типам, ПО) + README
 SECURITY_REMEDIATION_PLAN.md   план и журнал 5 блоков аудита
 POST_AUDIT_IMPROVEMENT_PLAN.md план улучшений после аудита (этапы A–F)
 infra/README.md  эксплуатация: TLS/УЦ, роли БД, бэкапы, hardening, порты

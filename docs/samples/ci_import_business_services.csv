@@ -1,0 +1,3 @@
+name,type_code,status,description,owner,criticality
+Заказчикам-ИС,business_service,in_service,Оформление заказов,Сидоров,high
+Склад-ИС,business_service,deployment,Учёт складских запасов,Кузнецова,medium

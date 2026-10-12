@@ -1,0 +1,4 @@
+name,type_code,status,ip,os,serial,form_factor
+PC-001,workstation,in_service,10.0.20.11,Windows 11 Pro,PC-SN-001,tower
+PC-002,workstation,repair,10.0.20.12,Windows 10,PC-SN-002,laptop
+PC-003,workstation,deployment,10.0.20.13,Windows 11 Pro,PC-SN-003,mini

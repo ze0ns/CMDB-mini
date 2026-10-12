@@ -1,0 +1,3 @@
+name,type_code,status,description,managed_by,ip,model,serial,firmware
+sw-core-01,network_device,in_service,Коммутатор ядра,,10.0.10.254,Cisco C9300,SW-001,17.6.3
+rtr-edge-01,network_device,in_service,Пограничный маршрутизатор,,10.0.10.1,Huawei AR6300,RTR-001,8.180

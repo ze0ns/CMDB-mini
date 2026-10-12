@@ -1,0 +1,4 @@
+name,vendor,sw_type,version
+Apache HTTP Server,Apache Software Foundation,application,2.4.62
+Windows Server OS,Microsoft,system,2022
+PostgreSQL,PostgreSQL Global Development Group,system,16.4

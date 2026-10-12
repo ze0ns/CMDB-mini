@@ -251,3 +251,26 @@ def test_import_permissions_and_kind_validation(client, auth):
         json={"kind": "users", "content": "a,b\n1,2\n"},
         headers=auth("admin"),
     ).status_code == 422
+
+
+def test_sample_csv_templates_are_valid(client, auth):
+    """Шаблоны из docs/samples импортируются без ошибок (защита от рассинхрона)."""
+    from pathlib import Path
+
+    samples = Path(__file__).resolve().parents[1] / "docs" / "samples"
+    files = {
+        "ci_import_servers.csv": "ci",
+        "ci_import_network_devices.csv": "ci",
+        "ci_import_workstations.csv": "ci",
+        "ci_import_business_services.csv": "ci",
+        "software_import.csv": "software",
+    }
+    for filename, kind in files.items():
+        content = (samples / filename).read_text(encoding="utf-8")
+        body = client.post(
+            "/api/admin/import",
+            json={"kind": kind, "content": content},
+            headers=auth("admin"),
+        ).json()
+        assert body["errors"] == [], f"{filename}: {body['errors']}"
+        assert body["created"] > 0, filename
