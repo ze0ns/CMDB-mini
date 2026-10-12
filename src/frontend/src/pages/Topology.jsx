@@ -1,6 +1,5 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import {
-  Alert,
   Button,
   Card,
   Empty,
@@ -23,6 +22,9 @@ import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import ErrorState from '../components/ErrorState';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
 import {
   GRAPH_TYPE_META,
   STATUS_META,
@@ -104,6 +106,8 @@ export default function Topology() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
+  useDocumentTitle('Топология');
+
   const load = useCallback(() => {
     setLoading(true);
     setError(null);
@@ -126,21 +130,19 @@ export default function Topology() {
   );
 
   if (error) {
-    return (
-      <Alert
-        type="error"
-        message={`Не удалось построить граф: ${error}`}
-        action={<Button size="small" onClick={load}>Повторить</Button>}
-      />
-    );
+    return <ErrorState title="Не удалось построить граф" error={error} onRetry={load} />;
   }
   if (!graph) return <Spin size="large" />;
 
   const slow = graph.build_ms > 1500;
 
   return (
-    <Card
-      title="Визуализатор связей — критическая цепочка"
+    <>
+      <PageHeader
+        breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Топология' }]}
+      />
+      <Card
+        title="Визуализатор связей — критическая цепочка"
       extra={
         <Space>
           <Tag color={slow ? 'red' : 'green'}>
@@ -195,6 +197,7 @@ export default function Topology() {
           </div>
         </div>
       )}
-    </Card>
+      </Card>
+    </>
   );
 }

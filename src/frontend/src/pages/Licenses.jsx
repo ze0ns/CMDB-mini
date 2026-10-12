@@ -22,6 +22,10 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import ErrorState from '../components/ErrorState';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
 import { LICENSE_TYPE_LABELS, SW_TYPE_LABELS } from '../status';
 
 const TYPE_TAG = { system: 'purple', application: 'blue' };
@@ -213,16 +217,25 @@ function SoftwareModal({ open, sw, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 export default function Licenses() {
   const { canWrite, isAdmin } = useAuth();
+  const [query, setQuery] = useQueryState({
+    tab: 'licenses',
+    page: 1,
+    page_size: 20,
+    onlyExpiring: undefined,
+  });
+  const { tab, page, page_size: pageSize } = query;
+  const onlyExpiring = query.onlyExpiring === '1';
+
   const [software, setSoftware] = useState([]);
   const [licenses, setLicenses] = useState([]);
   const [licTotal, setLicTotal] = useState(0);
   const [alerts, setAlerts] = useState(null);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [onlyExpiring, setOnlyExpiring] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [licModal, setLicModal] = useState({ open: false, lic: null });
   const [swModal, setSwModal] = useState({ open: false, sw: null });
+
+  useDocumentTitle('Лицензии и ПО');
 
   const loadSoftware = useCallback(() => {
     api('/api/assets/software?page_size=500')
@@ -232,6 +245,7 @@ export default function Licenses() {
 
   const loadLicenses = useCallback(() => {
     setLoading(true);
+    setError(null);
     const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (onlyExpiring) params.set('expiring_days', '30');
     api(`/api/assets/licenses?${params}`)
@@ -239,7 +253,7 @@ export default function Licenses() {
         setLicenses(d.items);
         setLicTotal(d.total);
       })
-      .catch((e) => message.error(e.message))
+      .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [page, pageSize, onlyExpiring]);
 
@@ -400,7 +414,12 @@ export default function Licenses() {
   ];
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+    <>
+      <PageHeader
+        breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Лицензии и ПО' }]}
+      />
+      <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+      {error && <ErrorState error={error} onRetry={loadLicenses} />}
       {alerts && (alerts.deficit.length > 0 || alerts.expiring.length > 0) && (
         <Card size="small" title={`Проблемы с лицензиями (горизонт ${alerts.warning_days} дн.)`}>
           <Space direction="vertical" size={4} style={{ width: '100%' }}>
@@ -425,6 +444,8 @@ export default function Licenses() {
       )}
 
       <Tabs
+        activeKey={tab}
+        onChange={(k) => setQuery({ tab: k })}
         items={[
           {
             key: 'licenses',
@@ -463,20 +484,17 @@ export default function Licenses() {
                     pageSize,
                     total: licTotal,
                     showSizeChanger: true,
-                    onChange: (p, ps) => {
-                      setPage(p);
-                      setPageSize(ps);
-                    },
+                    showTotal: (t) => `Всего: ${t}`,
+                    onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
                   }}
                 />
                 <Space style={{ marginTop: 8 }}>
                   <Button
                     size="small"
                     type={onlyExpiring ? 'primary' : 'default'}
-                    onClick={() => {
-                      setOnlyExpiring(!onlyExpiring);
-                      setPage(1);
-                    }}
+                    onClick={() =>
+                      setQuery({ onlyExpiring: onlyExpiring ? undefined : '1', page: 1 })
+                    }
                   >
                     Только истекающие ≤ 30 дн.
                   </Button>
@@ -531,6 +549,7 @@ export default function Licenses() {
         onClose={() => setSwModal({ open: false, sw: null })}
         onSaved={loadSoftware}
       />
-    </Space>
+      </Space>
+    </>
   );
 }

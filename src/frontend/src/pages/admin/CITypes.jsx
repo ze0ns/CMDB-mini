@@ -1,6 +1,5 @@
 import { EditOutlined, PlusOutlined } from '@ant-design/icons';
 import {
-  Alert,
   Button,
   Form,
   Input,
@@ -15,6 +14,9 @@ import {
 } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
+import ErrorState from '../../components/ErrorState';
+import PageHeader from '../../components/PageHeader';
+import useDocumentTitle from '../../hooks/useDocumentTitle';
 
 const FIELD_TYPES = [
   { value: 'string', label: 'Строка' },
@@ -45,6 +47,8 @@ export default function CITypes() {
   }, []);
 
   useEffect(load, [load]);
+
+  useDocumentTitle('Типы и атрибуты');
 
   const saveType = async (values) => {
     try {
@@ -178,11 +182,18 @@ export default function CITypes() {
   ];
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-      {error && (
-        <Alert type="error" message={error} closable onClose={() => setError(null)} />
-      )}
-      <Button
+    <>
+      <PageHeader
+        title="Типы КЕ и атрибуты"
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Администрирование' },
+          { title: 'Типы и атрибуты' },
+        ]}
+      />
+      <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+        {error && <ErrorState error={error} onRetry={load} />}
+        <Button
         type="primary"
         icon={<PlusOutlined />}
         onClick={() => setTypeModal({ open: true, type: null })}
@@ -222,7 +233,8 @@ export default function CITypes() {
         onClose={() => setAttrModal({ open: false, type: null, attr: null })}
         onSave={saveAttr}
       />
-    </Space>
+      </Space>
+    </>
   );
 }
 

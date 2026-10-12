@@ -3,6 +3,7 @@ import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
+import useDocumentTitle from '../hooks/useDocumentTitle';
 
 export default function Login() {
   const { login } = useAuth();
@@ -10,6 +11,8 @@ export default function Login() {
   const location = useLocation();
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
+
+  useDocumentTitle('Вход');
 
   const onFinish = async (values) => {
     setPending(true);

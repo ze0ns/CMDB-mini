@@ -1,6 +1,5 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -17,6 +16,9 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import ErrorState from '../components/ErrorState';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, SEVERITY_META } from '../status';
 
 function daysTag(days) {
@@ -28,6 +30,8 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
 
+  useDocumentTitle('Дашборд');
+
   const load = useCallback(() => {
     setError(null);
     api('/api/dashboard').then(setData).catch((e) => setError(e.message));
@@ -37,11 +41,7 @@ export default function Dashboard() {
 
   if (error) {
     return (
-      <Alert
-        type="error"
-        message={`Не удалось загрузить дашборд: ${error}`}
-        action={<Button size="small" onClick={load}>Повторить</Button>}
-      />
+      <ErrorState title="Не удалось загрузить дашборд" error={error} onRetry={load} />
     );
   }
   if (!data) return <div className="center-block"><Spin size="large" /></div>;
@@ -53,7 +53,9 @@ export default function Dashboard() {
   const assetStatusMax = Math.max(1, ...Object.values(assetByStatus));
 
   return (
-    <Row gutter={[16, 16]}>
+    <>
+      <PageHeader title="Дашборд" />
+      <Row gutter={[16, 16]}>
       <Col xs={24} md={8}>
         <Card title="Всего ИТ-активов">
           <Statistic value={data.asset_total} />
@@ -162,6 +164,7 @@ export default function Dashboard() {
           />
         </Card>
       </Col>
-    </Row>
+      </Row>
+    </>
   );
 }

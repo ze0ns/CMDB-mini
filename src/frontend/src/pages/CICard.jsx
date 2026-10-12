@@ -1,12 +1,10 @@
 import {
-  ArrowLeftOutlined,
   DeleteOutlined,
   DisconnectOutlined,
   EditOutlined,
   PlusOutlined,
 } from '@ant-design/icons';
 import {
-  Alert,
   AutoComplete,
   Button,
   Card,
@@ -32,6 +30,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
+import ErrorState from '../components/ErrorState';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
 
 const REL_OPTIONS = [
@@ -317,14 +318,10 @@ export default function CICard() {
     }
   };
 
+  useDocumentTitle(ci ? `КЕ: ${ci.name}` : 'Карточка КЕ');
+
   if (error) {
-    return (
-      <Alert
-        type="error"
-        message={`Не удалось загрузить карточку: ${error}`}
-        action={<Button size="small" onClick={() => navigate('/ci')}>К реестру</Button>}
-      />
-    );
+    return <ErrorState title="Не удалось загрузить карточку" error={error} onRetry={load} />;
   }
   if (!ci) return <div className="center-block"><Spin size="large" /></div>;
 
@@ -457,30 +454,32 @@ export default function CICard() {
 
   return (
     <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-      <Space wrap>
-        <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/ci')}>
-          К реестру
-        </Button>
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          {ci.name}
-        </Typography.Title>
-        <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
-        <Tag>{ci.ci_type.name}</Tag>
-        <Space>
-          {canWrite && (
-            <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
-              Редактировать
-            </Button>
-          )}
-          {isAdmin && (
-            <Popconfirm title="Удалить КЕ?" onConfirm={removeCi}>
-              <Button danger icon={<DeleteOutlined />}>
-                Удалить
+      <PageHeader
+        title={ci.name}
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Реестр КЕ', to: '/ci' },
+          { title: ci.name },
+        ]}
+        extra={
+          <>
+            <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
+            <Tag>{ci.ci_type.name}</Tag>
+            {canWrite && (
+              <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
+                Редактировать
               </Button>
-            </Popconfirm>
-          )}
-        </Space>
-      </Space>
+            )}
+            {isAdmin && (
+              <Popconfirm title="Удалить КЕ?" onConfirm={removeCi}>
+                <Button danger icon={<DeleteOutlined />}>
+                  Удалить
+                </Button>
+              </Popconfirm>
+            )}
+          </>
+        }
+      />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} md={12}>

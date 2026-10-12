@@ -118,7 +118,11 @@ const menuItem = [...doc.querySelectorAll('.ant-menu-item')].find(
 if (!menuItem) throw new Error('пункт меню «Реестр КЕ» не найден');
 menuItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await waitFor(() => text().includes('Всего:'), 'CI list');
+if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/' && a.textContent === 'Главная'))
+  throw new Error('breadcrumb «Главная» не отрисован в реестре КЕ');
+if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title не обновлён: ${doc.title}`);
 console.log('OK: реестр КЕ — таблица и пагинация загружены');
+console.log('OK: реестр КЕ — breadcrumbs и заголовок вкладки');
 
 // 5. фильтр по типу через query-параметр
 window.history.pushState({}, '', '/ci?type=server');
@@ -153,6 +157,10 @@ for (const block of [
   if (!text().includes(block)) throw new Error(`блок карточки не отрисован: ${block}`);
 }
 console.log('OK: карточка КЕ — все блоки отрисованы');
+if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/ci'))
+  throw new Error('breadcrumb «Реестр КЕ» не отрисован в карточке');
+if (!doc.title.startsWith('КЕ:')) throw new Error(`document.title карточки: ${doc.title}`);
+console.log('OK: карточка КЕ — breadcrumbs и заголовок вкладки');
 
 // ---------------------------------------------------------------------------
 // Этап 6: CRUD-действия, топология, лицензии, админ-раздел
@@ -226,6 +234,7 @@ await waitFor(
   () => doc.querySelectorAll('.grouped-table-group').length || doc.querySelector('.ant-empty'),
   'grouped assets',
 );
+if (!doc.title.includes('ИТ-Активы')) throw new Error(`document.title ИТ-Активов: ${doc.title}`);
 console.log('OK: ИТ-Активы — реестр и группировка по категории');
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)

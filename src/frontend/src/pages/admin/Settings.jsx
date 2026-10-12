@@ -19,6 +19,8 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import PageHeader from '../../components/PageHeader';
+import useDocumentTitle from '../../hooks/useDocumentTitle';
 
 // ---------------------------------------------------------------------------
 // Настройки Zabbix (ТЗ 4.3)
@@ -425,18 +427,29 @@ function AuthCard() {
 }
 
 export default function Settings() {
+  useDocumentTitle('Настройки');
   return (
-    <Row gutter={[16, 16]}>
-      <Col xs={24} lg={12}>
-        <ZabbixCard />
-        <ZabbixMappingCard />
-      </Col>
-      <Col xs={24} lg={12}>
-        <AuthCard />
-      </Col>
-      <Col xs={24} lg={12}>
-        <AdCard />
-      </Col>
-    </Row>
+    <>
+      <PageHeader
+        title="Настройки"
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Администрирование' },
+          { title: 'Настройки' },
+        ]}
+      />
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={12}>
+          <ZabbixCard />
+          <ZabbixMappingCard />
+        </Col>
+        <Col xs={24} lg={12}>
+          <AuthCard />
+        </Col>
+        <Col xs={24} lg={12}>
+          <AdCard />
+        </Col>
+      </Row>
+    </>
   );
 }

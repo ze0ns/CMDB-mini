@@ -1,6 +1,5 @@
 import { PlusOutlined, EditOutlined } from '@ant-design/icons';
 import {
-  Alert,
   Button,
   Form,
   Input,
@@ -15,6 +14,9 @@ import {
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
+import ErrorState from '../../components/ErrorState';
+import PageHeader from '../../components/PageHeader';
+import useDocumentTitle from '../../hooks/useDocumentTitle';
 import { ROLE_COLORS, ROLE_LABELS } from '../../status';
 
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({
@@ -37,6 +39,8 @@ export default function Users() {
   }, []);
 
   useEffect(load, [load]);
+
+  useDocumentTitle('Пользователи');
 
   const columns = [
     { title: 'Логин', dataIndex: 'username' },
@@ -82,9 +86,18 @@ export default function Users() {
   ];
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-      {error && <Alert type="error" message={error} closable onClose={() => setError(null)} />}
-      <Space>
+    <>
+      <PageHeader
+        title="Пользователи"
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Администрирование' },
+          { title: 'Пользователи' },
+        ]}
+      />
+      <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+        {error && <ErrorState error={error} onRetry={load} />}
+        <Space>
         <Button
           type="primary"
           icon={<PlusOutlined />}
@@ -110,7 +123,8 @@ export default function Users() {
         onSaved={load}
         onError={setError}
       />
-    </Space>
+      </Space>
+    </>
   );
 }
 

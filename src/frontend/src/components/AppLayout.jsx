@@ -2,8 +2,10 @@ import {
   ApartmentOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  DownOutlined,
   GoldOutlined,
   HistoryOutlined,
+  LogoutOutlined,
   SettingOutlined,
   SyncOutlined,
   TagsOutlined,
@@ -11,10 +13,11 @@ import {
   TrademarkOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
+import { Avatar, Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { ROLE_COLORS, ROLE_LABELS } from '../status';
+import AsyncBoundary from './AsyncBoundary';
 
 const { Sider, Header, Content } = Layout;
 
@@ -55,7 +58,7 @@ export default function AppLayout() {
   const selectedKey = pathname.startsWith('/ci') ? '/ci' : pathname;
 
   const userMenu = {
-    items: [{ key: 'logout', label: 'Выйти' }],
+    items: [{ key: 'logout', icon: <LogoutOutlined />, label: 'Выйти' }],
     onClick: ({ key }) => {
       if (key === 'logout') {
         logout();
@@ -90,19 +93,21 @@ export default function AppLayout() {
           <Typography.Text type="secondary">
             Управление конфигурацией ИТ
           </Typography.Text>
-          <Space size="middle">
-            <UserOutlined />
-            <span>{user?.full_name || user?.username}</span>
-            <Tag color={ROLE_COLORS[user?.role]}>
-              {ROLE_LABELS[user?.role] || user?.role}
-            </Tag>
-            <Dropdown menu={userMenu}>
-              <a onClick={(e) => e.preventDefault()}>Выход</a>
-            </Dropdown>
-          </Space>
+          <Dropdown menu={userMenu} trigger={['click']}>
+            <Space size="small" style={{ cursor: 'pointer', padding: '0 4px' }}>
+              <Avatar size="small" icon={<UserOutlined />} />
+              <span>{user?.full_name || user?.username}</span>
+              <Tag color={ROLE_COLORS[user?.role]} style={{ marginInlineEnd: 0 }}>
+                {ROLE_LABELS[user?.role] || user?.role}
+              </Tag>
+              <DownOutlined style={{ fontSize: 10, color: '#8c8c8c' }} />
+            </Space>
+          </Dropdown>
         </Header>
         <Content style={{ margin: 24 }}>
-          <Outlet />
+          <AsyncBoundary resetKey={pathname}>
+            <Outlet />
+          </AsyncBoundary>
         </Content>
       </Layout>
     </Layout>

@@ -1,8 +1,12 @@
 import { SearchOutlined } from '@ant-design/icons';
-import { Alert, Button, Form, Input, InputNumber, Select, Table, Tag, Tooltip } from 'antd';
+import { Button, Form, Input, InputNumber, Select, Table, Tag, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
+import ErrorState from '../../components/ErrorState';
+import PageHeader from '../../components/PageHeader';
+import useDocumentTitle from '../../hooks/useDocumentTitle';
+import useQueryState from '../../hooks/useQueryState';
 import { ACTION_LABELS } from '../../status';
 
 const ACTION_COLORS = {
@@ -20,16 +24,26 @@ const ACTION_OPTIONS = Object.keys(ACTION_LABELS).map((value) => ({
 }));
 
 export default function Audit() {
+  const [query, setQuery] = useQueryState({
+    action: undefined,
+    username: undefined,
+    entity_type: undefined,
+    entity_id: undefined,
+    page: 1,
+    page_size: 50,
+  });
+  const { action, username, entity_type, entity_id, page, page_size: pageSize } = query;
+
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [filters, setFilters] = useState({});
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+
+  useDocumentTitle('Журнал аудита');
 
   useEffect(() => {
     const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    const filters = { action, username, entity_type, entity_id };
     Object.entries(filters).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
     });
@@ -42,11 +56,16 @@ export default function Audit() {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [filters, page, pageSize]);
+  }, [action, username, entity_type, entity_id, page, pageSize]);
 
   const applyFilters = (values) => {
-    setFilters(values);
-    setPage(1);
+    setQuery({
+      action: values.action || undefined,
+      username: values.username || undefined,
+      entity_type: values.entity_type || undefined,
+      entity_id: values.entity_id ?? undefined,
+      page: 1,
+    });
   };
 
   const columns = [
@@ -111,7 +130,21 @@ export default function Audit() {
 
   return (
     <>
-      <Form layout="inline" style={{ marginBottom: 16, rowGap: 12 }} onFinish={applyFilters}>
+      <PageHeader
+        title="Журнал аудита"
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Администрирование' },
+          { title: 'Журнал аудита' },
+        ]}
+      />
+      <Form
+        layout="inline"
+        style={{ marginBottom: 16, rowGap: 12 }}
+        key={`${action}|${username}|${entity_type}|${entity_id}`}
+        initialValues={{ action, username, entity_type, entity_id }}
+        onFinish={applyFilters}
+      >
         <Form.Item name="action" label="Действие">
           <Select allowClear placeholder="Все" style={{ width: 170 }} options={ACTION_OPTIONS} />
         </Form.Item>
@@ -131,17 +164,26 @@ export default function Audit() {
         </Form.Item>
         <Form.Item>
           <Button
-            onClick={() => {
-              setFilters({});
-              setPage(1);
-            }}
+            onClick={() =>
+              setQuery({
+                action: undefined,
+                username: undefined,
+                entity_type: undefined,
+                entity_id: undefined,
+                page: 1,
+              })
+            }
           >
             Сброс
           </Button>
         </Form.Item>
       </Form>
 
-      {error && <Alert type="error" message={error} style={{ marginBottom: 12 }} />}
+      {error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorState error={error} onRetry={() => setQuery({ page: 1 })} />
+        </div>
+      )}
 
       <Table
         rowKey="id"
@@ -156,10 +198,7 @@ export default function Audit() {
           total,
           showSizeChanger: true,
           showTotal: (t) => `Всего записей: ${t}`,
-          onChange: (p, ps) => {
-            setPage(p);
-            setPageSize(ps);
-          },
+          onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
         }}
       />
     </>

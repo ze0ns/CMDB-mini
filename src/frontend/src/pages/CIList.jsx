@@ -5,7 +5,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
+import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
 import { STATUS_META } from '../status';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -22,6 +25,8 @@ export default function CIList() {
   const [createOpen, setCreateOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [grouped, setGrouped] = useState(false);
+
+  useDocumentTitle('Реестр КЕ');
 
   const page = Number(searchParams.get('page')) || 1;
   const pageSize = Number(searchParams.get('page_size')) || 20;
@@ -119,6 +124,10 @@ export default function CIList() {
 
   return (
     <>
+      <PageHeader
+        title="Реестр конфигурационных единиц"
+        breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Реестр КЕ' }]}
+      />
       <Form
         layout="inline"
         style={{ marginBottom: 16, rowGap: 12 }}
@@ -171,7 +180,11 @@ export default function CIList() {
         )}
       </Form>
 
-      {error && <div style={{ color: '#cf1322', marginBottom: 12 }}>Ошибка: {error}</div>}
+      {error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorState error={error} onRetry={() => setRefresh((r) => r + 1)} />
+        </div>
+      )}
 
       <div style={{ marginBottom: 12 }}>
         <Space>

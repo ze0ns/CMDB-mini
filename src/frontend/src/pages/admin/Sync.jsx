@@ -20,6 +20,8 @@ import {
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
+import PageHeader from '../../components/PageHeader';
+import useDocumentTitle from '../../hooks/useDocumentTitle';
 import { SYNC_STATUS_COLORS } from '../../status';
 
 const KIND_LABELS = {
@@ -66,6 +68,8 @@ export default function Sync() {
     loadRuns();
     loadNotifications();
   }, [loadRuns, loadNotifications]);
+
+  useDocumentTitle('Синхронизация');
 
   const trigger = async (kind, url, body) => {
     setRunning(kind);
@@ -172,9 +176,18 @@ export default function Sync() {
   ];
 
   return (
-    <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-      <Card
-        title="Ручные синхронизации"
+    <>
+      <PageHeader
+        title="Синхронизация и импорт"
+        breadcrumbs={[
+          { title: 'Главная', to: '/' },
+          { title: 'Администрирование' },
+          { title: 'Синхронизация' },
+        ]}
+      />
+      <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+        <Card
+          title="Ручные синхронизации"
         extra={
           <Button size="small" icon={<ReloadOutlined />} onClick={loadRuns}>
             Обновить журнал
@@ -313,9 +326,10 @@ export default function Sync() {
           loading={loadingRuns}
           columns={runColumns}
           dataSource={runs}
-          pagination={{ pageSize: 20 }}
+          pagination={{ pageSize: 20, showTotal: (t) => `Всего: ${t}` }}
         />
       </Card>
-    </Space>
+      </Space>
+    </>
   );
 }

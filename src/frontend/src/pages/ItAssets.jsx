@@ -22,8 +22,12 @@ import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
+import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
-import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META } from '../status';
+import PageHeader from '../components/PageHeader';
+import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
+import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
 
@@ -173,20 +177,32 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
   const [detail, setDetail] = useState(null);
   const [cis, setCis] = useState([]);
   const [software, setSoftware] = useState([]);
+  const [types, setTypes] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  const typeByCode = useMemo(
+    () => Object.fromEntries(types.map((t) => [t.code, t.name])),
+    [types],
+  );
+  const typeById = useMemo(
+    () => Object.fromEntries(types.map((t) => [t.id, t.name])),
+    [types],
+  );
 
   const load = useCallback(async () => {
     if (!assetId) return;
     setLoading(true);
     try {
-      const [d, ciPage, swPage] = await Promise.all([
+      const [d, ciPage, swPage, typeList] = await Promise.all([
         api(`/api/it-assets/${assetId}`),
         api('/api/ci?page_size=200'),
         api('/api/assets/software?page_size=200'),
+        api('/api/ci/types'),
       ]);
       setDetail(d);
       setCis(ciPage.items);
       setSoftware(swPage.items);
+      setTypes(typeList);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -269,7 +285,10 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
             canWrite={canWrite}
             options={cis
               .filter((c) => !ownCiIds.has(c.id))
-              .map((c) => ({ value: c.id, label: `${c.name} (${c.type_code})` }))}
+              .map((c) => ({
+                value: c.id,
+                label: `${c.name}${typeById[c.ci_type_id] ? ` · ${typeById[c.ci_type_id]}` : ''}`,
+              }))}
             placeholder="Выберите КЕ для включения"
             onAdd={addCi}
           />
@@ -283,11 +302,14 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
               dataSource={detail.cis}
               columns={[
                 { title: 'КЕ', dataIndex: 'name' },
-                { title: 'Тип', dataIndex: 'type_code' },
+                { title: 'Тип', dataIndex: 'type_code', render: (c) => typeByCode[c] || c },
                 {
                   title: 'Статус',
                   dataIndex: 'status',
-                  render: (s) => <Tag color={s === 'in_service' ? 'green' : 'default'}>{s}</Tag>,
+                  render: (s) => {
+                    const meta = STATUS_META[s] || { label: s, color: 'default' };
+                    return <Tag color={meta.color}>{meta.label}</Tag>;
+                  },
                 },
                 {
                   title: 'Zabbix',
@@ -380,22 +402,32 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
 export default function ItAssets() {
   const { canWrite } = useAuth();
 
+  const [query, setQuery] = useQueryState({
+    q: '',
+    status: undefined,
+    category: undefined,
+    grouped: undefined,
+    page: 1,
+    page_size: 20,
+  });
+  const { q, status, category, page, page_size: pageSize } = query;
+  const grouped = query.grouped === '1';
+  const setGrouped = (value) => setQuery({ grouped: value ? '1' : undefined });
+
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState();
-  const [category, setCategory] = useState();
-  const [grouped, setGrouped] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [drawerId, setDrawerId] = useState(null);
 
+  useDocumentTitle('ИТ-Активы');
+
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const filters = {};
       if (q) filters.q = q;
@@ -416,7 +448,7 @@ export default function ItAssets() {
         setTotal(data.total);
       }
     } catch (e) {
-      message.error(e.message);
+      setError(e.message);
     } finally {
       setLoading(false);
     }
@@ -485,9 +517,13 @@ export default function ItAssets() {
   }
 
   return (
-    <Card
-      title="ИТ-Активы"
-      extra={
+    <>
+      <PageHeader
+        breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'ИТ-Активы' }]}
+      />
+      <Card
+        title="ИТ-Активы"
+        extra={
         canWrite ? (
           <Button
             type="primary"
@@ -504,17 +540,19 @@ export default function ItAssets() {
     >
       <Space wrap style={{ marginBottom: 16 }}>
         <Input.Search
+          key={q}
           allowClear
+          defaultValue={q}
           placeholder="Поиск по названию / инв. №"
           style={{ width: 260 }}
-          onSearch={setQ}
+          onSearch={(v) => setQuery({ q: v, page: 1 })}
         />
         <Select
           allowClear
           placeholder="Статус"
           style={{ width: 180 }}
           value={status}
-          onChange={setStatus}
+          onChange={(v) => setQuery({ status: v, page: 1 })}
           options={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
         />
         <Select
@@ -522,7 +560,7 @@ export default function ItAssets() {
           placeholder="Категория"
           style={{ width: 180 }}
           value={category}
-          onChange={setCategory}
+          onChange={(v) => setQuery({ category: v, page: 1 })}
           options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))}
         />
         <Space>
@@ -530,6 +568,12 @@ export default function ItAssets() {
           <span>Группировать по категории</span>
         </Space>
       </Space>
+
+      {error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorState error={error} onRetry={load} />
+        </div>
+      )}
 
       {grouped ? (
         <GroupedTable
@@ -555,10 +599,7 @@ export default function ItAssets() {
             pageSize,
             total,
             showSizeChanger: true,
-            onChange: (p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            },
+            onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
           }}
           onRow={(rec) => ({
             style: { cursor: 'pointer' },
@@ -578,6 +619,7 @@ export default function ItAssets() {
         canWrite={canWrite}
         onClose={() => setDrawerId(null)}
       />
-    </Card>
+      </Card>
+    </>
   );
 }

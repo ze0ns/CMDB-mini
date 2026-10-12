@@ -11,6 +11,35 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## UI P0 (2026‑10‑12) — дефекты и единообразие интерфейса
+
+Реализован этап **P0** из `UI_IMPROVEMENT_PLAN.md` (TDD-сборка + UI smoke).
+
+**Новые общие артефакты фронтенда:**
+`components/PageHeader.jsx` (breadcrumbs + заголовок + действия),
+`components/ErrorState.jsx` (единая ошибка + «Повторить»),
+`components/AsyncBoundary.jsx` (ErrorBoundary + Suspense),
+`hooks/useDocumentTitle.js`, `hooks/useQueryState.js` (фильтры/пагинация в URL).
+
+**Исправления:**
+- `ItAssets.jsx` (Drawer): «Тип» печатал сырой `type_code`, «Статус» КЕ — сырой enum с
+  захардкоженным цветом → переведено на имена типов (`/api/ci/types`) и `STATUS_META`;
+  в AttachSelect label больше не показывает `undefined`.
+- Шапка (`AppLayout.jsx`): убрано дублирование «Выход/Выйти» → аватар + имя + роль в
+  едином dropdown с пунктом «Выйти»; страницы обёрнуты в `AsyncBoundary` (белого экрана
+  при ошибке рендера больше нет), boundary сбрасывается по смене маршрута.
+- Ошибки списков `/cards` сведены к `ErrorState` (был разнобой Alert / inline-div /
+  message).
+- `document.title` теперь отражает страницу (хук `useDocumentTitle`).
+- URL-состояние: `ItAssets` (q/status/category/grouped/page), `Licenses`
+  (tab/page/onlyExpiring), `Audit` (action/username/entity_type/entity_id/page) — «назад»
+  из карточки сохраняет фильтр/страницу.
+
+**UI smoke** расширен: breadcrumbs и `document.title` для реестра КЕ, карточки КЕ и
+ИТ-Активов. Прогоны admin и `UI_VIEWER=1` — **ALL PASSED**.
+
+---
+
 ## Latest Fix (2026‑10‑12) — Zabbix sync «412 Precondition Failed»
 
 > Separate small fix on top of the IT‑Assets session below.
