@@ -66,6 +66,22 @@ def test_zabbix_skipped_when_unconfigured(db):
     assert zabbix_sync.sync_alarms(db)["status"] == "skipped"
 
 
+def test_zabbix_normalize_url_forces_https():
+    # http -> https: иначе Zabbix отвечает 301, requests меняет POST на GET,
+    # и API отдаёт 412 Precondition Failed.
+    cases = {
+        "http://zabbix.local/zabbix": "https://zabbix.local/zabbix",
+        "http://zabbix.local/zabbix/": "https://zabbix.local/zabbix",
+        "https://zabbix.local/zabbix/api_jsonrpc.php":
+            "https://zabbix.local/zabbix/api_jsonrpc.php",
+        "zabbix.local/zabbix": "https://zabbix.local/zabbix",
+        "  https://zabbix.local/zabbix/  ": "https://zabbix.local/zabbix",
+        "": "",
+    }
+    for raw, expected in cases.items():
+        assert zabbix_sync.normalize_url(raw) == expected
+
+
 # ---------------------------------------------------------------------------
 # Zabbix: сопоставление «узел сети -> ИТ-Актив»
 # ---------------------------------------------------------------------------

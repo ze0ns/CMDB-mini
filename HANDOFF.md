@@ -11,6 +11,32 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Latest Fix (2026‑10‑12) — Zabbix sync «412 Precondition Failed»
+
+> Separate small fix on top of the IT‑Assets session below.
+
+**Symptom:** manual «Импорт узлов Zabbix» failed with
+`{"status":"error","message":"412 Client Error: Precondition Failed for url: https://zabbix.ptgs.ru/zabbix/api_jsonrpc.php"}`.
+
+**Root cause:** the saved `url` used **`http://`**. Zabbix answers the http request with a
+**301 → https**, `requests` follows a 301 by changing the method **POST → GET**, and the Zabbix
+API rejects GET on `api_jsonrpc.php` with **412**. (pyzabbix's own comment: "getting a 412
+means the headers are not in the list of allowed headers" — here it's the redirect's method
+downgrade.) Token and access were fine: `host.get` over HTTPS returned 40 hosts.
+
+**Fix:** `normalize_url()` in `integrations/zabbix.py` forces the scheme to `https://`
+(strips trailing `/`, prepends `https://` when missing); used both in `_client_factory()` and
+in `PUT /api/admin/integrations/zabbix` (so the stored value is canonical). UI URL field gained
+the hint "Только HTTPS…". The dev setting was migrated `http://zabbix.ptgs.ru/zabbix/` →
+`https://zabbix.ptgs.ru/zabbix` (token preserved).
+
+**Verify:** `Zabbix API version: 7.4.11`, `host.get count: 40`, then
+`sync_hosts` → `{status: success, processed: 40, created: 38, updated: 0}` (2 disabled hosts
+skipped). Tests **135 passed** (`test_zabbix_normalize_url_forces_https`; asset settings test
+now expects `https://`).
+
+---
+
 ## Latest Session Handoff (2026‑10‑09) — IT Assets, Zabbix mapping, Dashboard
 
 > Read this block first. The detailed per‑stage history follows below in "Current Progress".

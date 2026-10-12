@@ -156,6 +156,8 @@ def put_zabbix_settings(payload: ZabbixSettings, db: DbSession, user: CurrentUse
 
     row = db.get(IntegrationSetting, "zabbix")
     value = payload.model_dump()
+    # HTTPS по ТЗ: http:// ведёт к редиректу 301, POST->GET и ошибке 412
+    value["url"] = zabbix_sync.normalize_url(value.get("url", ""))
     # не затираем токен звёздочками, если он не менялся
     if value.get("api_token") == "***":
         value["api_token"] = (row.value or {}).get("api_token", "") if row else ""

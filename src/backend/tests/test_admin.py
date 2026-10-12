@@ -86,7 +86,7 @@ def test_zabbix_settings_masking(client, auth, db):
     assert saved.json()["api_token"] == "***"
 
     fetched = client.get("/api/admin/integrations/zabbix", headers=auth("admin")).json()
-    assert fetched["url"] == "http://zabbix.local"
+    assert fetched["url"] == "https://zabbix.local"   # http -> https (ТЗ)
     assert fetched["api_token"] == "***"
 
     assert client.put(

@@ -56,11 +56,31 @@ def get_settings(db) -> dict:
     return merged
 
 
+def normalize_url(url: str) -> str:
+    """Привести URL Zabbix API к корректному виду.
+
+    По ТЗ подключение к Zabbix идёт по HTTPS. Если указан ``http://``,
+    сервер Zabbix отвечает редиректом 301 на https, а ``requests`` на 301
+    меняет метод POST на GET — API на GET отдаёт
+    ``412 Precondition Failed``. Поэтому схему принудительно меняем на
+    https и убираем концевой ``/`` (путь ``/api_jsonrpc.php`` pyzabbix
+    добавляет сам).
+    """
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("http://"):
+        url = "https://" + url[len("http://"):]
+    elif not url.startswith("https://"):
+        url = "https://" + url
+    return url.rstrip("/")
+
+
 def _client_factory(settings: dict):
     """Создание клиента ZabbixAPI (выделено для подмены в тестах)."""
     from pyzabbix import ZabbixAPI
 
-    client = ZabbixAPI(settings["url"], timeout=30)
+    client = ZabbixAPI(normalize_url(settings["url"]), timeout=30)
     client.login(user="", password="", api_token=settings["api_token"])
     return client
 

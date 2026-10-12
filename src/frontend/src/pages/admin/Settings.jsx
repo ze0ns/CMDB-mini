@@ -57,6 +57,7 @@ function ZabbixCard() {
           name="url"
           label="URL API"
           rules={[{ required: true, message: 'Укажите URL' }]}
+          extra="Только HTTPS. http:// вызывают редирект 301 и ошибку 412."
         >
           <Input placeholder="https://zabbix.example.local/api_jsonrpc.php" />
         </Form.Item>
