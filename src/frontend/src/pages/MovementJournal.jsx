@@ -1,0 +1,207 @@
+import { PrinterOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, DatePicker, Input, Space, Switch, Table, Typography } from 'antd';
+import dayjs from 'dayjs';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../api';
+import ErrorState from '../components/ErrorState';
+import PageHeader from '../components/PageHeader';
+import useDebouncedValue from '../hooks/useDebouncedValue';
+import useDocumentTitle from '../hooks/useDocumentTitle';
+
+const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
+
+export default function MovementJournal() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+
+  useDocumentTitle('Журнал приёма-передачи');
+
+  const page = Number(searchParams.get('page')) || 1;
+  const pageSize = Number(searchParams.get('page_size')) || 20;
+  const q = searchParams.get('q') || '';
+  const dateFrom = searchParams.get('date_from') || '';
+  const dateTo = searchParams.get('date_to') || '';
+  const withActOnly = searchParams.get('with_act_only') === '1';
+
+  const [qInput, setQInput] = useState(q);
+  const qDeb = useDebouncedValue(qInput, 250);
+  useEffect(() => setQInput(q), [q]);
+
+  const updateParams = useCallback(
+    (patch) => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(patch).forEach(([key, value]) => {
+          if (value === undefined || value === null || value === '') next.delete(key);
+          else next.set(key, String(value));
+        });
+        return next;
+      });
+    },
+    [setSearchParams],
+  );
+
+  useEffect(() => {
+    if (qDeb !== q) updateParams({ q: qDeb || undefined, page: 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qDeb]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    if (q) params.set('q', q);
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+    if (withActOnly) params.set('with_act_only', 'true');
+    api(`/api/movements?${params}`)
+      .then((d) => {
+        if (cancelled) return;
+        setRows(d.items);
+        setTotal(d.total);
+      })
+      .catch((e) => !cancelled && setError(e.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [page, pageSize, q, dateFrom, dateTo, withActOnly, refresh]);
+
+  const rangeValue =
+    dateFrom || dateTo
+      ? [dateFrom ? dayjs(dateFrom) : null, dateTo ? dayjs(dateTo) : null]
+      : null;
+
+  const columns = [
+    {
+      title: 'Перемещение',
+      dataIndex: 'created_at',
+      width: 150,
+      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm'),
+    },
+    {
+      title: '№ акта',
+      dataIndex: 'act_number',
+      width: 110,
+      render: (v) => v || <Typography.Text type="secondary">б/н</Typography.Text>,
+    },
+    {
+      title: 'Дата акта',
+      dataIndex: 'act_date',
+      width: 110,
+      render: (v) => (v ? dayjs(v).format('DD.MM.YYYY') : '—'),
+    },
+    {
+      title: 'КЕ',
+      dataIndex: 'ci_name',
+      render: (name, row) => <Link to={`/ci/${row.ci_id}`}>{name}</Link>,
+    },
+    {
+      title: 'От кого',
+      dataIndex: 'from_name',
+      render: (v) => v || '— (не назначен)',
+    },
+    { title: 'Кому', dataIndex: 'to_name', render: (v) => v || '—' },
+    {
+      title: 'Кто выполнил',
+      dataIndex: 'moved_by',
+      width: 130,
+      render: (v) => v || '—',
+    },
+    {
+      title: 'Состояние / комплектность',
+      dataIndex: 'condition',
+      width: 200,
+      render: (v) => v || '—',
+    },
+    {
+      title: '',
+      key: 'print',
+      width: 110,
+      render: (_, row) => (
+        <Button
+          size="small"
+          icon={<PrinterOutlined />}
+          onClick={() => navigate(`/ci/${row.ci_id}/act/${row.id}`)}
+        >
+          Печать
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title="Журнал приёма-передачи"
+        breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Журнал приёма-передачи' }]}
+      />
+
+      <Space wrap style={{ marginBottom: 16, rowGap: 12 }}>
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder="Поиск: № акта, КЕ, ФИО"
+          style={{ width: 280 }}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+        />
+        <DatePicker.RangePicker
+          format="DD.MM.YYYY"
+          placeholder={['Дата с', 'по']}
+          value={rangeValue}
+          onChange={(_, strings) =>
+            updateParams({
+              date_from: strings?.[0] || undefined,
+              date_to: strings?.[1] || undefined,
+              page: 1,
+            })
+          }
+        />
+        <Space size={6}>
+          <Switch
+            checked={withActOnly}
+            onChange={(v) => updateParams({ with_act_only: v ? '1' : undefined, page: 1 })}
+          />
+          <span>Только с номером акта</span>
+        </Space>
+      </Space>
+
+      {error && (
+        <div style={{ marginBottom: 12 }}>
+          <ErrorState error={error} onRetry={() => setRefresh((r) => r + 1)} />
+        </div>
+      )}
+
+      <Table
+        rowKey="id"
+        size="middle"
+        loading={loading}
+        columns={columns}
+        dataSource={rows}
+        scroll={{ x: 1100 }}
+        onChange={(pag) =>
+          updateParams({ page: String(pag.current), page_size: String(pag.pageSize) })
+        }
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          pageSizeOptions: PAGE_SIZE_OPTIONS,
+          showTotal: (t) => `Всего: ${t}`,
+        }}
+      />
+    </>
+  );
+}

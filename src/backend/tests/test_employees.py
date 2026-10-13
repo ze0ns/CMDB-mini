@@ -401,3 +401,77 @@ def test_move_act_not_found(client, auth, ci_type_id):
     assert client.get(
         f"/api/ci/{ci['id']}/movements/999999/act", headers=auth("viewer")
     ).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Журнал приёма-передачи (реестр актов)
+# ---------------------------------------------------------------------------
+def test_movements_journal(client, auth, ci_type_id):
+    emp1 = _mk_employee_full(client, auth, full_name="Журналов Иван")
+    emp2 = _mk_employee_full(client, auth, full_name="Журналов Пётр")
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-JRN-1",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {},
+        },
+        headers=auth("engineer"),
+    ).json()
+
+    # два перемещения: с номером акта и без
+    mv1 = client.post(
+        f"/api/ci/{ci['id']}/move",
+        json={
+            "to_employee_id": emp1,
+            "act_number": "A-100",
+            "act_date": "2026-10-01",
+            "reason": "ввод в эксплуатацию",
+        },
+        headers=auth("engineer"),
+    ).json()
+    client.post(
+        f"/api/ci/{ci['id']}/move",
+        json={"to_employee_id": emp2, "comment": "передано без акта"},
+        headers=auth("engineer"),
+    )
+
+    # список доступен любой роли
+    r = client.get("/api/movements", headers=auth("viewer"))
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["total"] == 2
+    # сортировка: новые сверху
+    assert data["items"][0]["to_name"] == "Журналов Пётр"
+    item = next(i for i in data["items"] if i["id"] == mv1["id"])
+    assert item["ci_name"] == "WS-JRN-1"
+    assert item["act_number"] == "A-100"
+    assert item["act_date"] == "2026-10-01"
+    assert item["from_name"] is None  # до первого перемещения ответственного не было
+    assert item["to_name"] == "Журналов Иван"
+
+    # фильтр «только с номером акта»
+    only = client.get(
+        "/api/movements?with_act_only=true", headers=auth("viewer")
+    ).json()
+    assert only["total"] == 1
+    assert only["items"][0]["act_number"] == "A-100"
+
+    # поиск по номеру акта и по имени КЕ
+    assert client.get("/api/movements?q=A-100", headers=auth("viewer")).json()["total"] == 1
+    assert client.get("/api/movements?q=WS-JRN", headers=auth("viewer")).json()["total"] == 2
+
+    # фильтр по дате перемещения
+    assert (
+        client.get("/api/movements?date_from=2000-01-01", headers=auth("viewer")).json()["total"]
+        == 2
+    )
+    assert (
+        client.get("/api/movements?date_from=2999-01-01", headers=auth("viewer")).json()["total"]
+        == 0
+    )
+
+
+def test_movements_journal_requires_auth(client):
+    assert client.get("/api/movements").status_code == 401

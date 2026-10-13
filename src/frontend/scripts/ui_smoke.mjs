@@ -494,6 +494,13 @@ if (VIEWER) {
   if (!text().includes('работает на'))
     throw new Error('легенда связей недоступна хелпдеску');
   console.log('OK: топология — поиск/легенда/полный экран доступны хелпдеску');
+
+  // Журнал приёма-передачи доступен хелпдеску (просмотр реестра актов)
+  goto('/movements');
+  await waitFor(() => doc.title.includes('Журнал приёма-передачи'), 'viewer movements journal');
+  if (![...doc.querySelectorAll('.ant-menu-item')].some((li) => li.textContent.trim() === 'Журнал актов'))
+    throw new Error('пункт меню «Журнал актов» не найден');
+  console.log('OK: журнал приёма-передачи доступен хелпдеску');
 } else {
   // ---- режим администратора/инженера: CRUD и админ-раздел ----
   // 7. действия в карточке (admin/engineer — canWrite)
@@ -526,8 +533,16 @@ fsBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 goto('/topology?status=in_service');
 await waitFor(() => text().includes('построение:'), 'topology filtered by status');
 await waitFor(() => doc.querySelectorAll('.react-flow__node').length, 'filtered nodes render');
-// клиентский поиск узла: совпавший подсвечен, остальные затемнены
-setInput(topoSearch, 'mto');
+// клиентский поиск узла: совпавший подсвечен, остальные затемнены.
+// Иголку берём из реального узла графа, иначе тест зависит от данных
+// (раньше был хардкод 'mto' — при правке КЕ узел пропадал и поиск не матчился).
+const topoSearchLive =
+  doc.querySelector('input[placeholder="Поиск узла…"]') || topoSearch;
+const topoNodeLabel = doc
+  .querySelector('.react-flow__node .ci-node-label')
+  ?.textContent?.trim();
+if (!topoNodeLabel) throw new Error('метка узла топологии не найдена для поиска');
+setInput(topoSearchLive, topoNodeLabel);
 await waitFor(() => doc.querySelector('.ci-node-dim'), 'topology dim nodes');
 if (!doc.querySelector('.ci-node-matched'))
   throw new Error('совпавший узел не подсвечен (ci-node-matched)');
@@ -603,6 +618,29 @@ if (![...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Д�
 if (![...doc.querySelectorAll('.ant-menu-item')].some((li) => li.textContent.trim() === 'Сотрудники'))
   throw new Error('пункт меню «Сотрудники» не найден');
 console.log('OK: сотрудники — справочник, загрузка из AD и ручное добавление');
+
+// 9f. Журнал приёма-передачи: реестр актов, фильтры и печать по строке
+goto('/movements');
+await waitFor(() => doc.title.includes('Журнал приёма-передачи'), 'movements journal');
+await waitFor(
+  () => doc.querySelector('.ant-table-tbody') || doc.querySelector('.ant-empty'),
+  'journal table',
+);
+if (!doc.querySelector('input[placeholder*="Поиск: № акта"]'))
+  throw new Error('поле поиска журнала не найдено');
+if (!text().includes('Только с номером акта'))
+  throw new Error('фильтр «Только с номером акта» не отрисован');
+if (![...doc.querySelectorAll('.ant-menu-item')].some((li) => li.textContent.trim() === 'Журнал актов'))
+  throw new Error('пункт меню «Журнал актов» не найден');
+// если в журнале есть записи — у каждой должна быть кнопка «Печать»
+const journalRows = doc.querySelectorAll('.ant-table-tbody tr.ant-table-row');
+if (journalRows.length) {
+  const hasPrint = [...journalRows].every((tr) =>
+    [...tr.querySelectorAll('button')].some((b) => b.textContent.includes('Печать')),
+  );
+  if (!hasPrint) throw new Error('в журнале нет кнопки «Печать» у записи акта');
+}
+console.log('OK: журнал приёма-передачи — реестр актов, фильтры и печать');
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)
 const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(

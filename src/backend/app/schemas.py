@@ -202,6 +202,22 @@ class MovementActOut(BaseModel):
     ci: ActCIItem
 
 
+class MovementListItem(BaseModel):
+    """Строка журнала приёма-передачи (реестр актов)."""
+
+    id: int
+    ci_id: int
+    ci_name: str
+    act_number: str | None = None
+    act_date: date | None = None
+    from_name: str | None = None
+    to_name: str | None = None
+    moved_by: str | None = None
+    condition: str | None = None
+    comment: str | None = None
+    created_at: datetime
+
+
 # ---------------------------------------------------------------------------
 # CI
 # ---------------------------------------------------------------------------

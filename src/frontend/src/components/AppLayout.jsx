@@ -7,6 +7,7 @@ import {
   GoldOutlined,
   HistoryOutlined,
   LogoutOutlined,
+  PrinterOutlined,
   SearchOutlined,
   SettingOutlined,
   SyncOutlined,
@@ -31,6 +32,7 @@ const MAIN_ITEMS = [
   { key: '/topology', icon: <ApartmentOutlined />, label: 'Топология' },
   { key: '/it-assets', icon: <GoldOutlined />, label: 'ИТ-Активы' },
   { key: '/employees', icon: <ContactsOutlined />, label: 'Сотрудники' },
+  { key: '/movements', icon: <PrinterOutlined />, label: 'Журнал актов' },
   { key: '/licenses', icon: <TrademarkOutlined />, label: 'Лицензии и ПО' },
 ];
 

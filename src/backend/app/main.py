@@ -21,6 +21,7 @@ from app.routers import (
     dashboard,
     employees,
     it_assets,
+    movements,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -81,6 +82,7 @@ app.include_router(ci.router, dependencies=[Depends(require_auth)])
 app.include_router(assets.router, dependencies=[Depends(require_auth)])
 app.include_router(it_assets.router, dependencies=[Depends(require_auth)])
 app.include_router(employees.router, dependencies=[Depends(require_auth)])
+app.include_router(movements.router, dependencies=[Depends(require_auth)])
 app.include_router(audit.router, dependencies=[Depends(require_auth)])
 app.include_router(admin.router, dependencies=[Depends(require_auth)])
 app.include_router(dashboard.router, dependencies=[Depends(require_auth)])
