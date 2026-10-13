@@ -25,6 +25,7 @@ import { useAuth } from '../auth';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
+import IdentityQr from '../components/IdentityQr';
 import PageHeader from '../components/PageHeader';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
@@ -283,6 +284,17 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           <Typography.Paragraph>
             {detail.description || 'Без описания.'} Владелец: {detail.owner || '—'}.
           </Typography.Paragraph>
+
+          <Typography.Title level={5}>QR-код</Typography.Title>
+          <IdentityQr
+            items={[
+              { label: 'Инв. номер', value: detail.asset_code },
+              { label: 'Имя', value: detail.name },
+              { label: 'Ответственный', value: detail.owner },
+              { label: 'Описание', value: detail.description },
+            ]}
+            file={`asset-${detail.id}.svg`}
+          />
 
           <Typography.Title level={5}>Конфигурационные единицы</Typography.Title>
           <AttachSelect

@@ -344,6 +344,26 @@ if (quickCard.textContent.includes('не сопоставлен')) {
 }
 console.log('OK: карточка КЕ — копирование ID/имени и ссылка на Zabbix UI');
 
+// 6c. QR-идентификация КЕ (инв. номер, имя, ответственный, описание) + перегенерация
+const qrCard = [...doc.querySelectorAll('.ant-card')].find((c) => c.querySelector('.identity-qr'));
+if (!qrCard) throw new Error('карточка «QR-код» в карточке КЕ не отрисована');
+const qrBox = qrCard.querySelector('.identity-qr');
+if (!qrBox.querySelector('svg')) throw new Error('QR-код не содержит svg');
+const qrStampBefore = qrBox.getAttribute('data-qr-stamp');
+if (!qrStampBefore) throw new Error('метка формирования QR отсутствует');
+if (!text().includes('Сформирован:')) throw new Error('подпись «Сформирован:» не отрисована');
+const qrRegenBtn = [...qrCard.querySelectorAll('button')].find((b) =>
+  b.textContent.includes('Перегенерировать'),
+);
+if (!qrRegenBtn) throw new Error('кнопка перегенерации QR отсутствует');
+await sleep(1100);
+qrRegenBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(
+  () => doc.querySelector('.identity-qr')?.getAttribute('data-qr-stamp') !== qrStampBefore,
+  'QR regenerated',
+);
+console.log('OK: карточка КЕ — QR с данными и перегенерацией');
+
 // ---------------------------------------------------------------------------
 // Этап 6: CRUD-действия, топология, лицензии, админ-раздел
 // ---------------------------------------------------------------------------
@@ -470,6 +490,16 @@ const dlAssets = await waitFor(() => doc.querySelector('a[download]'), 'assets c
 if (!dlAssets.getAttribute('download').startsWith('cmdb_it_assets_'))
   throw new Error(`имя CSV-файла активов: ${dlAssets.getAttribute('download')}`);
 console.log('OK: ИТ-Активы — экспорт CSV');
+
+// 9d. QR-идентификация ИТ-актива в выезжающей карточке (Drawer)
+const assetRow = doc.querySelector('.ant-table-tbody tr.ant-table-row');
+if (assetRow) {
+  assetRow.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => doc.querySelector('.ant-drawer .identity-qr'), 'asset drawer QR');
+  console.log('OK: ИТ-Актив — QR-код в карточке-дровере');
+} else {
+  console.log('SKIP: ИТ-Актив — в БД нет активов для проверки QR');
+}
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)
 const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(

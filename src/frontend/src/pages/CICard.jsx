@@ -33,6 +33,7 @@ import { api } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
 import ErrorState from '../components/ErrorState';
+import IdentityQr from '../components/IdentityQr';
 import PageHeader from '../components/PageHeader';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
@@ -336,6 +337,17 @@ export default function CICard() {
   const definedKeys = new Set(defs.map((d) => d.key));
   const extraAttrs = Object.keys(ci.attributes || {}).filter((k) => !definedKeys.has(k));
 
+  // Идентификатор для QR: у КЕ нет отдельного поля «инв. номер», поэтому берём
+  // подходящий атрибут (если задан), иначе — ID КЕ.
+  const attrs = ci.attributes || {};
+  const invNo = attrs.inventory_no ?? attrs.inv_no ?? attrs.serial ?? ci.id;
+  const qrItems = [
+    { label: 'Инв. номер', value: invNo },
+    { label: 'Имя', value: ci.name },
+    { label: 'Ответственный', value: ci.managed_by },
+    { label: 'Описание', value: ci.description },
+  ];
+
   const relColumns = [
     { title: 'Тип связи', dataIndex: 'rel_type', width: 170 },
     {
@@ -543,6 +555,12 @@ export default function CICard() {
                 {dayjs(ci.updated_at).format('DD.MM.YYYY HH:mm')}
               </Descriptions.Item>
             </Descriptions>
+          </Card>
+        </Col>
+
+        <Col xs={24} md={12}>
+          <Card title="QR-код">
+            <IdentityQr items={qrItems} file={`ci-${ci.id}.svg`} />
           </Card>
         </Col>
 

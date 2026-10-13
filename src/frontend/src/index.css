@@ -140,3 +140,12 @@ mark.search-hit {
   border-radius: 2px;
   padding: 0 1px;
 }
+
+/* QR-панель идентификации (карточка КЕ / ИТ-актива) */
+.identity-qr {
+  display: inline-flex;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+}
