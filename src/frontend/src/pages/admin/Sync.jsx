@@ -3,6 +3,7 @@ import {
   ImportOutlined,
   ReloadOutlined,
   SyncOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -28,6 +29,7 @@ const KIND_LABELS = {
   zabbix_hosts: 'Zabbix: узлы',
   zabbix_alarms: 'Zabbix: аварии',
   ad_workstations: 'AD: рабочие станции',
+  ad_employees: 'AD: сотрудники',
   import_ci: 'Импорт: КЕ',
   import_software: 'Импорт: ПО',
 };
@@ -219,6 +221,15 @@ export default function Sync() {
             onClick={() => trigger('ad_workstations', '/api/admin/integrations/ad/sync')}
           >
             Импорт рабочих станций из AD
+          </Button>
+          <Button
+            icon={<TeamOutlined />}
+            loading={running === 'ad_employees'}
+            onClick={() =>
+              trigger('ad_employees', '/api/admin/integrations/ad/sync-employees')
+            }
+          >
+            Импорт сотрудников из AD
           </Button>
         </Space>
         {lastResult && (

@@ -1,0 +1,215 @@
+"""Справочник «Сотрудники»: список, ручной CRUD, загрузка из AD.
+
+Сотрудник — ответственный (владелец) КЕ. Наполняется синхронизацией с Active
+Directory (objectClass=user) и дополняется вручную администратором.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import func, or_, select
+
+from app.audit import log_action, log_model_changes
+from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
+from app.models import AuditAction, CI, Employee, Role
+from app.schemas import CIOut, EmployeeCreate, EmployeeOut, EmployeeUpdate, Page
+
+router = APIRouter(prefix="/api/employees", tags=["employees"])
+
+
+def _to_out(emp: Employee, cis_count: int | None = None) -> EmployeeOut:
+    out = EmployeeOut.model_validate(emp)
+    out.cis_count = cis_count
+    return out
+
+
+@router.get("", response_model=Page[EmployeeOut], summary="Список сотрудников")
+def list_employees(
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+    q: str | None = Query(default=None, description="Поиск по ФИО/логину/email/отделу"),
+    department: str | None = Query(default=None, description="Фильтр по отделу"),
+    active_only: bool = Query(default=False, description="Только активные"),
+    sort: str | None = Query(default=None, description="full_name|username|department"),
+    order: str = Query(default="asc", pattern="^(asc|desc)$"),
+):
+    SORT_FIELDS = {
+        "full_name": Employee.full_name,
+        "username": Employee.username,
+        "department": Employee.department,
+    }
+    conditions = []
+    if q:
+        pattern = f"%{q}%"
+        conditions.append(
+            or_(
+                Employee.full_name.ilike(pattern),
+                Employee.username.ilike(pattern),
+                Employee.email.ilike(pattern),
+                Employee.department.ilike(pattern),
+            )
+        )
+    if department:
+        conditions.append(Employee.department == department)
+    if active_only:
+        conditions.append(Employee.is_active.is_(True))
+
+    total = db.scalar(
+        select(func.count(Employee.id)).where(*conditions)
+    ) or 0
+
+    order_col = SORT_FIELDS.get(sort or "full_name", Employee.full_name)
+    order_col = order_col.asc() if order == "asc" else order_col.desc()
+
+    rows = db.execute(
+        select(Employee, func.count(CI.id))
+        .outerjoin(CI, CI.employee_id == Employee.id)
+        .where(*conditions)
+        .group_by(Employee.id)
+        .order_by(order_col, Employee.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+
+    return Page[EmployeeOut](
+        items=[_to_out(emp, cnt) for emp, cnt in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/{employee_id}", response_model=EmployeeOut, summary="Карточка сотрудника")
+def get_employee(employee_id: int, db: DbSession):
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    cnt = db.scalar(select(func.count(CI.id)).where(CI.employee_id == employee_id)) or 0
+    return _to_out(emp, cnt)
+
+
+@router.post(
+    "",
+    response_model=EmployeeOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Добавить сотрудника вручную (админ)",
+)
+def create_employee(payload: EmployeeCreate, db: DbSession, user: CurrentUser):
+    if payload.username and db.scalar(
+        select(Employee.id).where(Employee.username == payload.username)
+    ):
+        raise HTTPException(409, "Сотрудник с таким логином уже существует")
+    emp = Employee(**payload.model_dump(), source="manual")
+    db.add(emp)
+    db.flush()
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="employee", entity_id=emp.id,
+        username=user.username if user else None, new_value=emp.full_name,
+    )
+    db.commit()
+    db.refresh(emp)
+    return _to_out(emp, 0)
+
+
+@router.patch(
+    "/{employee_id}",
+    response_model=EmployeeOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Изменить сотрудника (админ)",
+)
+def update_employee(
+    employee_id: int, payload: EmployeeUpdate, db: DbSession, user: CurrentUser
+):
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    data = payload.model_dump(exclude_unset=True)
+    if "username" in data and data["username"]:
+        clash = db.scalar(
+            select(Employee.id).where(
+                Employee.username == data["username"], Employee.id != employee_id
+            )
+        )
+        if clash:
+            raise HTTPException(409, "Сотрудник с таким логином уже существует")
+    for key, value in data.items():
+        setattr(emp, key, value)
+    log_model_changes(
+        db, emp, action=AuditAction.UPDATE, username=user.username if user else None
+    )
+    db.flush()
+    db.commit()
+    db.refresh(emp)
+    cnt = db.scalar(select(func.count(CI.id)).where(CI.employee_id == employee_id)) or 0
+    return _to_out(emp, cnt)
+
+
+@router.delete(
+    "/{employee_id}",
+    status_code=204,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Удалить сотрудника (админ)",
+)
+def delete_employee(employee_id: int, db: DbSession, user: CurrentUser):
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    name = emp.full_name
+    db.delete(emp)
+    db.flush()
+    log_action(
+        db, action=AuditAction.DELETE, entity_type="employee", entity_id=employee_id,
+        username=user.username if user else None, old_value=name,
+    )
+    db.commit()
+    return None
+
+
+@router.post(
+    "/sync",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Загрузить сотрудников из AD сейчас",
+)
+def trigger_employee_sync(db: DbSession, user: CurrentUser):
+    from app.integrations import ad as ad_sync
+
+    result = ad_sync.sync_employees(db)
+    log_action(
+        db, action=AuditAction.MAPPING, entity_type="employee", entity_id=None,
+        username=user.username if user else None,
+        new_value={"sync": "ad_employees", "result": result},
+    )
+    db.commit()
+    return result
+
+
+@router.get(
+    "/{employee_id}/cis",
+    response_model=Page[CIOut],
+    summary="КЕ, закреплённые за сотрудником",
+)
+def employee_cis(
+    employee_id: int,
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+):
+    if db.get(Employee, employee_id) is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    total = db.scalar(
+        select(func.count(CI.id)).where(CI.employee_id == employee_id)
+    ) or 0
+    rows = db.scalars(
+        select(CI)
+        .where(CI.employee_id == employee_id)
+        .order_by(CI.name)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return Page[CIOut](
+        items=[CIOut.model_validate(r) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )

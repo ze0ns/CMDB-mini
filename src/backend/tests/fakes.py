@@ -127,3 +127,33 @@ def fake_ad_entries():
              "pwdLastSet": filetime(stale),
          }},
     ]
+
+
+def fake_employee_entries():
+    """Пользователи (objectClass=user): активный + отключённый (UAC 0x2)."""
+    return [
+        {"dn": "CN=Ivanov Ivan,OU=Users,DC=corp",
+         "attributes": {
+             "sAMAccountName": "iivanov",
+             "displayName": "Иванов Иван Иванович",
+             "cn": "Ivanov Ivan",
+             "mail": "iivanov@corp.local",
+             "department": "ИТ",
+             "title": "Инженер",
+             "telephoneNumber": "1001",
+             "manager": "CN=Petrov,OU=Users,DC=corp",
+             "distinguishedName": "CN=Ivanov Ivan,OU=Users,DC=corp",
+             "userAccountControl": "512",
+         }},
+        {"dn": "CN=Petrova Anna,OU=Users,DC=corp",
+         "attributes": {
+             "sAMAccountName": "apetrova",
+             "displayName": "Петрова Анна Сергеевна",
+             "mail": "apetrova@corp.local",
+             "department": "Бухгалтерия",
+             "title": "Бухгалтер",
+             # 514 = 512 (NORMAL_ACCOUNT) + 2 (ACCOUNTDISABLE)
+             "userAccountControl": "514",
+             "distinguishedName": "CN=Petrova Anna,OU=Users,DC=corp",
+         }},
+    ]

@@ -364,6 +364,17 @@ await waitFor(
 );
 console.log('OK: карточка КЕ — QR с данными и перегенерацией');
 
+// 6d. Перемещение КЕ на сотрудника + история перемещений
+if (!VIEWER) {
+  const moveBtn = [...doc.querySelectorAll('button')].find(
+    (b) => b.textContent.trim() === 'Перемещение',
+  );
+  if (!moveBtn) throw new Error('кнопка «Перемещение» не найдена в карточке КЕ');
+}
+if (!/Перемещения \(\d+\)/.test(text()))
+  throw new Error('блок истории «Перемещения» не отрисован в карточке КЕ');
+console.log('OK: карточка КЕ — кнопка перемещения и история перемещений');
+
 // ---------------------------------------------------------------------------
 // Этап 6: CRUD-действия, топология, лицензии, админ-раздел
 // ---------------------------------------------------------------------------
@@ -382,6 +393,12 @@ if (VIEWER) {
   }
   if (text().includes('Администрирование'))
     throw new Error('read-only: раздел «Администрирование» виден в меню хелпдеска');
+  if (
+    [...doc.querySelectorAll('button')].some(
+      (b) => b.textContent.trim() === 'Перемещение',
+    )
+  )
+    throw new Error('read-only: кнопка «Перемещение» видна хелпдеску в карточке');
   console.log('OK: карточка КЕ — кнопок записи у хелпдеска нет');
 
   // /admin/* должен редиректить на дашборд
@@ -397,6 +414,19 @@ if (VIEWER) {
   if (text().includes('Создать КЕ'))
     throw new Error('read-only: кнопка «Создать КЕ» видна хелпдеску');
   console.log('OK: реестр — создание КЕ скрыто от хелпдеска');
+
+  // справочник сотрудников доступен на чтение, но без кнопок записи
+  goto('/employees');
+  await waitFor(() => doc.title.includes('Сотрудники'), 'viewer employees page');
+  if (
+    [...doc.querySelectorAll('button')].some(
+      (b) => b.textContent.includes('Добавить сотрудника') || b.textContent.includes('Загрузить из AD'),
+    )
+  )
+    throw new Error('read-only: кнопки записи видны хелпдеску в справочнике сотрудников');
+  if (!doc.querySelector('input[placeholder*="Поиск: ФИО"]'))
+    throw new Error('поле поиска сотрудников не найдено у хелпдеска');
+  console.log('OK: сотрудники — хелпдеск видит справочник без кнопок записи');
 
   // P2-5: топология доступна хелпдеску (поиск узла, полный экран, легенда)
   goto('/topology');
@@ -500,6 +530,23 @@ if (assetRow) {
 } else {
   console.log('SKIP: ИТ-Актив — в БД нет активов для проверки QR');
 }
+
+// 9e. Справочник «Сотрудники»: список, загрузка из AD, ручное добавление
+goto('/employees');
+await waitFor(() => doc.title.includes('Сотрудники'), 'employees page');
+await waitFor(
+  () => doc.querySelector('.ant-table-tbody') || doc.querySelector('.ant-empty'),
+  'employees table',
+);
+if (!doc.querySelector('input[placeholder*="Поиск: ФИО"]'))
+  throw new Error('поле поиска сотрудников не найдено');
+if (![...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Загрузить из AD')))
+  throw new Error('кнопка «Загрузить из AD» не найдена (admin)');
+if (![...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Добавить сотрудника')))
+  throw new Error('кнопка «Добавить сотрудника» не найдена (admin)');
+if (![...doc.querySelectorAll('.ant-menu-item')].some((li) => li.textContent.trim() === 'Сотрудники'))
+  throw new Error('пункт меню «Сотрудники» не найден');
+console.log('OK: сотрудники — справочник, загрузка из AD и ручное добавление');
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)
 const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(

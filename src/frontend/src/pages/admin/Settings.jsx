@@ -293,6 +293,22 @@ function AdCard() {
           <Input placeholder="DC=example,DC=local" />
         </Form.Item>
         <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item
+            name="users_base_dn"
+            label="Base DN сотрудников (objectClass=user)"
+            style={{ flex: 2 }}
+          >
+            <Input placeholder="OU=Users,DC=example,DC=local (пусто — как Base DN)" />
+          </Form.Item>
+          <Form.Item
+            name="users_filter"
+            label="Доп. фильтр сотрудников"
+            style={{ flex: 1 }}
+          >
+            <Input placeholder="(department=ИТ)" />
+          </Form.Item>
+        </Space>
+        <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="bind_dn" label="Bind DN" style={{ flex: 2 }}>
             <Input placeholder="CN=svc-cmdb,OU=Service,DC=example,DC=local" />
           </Form.Item>

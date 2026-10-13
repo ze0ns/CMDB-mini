@@ -71,6 +71,8 @@ class ADSettings(BaseModel):
     sync_hour: int = 3
     stale_days: int = 90
     page_size: int = 500
+    users_base_dn: str = ""
+    users_filter: str = ""
 
 
 class AuthSettingsIn(BaseModel):
@@ -332,6 +334,15 @@ def trigger_zabbix_alarms(db: DbSession, user: CurrentUser):
 )
 def trigger_ad_sync(db: DbSession, user: CurrentUser):
     return ad_sync.sync_workstations(db)
+
+
+@router.post(
+    "/integrations/ad/sync-employees",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Запустить импорт сотрудников из AD сейчас",
+)
+def trigger_ad_employee_sync(db: DbSession, user: CurrentUser):
+    return ad_sync.sync_employees(db)
 
 
 # ---------------------------------------------------------------------------

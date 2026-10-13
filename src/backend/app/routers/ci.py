@@ -14,9 +14,11 @@ from app.models import (
     AuditAction,
     AuditLog,
     CI,
+    CIMovement,
     CIStatus,
     CIType,
     CISoftware,
+    Employee,
     License,
     Relationship,
     Role,
@@ -30,6 +32,7 @@ from app.schemas import (
     AuditOut,
     CICreate,
     CIDetail,
+    CIMoveIn,
     CIOut,
     CIRef,
     CITypeCreate,
@@ -41,6 +44,7 @@ from app.schemas import (
     GraphEdge,
     GraphNode,
     GraphOut,
+    MovementOut,
     Page,
     RelationshipCreate,
     RelationshipOut,
@@ -413,6 +417,13 @@ def get_ci(ci_id: int, db: DbSession):
         .limit(100)
     ).all()
 
+    movements = db.scalars(
+        select(CIMovement)
+        .where(CIMovement.ci_id == ci_id)
+        .order_by(CIMovement.created_at.desc())
+        .limit(200)
+    ).all()
+
     # P2-3: прямая ссылка на узел в веб-интерфейсе Zabbix (витрина в карточке).
     # URL интеграции хранится в integration_setting['zabbix']['url'] и уже
     # нормализован до https:// (см. integrations/zabbix.py), без концевой «/».
@@ -433,6 +444,7 @@ def get_ci(ci_id: int, db: DbSession):
         software=software_items,
         alarms=[AlarmOut.model_validate(a) for a in alarms],
         history=[AuditOut.model_validate(h) for h in history],
+        movements=[MovementOut.model_validate(m) for m in movements],
         zabbix_web_url=zabbix_web_url,
     )
 
@@ -440,6 +452,26 @@ def get_ci(ci_id: int, db: DbSession):
 # ---------------------------------------------------------------------------
 # CRUD
 # ---------------------------------------------------------------------------
+def _sync_employee_link(db, ci: CI) -> None:
+    """Согласовать ``CI.employee_id`` с текстом ``managed_by`` (по ФИО).
+
+    Используется при ручном создании/правке КЕ: если ``managed_by`` совпадает
+    с ФИО сотрудника справочника — связь ставится, при расхождении — снимается.
+    """
+    name = (ci.managed_by or "").strip()
+    if ci.employee_id is not None:
+        emp = db.get(Employee, ci.employee_id)
+        if emp is not None and name and emp.full_name.strip().lower() == name.lower():
+            return  # связь актуальна
+        ci.employee_id = None
+    if name:
+        emp = db.scalar(
+            select(Employee).where(func.lower(Employee.full_name) == name.lower())
+        )
+        if emp is not None:
+            ci.employee_id = emp.id
+
+
 @router.post(
     "",
     response_model=CIOut,
@@ -454,6 +486,7 @@ def create_ci(payload: CICreate, db: DbSession, user: CurrentUser):
     _validate_attributes(db, payload.ci_type_id, payload.attributes)
 
     ci = CI(**payload.model_dump())
+    _sync_employee_link(db, ci)
     db.add(ci)
     db.flush()
     log_action(
@@ -485,6 +518,10 @@ def update_ci(ci_id: int, payload: CIUpdate, db: DbSession, user: CurrentUser):
 
     for key, value in data.items():
         setattr(ci, key, value)
+    # Согласовать связь со справочником сотрудников при ручной правке поля
+    # «Ответственный»: совпадение по ФИО — связать, расхождение — отвязать.
+    if "managed_by" in data:
+        _sync_employee_link(db, ci)
     # история изменений доступна только ДО flush
     log_model_changes(
         db, ci, action=AuditAction.UPDATE, username=user.username if user else None
@@ -512,6 +549,68 @@ def delete_ci(ci_id: int, db: DbSession, user: CurrentUser):
     )
     db.commit()
     return None
+
+
+# ---------------------------------------------------------------------------
+# Перемещение КЕ между сотрудниками + история (ТЗ: «Перемещение»)
+# ---------------------------------------------------------------------------
+@router.post(
+    "/{ci_id}/move",
+    response_model=MovementOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Переместить КЕ на другого сотрудника",
+)
+def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
+    ci = _get_ci(db, ci_id)
+    to_emp = db.get(Employee, payload.to_employee_id)
+    if to_emp is None:
+        raise HTTPException(422, "Сотрудник не найден")
+    if ci.employee_id == to_emp.id:
+        raise HTTPException(422, "КЕ уже закреплена за этим сотрудником")
+
+    from_emp = ci.employee
+    from_id = ci.employee_id
+    from_name = from_emp.full_name if from_emp else ci.managed_by
+
+    ci.employee_id = to_emp.id
+    ci.managed_by = to_emp.full_name
+    movement = CIMovement(
+        ci_id=ci.id,
+        from_employee_id=from_id,
+        to_employee_id=to_emp.id,
+        from_name=from_name,
+        to_name=to_emp.full_name,
+        moved_by=user.username if user else None,
+        comment=payload.comment,
+    )
+    db.add(movement)
+    db.flush()
+    log_action(
+        db, action=AuditAction.MAPPING, entity_type="ci", entity_id=ci.id,
+        username=user.username if user else None,
+        field_name="employee_id",
+        old_value=from_name, new_value=to_emp.full_name,
+    )
+    db.commit()
+    db.refresh(movement)
+    return MovementOut.model_validate(movement)
+
+
+@router.get(
+    "/{ci_id}/movements",
+    response_model=list[MovementOut],
+    summary="История перемещений КЕ",
+)
+def list_movements(ci_id: int, db: DbSession):
+    _get_ci(db, ci_id)
+    rows = db.scalars(
+        select(CIMovement)
+        .where(CIMovement.ci_id == ci_id)
+        .order_by(CIMovement.created_at.desc())
+        .limit(200)
+    ).all()
+    return [MovementOut.model_validate(m) for m in rows]
 
 
 # ---------------------------------------------------------------------------

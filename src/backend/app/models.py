@@ -150,6 +150,12 @@ class CI(Base):
     )
     # Для рабочих станций: привязка к сотруднику (managedBy из AD)
     managed_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    # Связь со справочником «Сотрудники» (ответственный/владелец КЕ).
+    # managed_by остаётся денормализованным отображаемым именем (для списков
+    # и обратной совместимости), синхронизируется из employee при перемещении.
+    employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -178,6 +184,7 @@ class CI(Base):
     assets: Mapped[list[ItAsset]] = relationship(
         secondary="it_asset_ci", back_populates="cis"
     )
+    employee: Mapped[Employee | None] = relationship(back_populates="cis")
 
 
 class Relationship(Base):
@@ -401,6 +408,83 @@ class ItAsset(Base):
     )
     zabbix_mappings: Mapped[list[ZabbixAssetMapping]] = relationship(
         back_populates="asset", cascade="all, delete-orphan"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Сотрудники (справочник; загружаются из AD, дополняются вручную)
+# ---------------------------------------------------------------------------
+class Employee(Base):
+    """Сотрудник — ответственный (владелец) конфигурационных единиц.
+
+    Наполняется синхронизацией с Active Directory (objectClass=user) и/или
+    вручную администратором. КЕ ссылается на сотрудника через ``CI.employee_id``.
+    """
+
+    __tablename__ = "employee"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # sAMAccountName (учётная запись AD); у ручных записей может отсутствовать
+    username: Mapped[str | None] = mapped_column(
+        String(128), unique=True, nullable=True, index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    email: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    position: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # ФИО/имя руководителя (из AD manager, разрешённое в displayName)
+    manager: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    # distinguishedName — стабильный ключ сопоставления при синхронизации
+    ad_dn: Mapped[str | None] = mapped_column(
+        String(512), unique=True, nullable=True, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # источник записи: ad | manual
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    cis: Mapped[list[CI]] = relationship(back_populates="employee")
+
+
+class CIMovement(Base):
+    """История перемещений КЕ между сотрудниками (ТЗ: перемещение с историей)."""
+
+    __tablename__ = "ci_movement"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ci_id: Mapped[int] = mapped_column(
+        ForeignKey("ci.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # От кого / кому; имена дублируются снимком (объект могут переименовать/удалить)
+    from_employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL"), nullable=True
+    )
+    to_employee_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employee.id", ondelete="SET NULL"), nullable=True
+    )
+    from_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    to_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    moved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+    ci: Mapped[CI] = relationship()
+    from_employee: Mapped[Employee | None] = relationship(
+        foreign_keys=[from_employee_id]
+    )
+    to_employee: Mapped[Employee | None] = relationship(
+        foreign_keys=[to_employee_id]
     )
 
 

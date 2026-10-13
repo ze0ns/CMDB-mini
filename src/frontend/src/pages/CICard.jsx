@@ -5,6 +5,7 @@ import {
   EditOutlined,
   ExportOutlined,
   PlusOutlined,
+  SwapOutlined,
 } from '@ant-design/icons';
 import {
   AutoComplete,
@@ -266,6 +267,107 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
 }
 
 // ---------------------------------------------------------------------------
+// Модалка: перемещение КЕ на другого сотрудника (с историей)
+// ---------------------------------------------------------------------------
+function MoveModal({ open, ci, onClose, onSaved }) {
+  const [form] = Form.useForm();
+  const [options, setOptions] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const searchEmployees = useCallback(
+    async (query) => {
+      setSearching(true);
+      try {
+        const params = new URLSearchParams({ page_size: '50', active_only: 'true' });
+        if (query) params.set('q', query);
+        const d = await api(`/api/employees?${params}`);
+        setOptions(
+          d.items
+            .filter((e) => e.id !== ci?.employee_id)
+            .map((e) => ({
+              value: e.id,
+              label: e.department ? `${e.full_name} — ${e.department}` : e.full_name,
+            })),
+        );
+      } catch {
+        setOptions([]);
+      } finally {
+        setSearching(false);
+      }
+    },
+    [ci?.employee_id],
+  );
+
+  useEffect(() => {
+    if (open) {
+      form.resetFields();
+      searchEmployees('');
+    }
+  }, [open, form, searchEmployees]);
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      await api(`/api/ci/${ci.id}/move`, {
+        method: 'POST',
+        body: {
+          to_employee_id: values.to_employee_id,
+          comment: values.comment || null,
+        },
+      });
+      message.success('КЕ перемещена');
+      onSaved();
+      onClose();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="Перемещение КЕ"
+      okText="Переместить"
+      cancelText="Отмена"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      width={520}
+      destroyOnClose
+    >
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item label="Текущий ответственный">
+          <Typography.Text>
+            {ci?.employee?.full_name || ci?.managed_by || '— не назначен'}
+          </Typography.Text>
+        </Form.Item>
+        <Form.Item
+          name="to_employee_id"
+          label="Новый сотрудник"
+          rules={[{ required: true, message: 'Выберите сотрудника' }]}
+        >
+          <Select
+            showSearch
+            filterOption={false}
+            onSearch={searchEmployees}
+            loading={searching}
+            options={options}
+            placeholder="Начните вводить ФИО…"
+            notFoundContent={searching ? 'Поиск…' : 'Ничего не найдено'}
+          />
+        </Form.Item>
+        <Form.Item name="comment" label="Комментарий (необязательно)">
+          <Input.TextArea rows={2} maxLength={1000} />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Карточка КЕ
 // ---------------------------------------------------------------------------
 export default function CICard() {
@@ -278,6 +380,7 @@ export default function CICard() {
   const [editOpen, setEditOpen] = useState(false);
   const [relOpen, setRelOpen] = useState(false);
   const [swOpen, setSwOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
 
   const load = useCallback(() => {
     api(`/api/ci/${id}`)
@@ -468,6 +571,19 @@ export default function CICard() {
     },
   ];
 
+  const movementColumns = [
+    {
+      title: 'Время',
+      dataIndex: 'created_at',
+      width: 160,
+      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss'),
+    },
+    { title: 'От кого', dataIndex: 'from_name', render: (v) => v || '— (не назначен)' },
+    { title: 'Кому', dataIndex: 'to_name', render: (v) => v || '—' },
+    { title: 'Кто выполнил', dataIndex: 'moved_by', width: 140, render: (v) => v || '—' },
+    { title: 'Комментарий', dataIndex: 'comment', render: (v) => v || '—' },
+  ];
+
   return (
     <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
       <PageHeader
@@ -523,6 +639,16 @@ export default function CICard() {
           >
             Скопировать ID
           </Button>
+          {canWrite && (
+            <Button
+              size="small"
+              icon={<SwapOutlined />}
+              onClick={() => setMoveOpen(true)}
+              title="Переместить КЕ на другого сотрудника"
+            >
+              Перемещение
+            </Button>
+          )}
           {ci.zabbix_web_url && (
             <Button
               size="small"
@@ -547,7 +673,15 @@ export default function CICard() {
             <Descriptions column={1} size="small">
               <Descriptions.Item label="ID">{ci.id}</Descriptions.Item>
               <Descriptions.Item label="Описание">{ci.description || '—'}</Descriptions.Item>
-              <Descriptions.Item label="Ответственный">{ci.managed_by || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Ответственный">
+                {ci.employee ? (
+                  <Link to={`/employees?q=${encodeURIComponent(ci.employee.full_name)}`}>
+                    {ci.employee.full_name}
+                  </Link>
+                ) : (
+                  ci.managed_by || '—'
+                )}
+              </Descriptions.Item>
               <Descriptions.Item label="Zabbix host ID">{ci.zabbix_host_id || '—'}</Descriptions.Item>
               <Descriptions.Item label="Создано">
                 {dayjs(ci.created_at).format('DD.MM.YYYY HH:mm')}
@@ -662,6 +796,19 @@ export default function CICard() {
             />
           </Card>
         </Col>
+
+        <Col xs={24}>
+          <Card title={`Перемещения (${(ci.movements || []).length})`}>
+            <Table
+              size="small"
+              rowKey="id"
+              columns={movementColumns}
+              dataSource={ci.movements || []}
+              pagination={{ pageSize: 10 }}
+              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Перемещений нет" /> }}
+            />
+          </Card>
+        </Col>
       </Row>
 
       <CIFormModal
@@ -673,6 +820,7 @@ export default function CICard() {
       />
       <RelModal open={relOpen} ci={ci} onClose={() => setRelOpen(false)} onSaved={load} />
       <InstallSwModal open={swOpen} ci={ci} onClose={() => setSwOpen(false)} onSaved={load} />
+      <MoveModal open={moveOpen} ci={ci} onClose={() => setMoveOpen(false)} onSaved={load} />
     </Space>
   );
 }

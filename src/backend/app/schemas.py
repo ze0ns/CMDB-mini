@@ -84,6 +84,79 @@ class CITypeDetail(CITypeOut):
 
 
 # ---------------------------------------------------------------------------
+# Сотрудники (справочник; AD + ручное ведение)
+# ---------------------------------------------------------------------------
+class EmployeeRef(ORMModel):
+    """Краткое представление сотрудника (в карточке КЕ)."""
+
+    id: int
+    full_name: str
+
+
+class EmployeeOut(ORMModel):
+    id: int
+    username: str | None
+    full_name: str
+    email: str | None
+    department: str | None
+    position: str | None
+    phone: str | None
+    manager: str | None
+    ad_dn: str | None
+    is_active: bool
+    source: str
+    created_at: datetime
+    updated_at: datetime
+    cis_count: int | None = None
+
+
+class EmployeeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=128)
+    full_name: str = Field(min_length=1, max_length=256)
+    email: str | None = Field(default=None, max_length=256)
+    department: str | None = Field(default=None, max_length=256)
+    position: str | None = Field(default=None, max_length=256)
+    phone: str | None = Field(default=None, max_length=64)
+    manager: str | None = Field(default=None, max_length=256)
+    is_active: bool = True
+
+
+class EmployeeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=128)
+    full_name: str | None = Field(default=None, min_length=1, max_length=256)
+    email: str | None = Field(default=None, max_length=256)
+    department: str | None = Field(default=None, max_length=256)
+    position: str | None = Field(default=None, max_length=256)
+    phone: str | None = Field(default=None, max_length=64)
+    manager: str | None = Field(default=None, max_length=256)
+    is_active: bool | None = None
+
+
+class CIMoveIn(BaseModel):
+    """Перемещение КЕ на другого сотрудника."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to_employee_id: int
+    comment: str | None = Field(default=None, max_length=1000)
+
+
+class MovementOut(ORMModel):
+    id: int
+    from_employee_id: int | None
+    to_employee_id: int | None
+    from_name: str | None
+    to_name: str | None
+    moved_by: str | None
+    comment: str | None
+    created_at: datetime
+
+
+# ---------------------------------------------------------------------------
 # CI
 # ---------------------------------------------------------------------------
 class CIRef(BaseModel):
@@ -120,6 +193,8 @@ class CIOut(ORMModel):
     attributes: dict
     zabbix_host_id: str | None
     managed_by: str | None
+    employee_id: int | None = None
+    employee: EmployeeRef | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -194,6 +269,7 @@ class CIDetail(CIOut):
     software: list[CISoftwareItem]
     alarms: list[AlarmOut]
     history: list[AuditOut]
+    movements: list[MovementOut] = []
     # P2-3: прямая ссылка на узел в веб-интерфейсе Zabbix
     # (заполняется только когда у КЕ есть zabbix_host_id и задан URL интеграции)
     zabbix_web_url: str | None = None

@@ -11,6 +11,7 @@ const CIList = lazy(() => import('./pages/CIList'));
 const CICard = lazy(() => import('./pages/CICard'));
 const Topology = lazy(() => import('./pages/Topology'));
 const ItAssets = lazy(() => import('./pages/ItAssets'));
+const Employees = lazy(() => import('./pages/Employees'));
 const Licenses = lazy(() => import('./pages/Licenses'));
 const Login = lazy(() => import('./pages/Login'));
 const Users = lazy(() => import('./pages/admin/Users'));
@@ -84,6 +85,7 @@ export default function App() {
               <Route path="/ci/:id" element={<CICard />} />
               <Route path="/topology" element={<Topology />} />
               <Route path="/it-assets" element={<ItAssets />} />
+              <Route path="/employees" element={<Employees />} />
               <Route path="/licenses" element={<Licenses />} />
               <Route
                 path="/admin/users"

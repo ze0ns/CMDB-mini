@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  ContactsOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   DownOutlined,
@@ -29,6 +30,7 @@ const MAIN_ITEMS = [
   { key: '/ci', icon: <DatabaseOutlined />, label: 'Реестр КЕ' },
   { key: '/topology', icon: <ApartmentOutlined />, label: 'Топология' },
   { key: '/it-assets', icon: <GoldOutlined />, label: 'ИТ-Активы' },
+  { key: '/employees', icon: <ContactsOutlined />, label: 'Сотрудники' },
   { key: '/licenses', icon: <TrademarkOutlined />, label: 'Лицензии и ПО' },
 ];
 

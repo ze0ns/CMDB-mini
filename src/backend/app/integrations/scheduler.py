@@ -49,7 +49,10 @@ def _job_ad() -> None:
     try:
         result = ad_sync.sync_workstations(db)
         if result["status"] != "skipped":
-            log.info("ad sync: %s", result)
+            log.info("ad workstations: %s", result)
+        eresult = ad_sync.sync_employees(db)
+        if eresult["status"] != "skipped":
+            log.info("ad employees: %s", eresult)
     except Exception:
         log.exception("ad sync failed")
     finally:
@@ -83,7 +86,11 @@ def _schedule_from_settings() -> None:
             if scheduler.get_job(job_id):
                 scheduler.remove_job(job_id)
 
-    if aset.get("enabled") and aset.get("server") and aset.get("base_dn"):
+    if (
+        aset.get("enabled")
+        and aset.get("server")
+        and (aset.get("base_dn") or aset.get("users_base_dn"))
+    ):
         scheduler.add_job(
             _job_ad,
             CronTrigger(hour=int(aset["sync_hour"]), minute=0),

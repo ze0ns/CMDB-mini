@@ -16,6 +16,7 @@ from app.models import (
     CI,
     CIStatus,
     CIType,
+    Employee,
     IntegrationSetting,
     Notification,
     SyncRun,
@@ -33,6 +34,10 @@ DEFAULT_AD_SETTINGS = {
     "sync_hour": 3,          # час ночного запуска (0–23)
     "stale_days": 90,        # ТЗ: pwdLastSet > 90 дней -> Архив
     "page_size": 500,
+    # Загрузка сотрудников (objectClass=user). Пустой users_base_dn ->
+    # используется base_dn; users_filter — доп. условие, напр. (department=ИТ).
+    "users_base_dn": "",
+    "users_filter": "",
 }
 
 
@@ -276,3 +281,151 @@ def sync_workstations(db, conn=None) -> dict:
         return {"status": "error", "message": str(exc)}
     return {"status": "success", "processed": processed,
             "created": created, "updated": updated}
+
+
+def _uac_disabled(value) -> bool:
+    """userAccountControl: бит 0x2 (ACCOUNTDISABLE) -> учётка отключена."""
+    try:
+        if isinstance(value, (list, tuple)):
+            value = value[0]
+        return bool(int(value) & 0x2)
+    except (TypeError, ValueError):
+        return False
+
+
+def sync_employees(db, conn=None) -> dict:
+    """Импорт сотрудников (objectClass=user) из AD -> справочник «Сотрудники».
+
+    Также связывает КЕ с сотрудниками по совпадению ``managed_by`` с ФИО/логином
+    (для КЕ, у которых связь ещё не проставлена).
+    """
+    settings = get_settings(db)
+    base = settings.get("users_base_dn") or settings.get("base_dn")
+    if not settings.get("server") or not base:
+        return {"status": "skipped",
+                "message": "AD не настроен (нет сервера или Base DN сотрудников)"}
+
+    run = _run_start(db, "ad_employees")
+    created = updated = processed = 0
+    seen_dns: set[str] = set()
+    try:
+        # отдельный advisory-lock от sync_workstations
+        db.execute(text("SELECT pg_advisory_xact_lock(7374302)"))
+        conn = conn or _connection_factory(settings)
+        from ldap3 import SUBTREE
+
+        extra = (settings.get("users_filter") or "").strip()
+        search_filter = f"(&(objectClass=user)(!(objectClass=computer)){extra})"
+
+        entries = list(conn.extend.standard.paged_search(
+            search_base=base,
+            search_filter=search_filter,
+            search_scope=SUBTREE,
+            attributes=[
+                "sAMAccountName", "displayName", "cn", "mail", "department",
+                "title", "telephoneNumber", "manager", "distinguishedName",
+                "userAccountControl",
+            ],
+            paged_size=int(settings["page_size"]),
+        ))
+
+        # существующие сотрудники одним запросом (по DN)
+        all_emps = db.scalars(select(Employee)).all()
+        by_dn = {e.ad_dn: e for e in all_emps if e.ad_dn}
+        by_username = {e.username: e for e in all_emps if e.username}
+
+        for entry in entries:
+            attrs = entry.get("attributes", {}) or {}
+            ad_dn = str(entry.get("dn") or attrs.get("distinguishedName") or "") or None
+            sam = attrs.get("sAMAccountName")
+            if isinstance(sam, (list, tuple)):
+                sam = sam[0] if sam else None
+            display = attrs.get("displayName") or attrs.get("cn")
+            if isinstance(display, (list, tuple)):
+                display = display[0] if display else None
+            full_name = str(display or sam or ad_dn or "").strip()
+            if not full_name:
+                continue
+            processed += 1
+            if ad_dn:
+                seen_dns.add(ad_dn)
+
+            def _s(key):
+                v = attrs.get(key)
+                if isinstance(v, (list, tuple)):
+                    v = v[0] if v else None
+                return str(v).strip() if v not in (None, "") else None
+
+            fields = {
+                "full_name": full_name,
+                "username": str(sam).strip() if sam else None,
+                "email": _s("mail"),
+                "department": _s("department"),
+                "position": _s("title"),
+                "phone": _s("telephoneNumber"),
+                "manager": _resolve_managed_by(conn, attrs.get("manager")),
+                "is_active": not _uac_disabled(attrs.get("userAccountControl")),
+                "source": "ad",
+            }
+
+            emp = by_dn.get(ad_dn) if ad_dn else None
+            if emp is None and fields["username"]:
+                emp = by_username.get(fields["username"])
+
+            if emp is None:
+                emp = Employee(ad_dn=ad_dn, **fields)
+                db.add(emp)
+                created += 1
+            else:
+                changed = False
+                if ad_dn and emp.ad_dn != ad_dn:
+                    emp.ad_dn = ad_dn
+                    changed = True
+                for k, v in fields.items():
+                    if getattr(emp, k) != v:
+                        setattr(emp, k, v)
+                        changed = True
+                if changed:
+                    updated += 1
+            db.flush()
+            if ad_dn:
+                by_dn[ad_dn] = emp
+            if emp.username:
+                by_username[emp.username] = emp
+
+        # не найденные в AD сотрудники (только ad-источник) -> неактивны
+        if processed > 0:
+            for emp in all_emps:
+                if emp.source == "ad" and emp.ad_dn and emp.ad_dn not in seen_dns:
+                    if emp.is_active:
+                        emp.is_active = False
+                        updated += 1
+
+        # Связывание КЕ с сотрудниками по managed_by (ФИО или логин)
+        name_index: dict[str, Employee] = {}
+        for emp in db.scalars(select(Employee)).all():
+            if emp.full_name:
+                name_index.setdefault(emp.full_name.strip().lower(), emp)
+            if emp.username:
+                name_index.setdefault(emp.username.strip().lower(), emp)
+        linked = 0
+        for ci in db.scalars(
+            select(CI).where(CI.employee_id.is_(None), CI.managed_by.is_not(None))
+        ).all():
+            key = (ci.managed_by or "").strip().lower()
+            emp = name_index.get(key)
+            if emp is not None:
+                ci.employee_id = emp.id
+                linked += 1
+
+        db.commit()
+        _run_finish(db, run, status="success", processed=processed,
+                    created=created, updated=updated,
+                    message=f"связано КЕ с сотрудниками: {linked}")
+    except Exception as exc:
+        db.rollback()
+        _run_finish(db, run, status="error", message=str(exc)[:2000],
+                    processed=processed, created=created, updated=updated)
+        return {"status": "error", "message": str(exc)}
+    return {"status": "success", "processed": processed,
+            "created": created, "updated": updated, "linked": linked}
