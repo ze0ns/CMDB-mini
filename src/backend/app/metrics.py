@@ -33,6 +33,47 @@ HTTP_LATENCY = Histogram(
     ["method", "path"],
 )
 
+# --- Ограничение кардинальности меток (находка C-3) ------------------------
+# Метки не должны содержать произвольные данные из запроса: иначе клиент
+# создаёт неограниченное число серий (рост памяти процесса и TSDB Prometheus).
+# Путь берём только из шаблона маршрута; для несовпавших путей — первый сегмент
+# из белого списка либо единый бакет. Метод — из белого списка, иначе OTHER.
+UNMATCHED_LABEL = "<unmatched>"
+OTHER_METHOD = "OTHER"
+
+_KNOWN_PREFIXES = frozenset(
+    {
+        "api",
+        "healthz",
+        "docs",
+        "redoc",
+        "openapi.json",
+        "metrics",
+        "ca.crt",
+        "favicon.ico",
+    }
+)
+_KNOWN_METHODS = frozenset(
+    {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"}
+)
+
+
+def path_label(request: Request) -> str:
+    """Метка пути без кардинальности: шаблон маршрута или фиксированный бакет."""
+    template = getattr(request.scope.get("route"), "path", None)
+    if template:
+        return template
+    # Маршрут не совпал (404): сегмент пути из белого списка, иначе общий бакет.
+    segment = request.url.path.strip("/").split("/", 1)[0].lower()
+    return f"/{segment}/*" if segment in _KNOWN_PREFIXES else UNMATCHED_LABEL
+
+
+def method_label(request: Request) -> str:
+    """Метка метода: известные HTTP-методы, всё остальное — OTHER."""
+    method = request.method.upper()
+    return method if method in _KNOWN_METHODS else OTHER_METHOD
+
+
 CI_TOTAL = Gauge("cmdb_ci_total", "Всего конфигурационных единиц")
 CI_BY_STATUS = Gauge(
     "cmdb_ci_status_total",
@@ -50,16 +91,14 @@ LICENSE_DEFICIT = Gauge(
 
 
 async def metrics_middleware(request: Request, call_next):
-    """Считает HTTP-метрики; маршрут берёт шаблонный (без id → нет кардинальности)."""
+    """Считает HTTP-метрики; метки — только из белого списка (C-3)."""
     started = time.perf_counter()
     response = await call_next(request)
-    route = request.scope.get("route")
-    path = getattr(route, "path", None) or request.url.path
-    if not path.startswith("/metrics"):
-        HTTP_REQUESTS.labels(request.method, path, response.status_code).inc()
-        HTTP_LATENCY.labels(request.method, path).observe(
-            time.perf_counter() - started
-        )
+    path = path_label(request)
+    if path != "/metrics":
+        method = method_label(request)
+        HTTP_REQUESTS.labels(method, path, response.status_code).inc()
+        HTTP_LATENCY.labels(method, path).observe(time.perf_counter() - started)
     return response
 
 

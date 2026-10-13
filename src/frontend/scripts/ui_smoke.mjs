@@ -304,11 +304,27 @@ console.log('OK: реестр КЕ — группировка по типу (с�
 doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await waitFor(() => text().includes('Всего:'), 'ungrouped CI list');
 
-// 6. карточка КЕ (первый столбец — ссылка на КЕ)
-const nameLink = [...doc.querySelectorAll('a')].find((a) => /^[\w-]+$/.test(a.textContent) && a.getAttribute('href')?.startsWith('/ci/'));
-if (!nameLink) throw new Error('ссылка на КЕ в реестре не найдена');
-nameLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await waitFor(() => text().includes('История изменений'), 'CI card');
+// 6. карточка КЕ (первый столбец — ссылка на КЕ).
+// Клик по <Link> в jsdom иногда теряется: список успевает перерисоваться, и
+// узел отсоединяется до всплытия события — тогда навигация не происходит
+// (симптом: timeout [CI card] url=/ci?...). Поэтому повторяем клик по свежей
+// ссылке, пока карточка не откроется; если URL уже /ci/<id> — просто ждём.
+let cardOpened = false;
+for (let attempt = 1; attempt <= 3 && !cardOpened; attempt += 1) {
+  if (!/^\/ci\/[^/]+/.test(window.location.pathname)) {
+    const nameLink = [...doc.querySelectorAll('a')].find(
+      (a) => /^[\w-]+$/.test(a.textContent) && a.getAttribute('href')?.startsWith('/ci/'),
+    );
+    if (!nameLink) throw new Error('ссылка на КЕ в реестре не найдена');
+    nameLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  }
+  try {
+    await waitFor(() => text().includes('История изменений'), 'CI card', 8000);
+    cardOpened = true;
+  } catch (e) {
+    if (attempt === 3) throw e;
+  }
+}
 for (const block of [
   'Основная информация',
   'Атрибуты',
