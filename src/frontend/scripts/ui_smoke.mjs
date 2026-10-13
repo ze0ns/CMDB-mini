@@ -375,6 +375,62 @@ if (!/Перемещения \(\d+\)/.test(text()))
   throw new Error('блок истории «Перемещения» не отрисован в карточке КЕ');
 console.log('OK: карточка КЕ — кнопка перемещения и история перемещений');
 
+// 6e. Акт приёма-передачи: реквизиты в модалке перемещения + печатная форма.
+// Контент antd Modal рендерится в портал на document.body — ищем по body.
+if (!VIEWER) {
+  const moveBtn = [...doc.querySelectorAll('button')].find(
+    (b) => b.textContent.trim() === 'Перемещение',
+  );
+  if (moveBtn) {
+    moveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Акт приёма-передачи'),
+      'act fields in move modal',
+    );
+    for (const label of [
+      'Номер акта',
+      'Дата акта',
+      'Основание',
+      'Состояние / комплектность',
+    ]) {
+      if (!doc.body.textContent.includes(label))
+        throw new Error(`поле акта «${label}» не отрисовано в модалке перемещения`);
+    }
+    const cancel = [...doc.querySelectorAll('.ant-modal button')].find(
+      (b) => b.textContent.trim() === 'Отмена',
+    );
+    cancel?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => {
+        const wrap = doc.querySelector('.ant-modal-wrap');
+        return !wrap || (wrap.getAttribute('style') || '').includes('none');
+      },
+      'move modal closed',
+    );
+    console.log('OK: карточка КЕ — форма акта приёма-передачи в модалке перемещения');
+
+    // печатная форма — если в истории уже есть перемещения (кнопка «Акт»)
+    const actBtn = [...doc.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Акт',
+    );
+    if (actBtn) {
+      actBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => text().includes('АКТ ПРИЁМА-ПЕРЕДАЧИ ОБОРУДОВАНИЯ'),
+        'movement act page',
+      );
+      if (!text().includes('Печать'))
+        throw new Error('кнопка «Печать» не отрисована на акте');
+      console.log('OK: акт приёма-передачи — печатная форма отрисована');
+      const backBtn = [...doc.querySelectorAll('button')].find(
+        (b) => b.textContent.trim() === 'К карточке КЕ',
+      );
+      backBtn?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(() => text().includes('История изменений'), 'back to CI card');
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Этап 6: CRUD-действия, топология, лицензии, админ-раздел
 // ---------------------------------------------------------------------------

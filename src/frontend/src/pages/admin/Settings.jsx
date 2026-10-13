@@ -442,6 +442,60 @@ function AuthCard() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Реквизиты организации (для печатного акта приёма-передачи)
+// ---------------------------------------------------------------------------
+function OrgCard() {
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    api('/api/admin/integrations/org')
+      .then((d) => form.setFieldsValue(d))
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [form]);
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      await api('/api/admin/integrations/org', { method: 'PUT', body: values });
+      message.success('Реквизиты организации сохранены');
+      setError(null);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card title="Организация (для актов)" loading={loading}>
+      {error && <Alert type="error" message={error} style={{ marginBottom: 16 }} />}
+      <Form form={form} layout="vertical" onFinish={onFinish}>
+        <Form.Item name="organization" label="Наименование организации">
+          <Input placeholder="ООО «Ромашка»" maxLength={256} />
+        </Form.Item>
+        <Form.Item name="city" label="Город">
+          <Input placeholder="Москва" maxLength={128} />
+        </Form.Item>
+        <Form.Item
+          name="basis"
+          label="Основание по умолчанию"
+          extra="Подставляется в акт при перемещении, если основание не указано вручную."
+        >
+          <Input placeholder="служебная записка" maxLength={2000} />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+          Сохранить
+        </Button>
+      </Form>
+    </Card>
+  );
+}
+
 export default function Settings() {
   useDocumentTitle('Настройки');
   return (
@@ -461,6 +515,7 @@ export default function Settings() {
         </Col>
         <Col xs={24} lg={12}>
           <AuthCard />
+          <OrgCard />
         </Col>
         <Col xs={24} lg={12}>
           <AdCard />

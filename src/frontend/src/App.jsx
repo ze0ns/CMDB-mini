@@ -12,6 +12,7 @@ const CICard = lazy(() => import('./pages/CICard'));
 const Topology = lazy(() => import('./pages/Topology'));
 const ItAssets = lazy(() => import('./pages/ItAssets'));
 const Employees = lazy(() => import('./pages/Employees'));
+const MovementAct = lazy(() => import('./pages/MovementAct'));
 const Licenses = lazy(() => import('./pages/Licenses'));
 const Login = lazy(() => import('./pages/Login'));
 const Users = lazy(() => import('./pages/admin/Users'));
@@ -128,6 +129,14 @@ export default function App() {
                 }
               />
             </Route>
+            <Route
+              path="/ci/:id/act/:movementId"
+              element={
+                <RequireAuth>
+                  <MovementAct />
+                </RequireAuth>
+              }
+            />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>

@@ -473,8 +473,16 @@ class CIMovement(Base):
     )
     from_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
     to_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    # Снимок должностей сторон на момент перемещения (для печати акта)
+    from_position: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    to_position: Mapped[str | None] = mapped_column(String(256), nullable=True)
     moved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Реквизиты акта приёма-передачи (необязательные; заполняются при перемещении)
+    act_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    act_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    condition: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )

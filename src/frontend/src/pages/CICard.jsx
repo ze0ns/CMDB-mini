@@ -5,6 +5,7 @@ import {
   EditOutlined,
   ExportOutlined,
   PlusOutlined,
+  PrinterOutlined,
   SwapOutlined,
 } from '@ant-design/icons';
 import {
@@ -12,7 +13,9 @@ import {
   Button,
   Card,
   Col,
+  DatePicker,
   Descriptions,
+  Divider,
   Empty,
   Form,
   Input,
@@ -274,6 +277,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
   const [options, setOptions] = useState([]);
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
+  const navigate = useNavigate();
 
   const searchEmployees = useCallback(
     async (query) => {
@@ -302,23 +306,36 @@ function MoveModal({ open, ci, onClose, onSaved }) {
   useEffect(() => {
     if (open) {
       form.resetFields();
+      form.setFieldsValue({ act_date: dayjs() });
       searchEmployees('');
+      // основание по умолчанию — из реквизитов организации
+      api('/api/admin/integrations/org')
+        .then((org) => {
+          if (org?.basis) form.setFieldsValue({ reason: org.basis });
+        })
+        .catch(() => {});
     }
   }, [open, form, searchEmployees]);
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
-      await api(`/api/ci/${ci.id}/move`, {
+      const movement = await api(`/api/ci/${ci.id}/move`, {
         method: 'POST',
         body: {
           to_employee_id: values.to_employee_id,
           comment: values.comment || null,
+          act_number: values.act_number || null,
+          act_date: values.act_date ? values.act_date.format('YYYY-MM-DD') : null,
+          reason: values.reason || null,
+          condition: values.condition || null,
         },
       });
       message.success('КЕ перемещена');
       onSaved();
       onClose();
+      // открываем печатную форму акта приёма-передачи по этому перемещению
+      navigate(`/ci/${ci.id}/act/${movement.id}`);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -335,7 +352,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
-      width={520}
+      width={560}
       destroyOnClose
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
@@ -359,7 +376,25 @@ function MoveModal({ open, ci, onClose, onSaved }) {
             notFoundContent={searching ? 'Поиск…' : 'Ничего не найдено'}
           />
         </Form.Item>
-        <Form.Item name="comment" label="Комментарий (необязательно)">
+
+        <Divider plain style={{ margin: '8px 0 16px' }}>
+          Акт приёма-передачи (необязательно)
+        </Divider>
+        <Space size="middle" style={{ display: 'flex' }}>
+          <Form.Item name="act_number" label="Номер акта" style={{ flex: 1 }}>
+            <Input maxLength={64} placeholder="напр. 42" />
+          </Form.Item>
+          <Form.Item name="act_date" label="Дата акта" style={{ flex: 1 }}>
+            <DatePicker style={{ width: '100%' }} format="DD.MM.YYYY" />
+          </Form.Item>
+        </Space>
+        <Form.Item name="reason" label="Основание">
+          <Input maxLength={2000} placeholder="служебная записка, заявка…" />
+        </Form.Item>
+        <Form.Item name="condition" label="Состояние / комплектность">
+          <Input maxLength={512} placeholder="рабочее, комплект полный" />
+        </Form.Item>
+        <Form.Item name="comment" label="Комментарий к перемещению">
           <Input.TextArea rows={2} maxLength={1000} />
         </Form.Item>
       </Form>
@@ -582,6 +617,20 @@ export default function CICard() {
     { title: 'Кому', dataIndex: 'to_name', render: (v) => v || '—' },
     { title: 'Кто выполнил', dataIndex: 'moved_by', width: 140, render: (v) => v || '—' },
     { title: 'Комментарий', dataIndex: 'comment', render: (v) => v || '—' },
+    {
+      title: 'Акт',
+      key: 'act',
+      width: 90,
+      render: (_, row) => (
+        <Button
+          size="small"
+          icon={<PrinterOutlined />}
+          onClick={() => navigate(`/ci/${ci.id}/act/${row.id}`)}
+        >
+          Акт
+        </Button>
+      ),
+    },
   ];
 
   return (

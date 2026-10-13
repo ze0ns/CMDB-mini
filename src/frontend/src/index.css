@@ -149,3 +149,148 @@ mark.search-hit {
   border: 1px solid #f0f0f0;
   border-radius: 8px;
 }
+
+/* --- Печатная форма акта приёма-передачи --- */
+.movement-act-wrap {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+}
+
+.movement-act-toolbar {
+  margin-bottom: 16px;
+}
+
+.movement-act {
+  background: #fff;
+  padding: 40px 48px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  color: #1f1f1f;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.movement-act .act-header {
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.movement-act .act-org {
+  font-size: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.movement-act .act-title {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  margin: 20px 0 6px;
+}
+
+.movement-act .act-subtitle {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+.movement-act .act-paragraph {
+  margin: 12px 0;
+}
+
+.movement-act .act-muted {
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.movement-act .act-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+  font-size: 13px;
+}
+
+.movement-act .act-table th,
+.movement-act .act-table td {
+  border: 1px solid #8c8c8c;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.movement-act .act-table th {
+  background: #fafafa;
+  font-weight: 600;
+}
+
+.movement-act .act-persons {
+  display: flex;
+  gap: 24px;
+  margin: 20px 0;
+}
+
+.movement-act .act-person {
+  flex: 1;
+}
+
+.movement-act .act-person-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.movement-act .act-person-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.movement-act .act-person-table td {
+  border: 1px solid #bfbfbf;
+  padding: 5px 8px;
+}
+
+.movement-act .act-person-table td:first-child {
+  width: 120px;
+  color: #595959;
+  background: #fafafa;
+}
+
+.movement-act .act-signatures {
+  margin-top: 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.movement-act-hint {
+  margin-top: 12px;
+  text-align: center;
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+
+  .movement-act-toolbar,
+  .movement-act-hint {
+    display: none !important;
+  }
+
+  .movement-act-wrap {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .movement-act {
+    border: none;
+    border-radius: 0;
+    padding: 0;
+  }
+
+  @page {
+    margin: 18mm 16mm;
+  }
+}

@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app.integrations import ad as ad_sync
+from app.integrations import org as org_sync
 from app.integrations import zabbix as zabbix_sync
 from app.models import (
     AuditAction,
@@ -73,6 +74,16 @@ class ADSettings(BaseModel):
     page_size: int = 500
     users_base_dn: str = ""
     users_filter: str = ""
+
+
+class OrgSettings(BaseModel):
+    """Реквизиты организации для печатных документов (акт приёма-передачи)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    organization: str = ""
+    city: str = ""
+    basis: str = ""
 
 
 class AuthSettingsIn(BaseModel):
@@ -343,6 +354,27 @@ def trigger_ad_sync(db: DbSession, user: CurrentUser):
 )
 def trigger_ad_employee_sync(db: DbSession, user: CurrentUser):
     return ad_sync.sync_employees(db)
+
+
+@router.get("/integrations/org", summary="Реквизиты организации (для печатных актов)")
+def get_org_settings(db: DbSession):
+    return org_sync.get_settings(db)
+
+
+@router.put(
+    "/integrations/org",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить реквизиты организации",
+)
+def put_org_settings(payload: OrgSettings, db: DbSession, user: CurrentUser):
+    value = org_sync.save_settings(db, payload.model_dump())
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="organization", new_value=value.get("organization"),
+    )
+    db.commit()
+    return value
 
 
 # ---------------------------------------------------------------------------

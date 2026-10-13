@@ -143,6 +143,11 @@ class CIMoveIn(BaseModel):
 
     to_employee_id: int
     comment: str | None = Field(default=None, max_length=1000)
+    # Реквизиты акта приёма-передачи (необязательные)
+    act_number: str | None = Field(default=None, max_length=64)
+    act_date: date | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+    condition: str | None = Field(default=None, max_length=512)
 
 
 class MovementOut(ORMModel):
@@ -151,9 +156,50 @@ class MovementOut(ORMModel):
     to_employee_id: int | None
     from_name: str | None
     to_name: str | None
+    from_position: str | None = None
+    to_position: str | None = None
     moved_by: str | None
     comment: str | None
+    act_number: str | None = None
+    act_date: date | None = None
+    reason: str | None = None
+    condition: str | None = None
     created_at: datetime
+
+
+class ActParticipant(BaseModel):
+    """Сторона акта приёма-передачи (сдал/принял)."""
+
+    full_name: str
+    position: str | None = None
+    department: str | None = None
+
+
+class ActCIItem(BaseModel):
+    """Строка таблицы оборудования в акте."""
+
+    name: str
+    type_name: str | None = None
+    inventory_number: str | None = None
+    serial_number: str | None = None
+    description: str | None = None
+    quantity: int = 1
+
+
+class MovementActOut(BaseModel):
+    """Данные печатной формы акта приёма-передачи оборудования."""
+
+    act_number: str | None = None
+    act_date: date | None = None
+    reason: str | None = None
+    condition: str | None = None
+    organization: str | None = None
+    city: str | None = None
+    from_person: ActParticipant | None = None
+    to_person: ActParticipant | None = None
+    moved_by: str | None = None
+    created_at: datetime
+    ci: ActCIItem
 
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.integrations import ad as ad_sync
-from app.models import CI, CIStatus, Employee, IntegrationSetting
+from app.models import AttributeDef, CI, CIStatus, Employee, IntegrationSetting
 
 from .fakes import FakeConn, fake_employee_entries
 
@@ -248,3 +248,156 @@ def test_sync_endpoint_admin_only(client, auth, db):
     assert client.post(
         "/api/admin/integrations/ad/sync-employees", headers=auth("engineer")
     ).status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Акт приёма-передачи и реквизиты организации
+# ---------------------------------------------------------------------------
+def test_org_settings_admin_only(client, auth):
+    r = client.put(
+        "/api/admin/integrations/org",
+        json={"organization": "ООО Тест", "city": "Москва", "basis": "служебная записка"},
+        headers=auth("admin"),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["organization"] == "ООО Тест"
+    # чтение доступно любой роли (нужно для печати акта)
+    got = client.get("/api/admin/integrations/org", headers=auth("viewer"))
+    assert got.status_code == 200
+    assert got.json()["city"] == "Москва"
+    # запись — только администратор
+    assert client.put(
+        "/api/admin/integrations/org", json={"city": "СПб"}, headers=auth("engineer")
+    ).status_code == 403
+
+
+def _mk_employee_full(client, auth, **fields) -> int:
+    r = client.post("/api/employees", json=fields, headers=auth("admin"))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_move_act_payload(client, auth, db, ci_type_id):
+    client.put(
+        "/api/admin/integrations/org",
+        json={"organization": "ООО Ромашка", "city": "Казань", "basis": "заявка №1"},
+        headers=auth("admin"),
+    )
+    # инвентарный номер — пользовательский атрибут (добавляем к типу «workstation»)
+    db.add(
+        AttributeDef(
+            ci_type_id=ci_type_id("workstation"),
+            key="inventory_no",
+            label="Инвентарный номер",
+            field_type="string",
+            sort_order=5,
+        )
+    )
+    db.commit()
+    from_emp = _mk_employee_full(
+        client, auth, full_name="Сидоров Сидор", position="Бухгалтер",
+        department="Бухгалтерия",
+    )
+    to_emp = _mk_employee_full(
+        client, auth, full_name="Петров Пётр", position="Инженер", department="ИТ"
+    )
+
+    # КЕ сразу закрепляем за «Сидоровым» (связь по ФИО) — будет стороной «Сдал»
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-ACT-1",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {"serial": "SN-42", "inventory_no": "INV-7"},
+            "managed_by": "Сидоров Сидор",
+        },
+        headers=auth("engineer"),
+    ).json()
+    assert ci["employee_id"] == from_emp
+
+    mv = client.post(
+        f"/api/ci/{ci['id']}/move",
+        json={
+            "to_employee_id": to_emp,
+            "act_number": "42",
+            "act_date": "2026-10-13",
+            "reason": "перевод сотрудника",
+            "condition": "рабочее, комплект полный",
+            "comment": "по заявке",
+        },
+        headers=auth("engineer"),
+    )
+    assert mv.status_code == 201, mv.text
+    movement = mv.json()
+    assert movement["act_number"] == "42"
+    assert movement["from_position"] == "Бухгалтер"
+    assert movement["to_position"] == "Инженер"
+
+    act = client.get(
+        f"/api/ci/{ci['id']}/movements/{movement['id']}/act", headers=auth("viewer")
+    )
+    assert act.status_code == 200, act.text
+    data = act.json()
+    assert data["organization"] == "ООО Ромашка"
+    assert data["city"] == "Казань"
+    assert data["act_number"] == "42"
+    assert data["act_date"] == "2026-10-13"
+    assert data["reason"] == "перевод сотрудника"
+    assert data["condition"] == "рабочее, комплект полный"
+    assert data["from_person"]["full_name"] == "Сидоров Сидор"
+    assert data["from_person"]["position"] == "Бухгалтер"
+    assert data["from_person"]["department"] == "Бухгалтерия"
+    assert data["to_person"]["full_name"] == "Петров Пётр"
+    assert data["to_person"]["position"] == "Инженер"
+    assert data["ci"]["name"] == "WS-ACT-1"
+    assert data["ci"]["type_name"] == "Рабочая станция"
+    assert data["ci"]["serial_number"] == "SN-42"
+    assert data["ci"]["inventory_number"] == "INV-7"
+
+
+def test_move_act_reason_defaults_to_org_basis(client, auth, ci_type_id):
+    client.put(
+        "/api/admin/integrations/org",
+        json={"basis": "служебная записка"},
+        headers=auth("admin"),
+    )
+    emp = _mk_employee_full(client, auth, full_name="Один Один")
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-ACT-2",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {},
+        },
+        headers=auth("engineer"),
+    ).json()
+    mv = client.post(
+        f"/api/ci/{ci['id']}/move",
+        json={"to_employee_id": emp},
+        headers=auth("engineer"),
+    ).json()
+    act = client.get(
+        f"/api/ci/{ci['id']}/movements/{mv['id']}/act", headers=auth("viewer")
+    ).json()
+    # основание не заполнено -> подставляется из реквизитов организации
+    assert act["reason"] == "служебная записка"
+    assert act["from_person"] is None  # КЕ не была ни за кем закреплена
+
+
+def test_move_act_not_found(client, auth, ci_type_id):
+    emp = _mk_employee_full(client, auth, full_name="Два Два")
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-ACT-3",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {},
+        },
+        headers=auth("engineer"),
+    ).json()
+    assert client.get(
+        f"/api/ci/{ci['id']}/movements/999999/act", headers=auth("viewer")
+    ).status_code == 404

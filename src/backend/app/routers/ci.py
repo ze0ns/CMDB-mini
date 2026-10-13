@@ -29,6 +29,8 @@ from app.schemas import (
     AttributeDefCreate,
     AttributeDefOut,
     AttributeDefUpdate,
+    ActCIItem,
+    ActParticipant,
     AuditOut,
     CICreate,
     CIDetail,
@@ -44,6 +46,7 @@ from app.schemas import (
     GraphEdge,
     GraphNode,
     GraphOut,
+    MovementActOut,
     MovementOut,
     Page,
     RelationshipCreate,
@@ -572,6 +575,7 @@ def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
     from_emp = ci.employee
     from_id = ci.employee_id
     from_name = from_emp.full_name if from_emp else ci.managed_by
+    from_position = from_emp.position if from_emp else None
 
     ci.employee_id = to_emp.id
     ci.managed_by = to_emp.full_name
@@ -581,8 +585,14 @@ def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
         to_employee_id=to_emp.id,
         from_name=from_name,
         to_name=to_emp.full_name,
+        from_position=from_position,
+        to_position=to_emp.position,
         moved_by=user.username if user else None,
         comment=payload.comment,
+        act_number=payload.act_number,
+        act_date=payload.act_date,
+        reason=payload.reason,
+        condition=payload.condition,
     )
     db.add(movement)
     db.flush()
@@ -611,6 +621,69 @@ def list_movements(ci_id: int, db: DbSession):
         .limit(200)
     ).all()
     return [MovementOut.model_validate(m) for m in rows]
+
+
+@router.get(
+    "/{ci_id}/movements/{movement_id}/act",
+    response_model=MovementActOut,
+    summary="Данные акта приёма-передачи по перемещению",
+)
+def movement_act(ci_id: int, movement_id: int, db: DbSession):
+    """Собрать данные печатной формы акта приёма-передачи оборудования.
+
+    Реквизиты организации берутся из настройки ``org``; стороны — снимок
+    из записи перемещения (ФИО/должность), дополненный отделом из справочника,
+    если сотрудник ещё существует.
+    """
+    from app.integrations import org as org_sync
+
+    ci = _get_ci(db, ci_id)
+    movement = db.get(CIMovement, movement_id)
+    if movement is None or movement.ci_id != ci_id:
+        raise HTTPException(404, "Перемещение не найдено")
+
+    def _participant(emp_id, fallback_name, fallback_position):
+        name = fallback_name
+        position = fallback_position
+        department = None
+        emp = db.get(Employee, emp_id) if emp_id else None
+        if emp is not None:
+            name = emp.full_name
+            position = emp.position
+            department = emp.department
+        if not name:
+            return None
+        return ActParticipant(full_name=name, position=position, department=department)
+
+    org = org_sync.get_settings(db)
+    ct = db.get(CIType, ci.ci_type_id)
+    attrs = ci.attributes or {}
+    inv_no = attrs.get("inventory_no") or attrs.get("inv_no") or ci.id
+    item = ActCIItem(
+        name=ci.name,
+        type_name=ct.name if ct else None,
+        inventory_number=str(inv_no),
+        serial_number=attrs.get("serial"),
+        description=ci.description,
+        quantity=1,
+    )
+    return MovementActOut(
+        act_number=movement.act_number,
+        act_date=movement.act_date,
+        reason=movement.reason or org.get("basis") or None,
+        condition=movement.condition,
+        organization=org.get("organization") or None,
+        city=org.get("city") or None,
+        from_person=_participant(
+            movement.from_employee_id, movement.from_name, movement.from_position
+        ),
+        to_person=_participant(
+            movement.to_employee_id, movement.to_name, movement.to_position
+        ),
+        moved_by=movement.moved_by,
+        created_at=movement.created_at,
+        ci=item,
+    )
 
 
 # ---------------------------------------------------------------------------
