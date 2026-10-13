@@ -337,15 +337,16 @@ export default function CICard() {
   const definedKeys = new Set(defs.map((d) => d.key));
   const extraAttrs = Object.keys(ci.attributes || {}).filter((k) => !definedKeys.has(k));
 
-  // Идентификатор для QR: у КЕ нет отдельного поля «инв. номер», поэтому берём
-  // подходящий атрибут (если задан), иначе — ID КЕ.
+  // Данные для QR: у КЕ нет отдельного поля «инвентарный номер», поэтому берём
+  // подходящий атрибут (если задан), иначе — ID КЕ; серийный номер — атрибут serial.
   const attrs = ci.attributes || {};
-  const invNo = attrs.inventory_no ?? attrs.inv_no ?? attrs.serial ?? ci.id;
+  const invNo = attrs.inventory_no ?? attrs.inv_no ?? ci.id;
   const qrItems = [
-    { label: 'Инв. номер', value: invNo },
+    { label: 'Инвентарный номер', value: invNo },
     { label: 'Имя', value: ci.name },
-    { label: 'Ответственный', value: ci.managed_by },
     { label: 'Описание', value: ci.description },
+    { label: 'Ответственный', value: ci.managed_by },
+    { label: 'Серийный номер', value: attrs.serial },
   ];
 
   const relColumns = [

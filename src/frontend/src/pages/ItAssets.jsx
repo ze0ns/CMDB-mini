@@ -288,10 +288,10 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           <Typography.Title level={5}>QR-код</Typography.Title>
           <IdentityQr
             items={[
-              { label: 'Инв. номер', value: detail.asset_code },
+              { label: 'Инвентарный номер', value: detail.asset_code },
               { label: 'Имя', value: detail.name },
-              { label: 'Ответственный', value: detail.owner },
               { label: 'Описание', value: detail.description },
+              { label: 'Ответственный', value: detail.owner },
             ]}
             file={`asset-${detail.id}.svg`}
           />
