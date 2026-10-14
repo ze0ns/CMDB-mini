@@ -67,6 +67,11 @@ jobs:
           cache-dependency-path: src/frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      # R1-5: стражи единого слоя (ESLint no-restricted-* контракты §11.2) —
+      # обход DataTable/lib/format/destroyOnHidden ломает сборку PR.
+      - run: npm run lint
+      # R1-1/R1-2: юнит-контракты api() (signal/timeout/422) и useAsyncList
+      - run: npm run test:unit
       # Блок 5 аудита: уязвимости только прод-зависимостей (0 найдено после
       # обновления react-router-dom v7; при регрессе job упадёт)
       - run: npm audit --omit=dev
