@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
@@ -26,6 +27,17 @@ export function AuthProvider({ children }) {
   );
   // результат ручного login/logout приоритетнее восстановленной сессии
   const [manualUser, setManualUser] = useState(undefined);
+
+  // R3-2: 401 из api() — мягкий разлогин без перезагрузки: тушим сессию,
+  // RequireAuth сам уведёт на /login с сохранением исходного пути (state.from).
+  useEffect(() => {
+    const onUnauthorized = () => {
+      clearToken();
+      setManualUser(null);
+    };
+    window.addEventListener('cmdb:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('cmdb:unauthorized', onUnauthorized);
+  }, []);
   const user = manualUser !== undefined ? manualUser : restored;
   // как и раньше: без токена восстановление не «грузит» (нет мигания Spin)
   const loading = restoring && Boolean(getToken());

@@ -1,5 +1,6 @@
 import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import {
+  App as AntdApp,
   Button,
   Card,
   Col,
@@ -12,7 +13,6 @@ import {
   Space,
   Switch,
   Typography,
-  message,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
@@ -45,6 +45,7 @@ function useSettingsLoader(url, form) {
 // Настройки Zabbix (ТЗ 4.3)
 // ---------------------------------------------------------------------------
 function ZabbixCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const { loading, error, loaded, retry } = useSettingsLoader(
@@ -118,6 +119,7 @@ function ZabbixCard() {
 // Сопоставление «узел сети Zabbix -> ИТ-Актив» (правила по имени узла)
 // ---------------------------------------------------------------------------
 function ZabbixMappingCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const { isAdmin } = useAuth();
   const [pattern, setPattern] = useState('');
   const [assetId, setAssetId] = useState(undefined);
@@ -260,6 +262,7 @@ function ZabbixMappingCard() {
 // Настройки Active Directory (ТЗ 4.4)
 // ---------------------------------------------------------------------------
 function AdCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const { loading, error, loaded, retry } = useSettingsLoader(
@@ -358,6 +361,7 @@ function AdCard() {
 // Настройки аутентификации (ТЗ 7.3)
 // ---------------------------------------------------------------------------
 function AuthCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const { loading, error, loaded, retry } = useSettingsLoader(
@@ -465,6 +469,7 @@ function AuthCard() {
 // Реквизиты организации (для печатного акта приёма-передачи)
 // ---------------------------------------------------------------------------
 function OrgCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const { loading, error, loaded, retry } = useSettingsLoader(

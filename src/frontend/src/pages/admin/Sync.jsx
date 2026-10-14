@@ -15,7 +15,7 @@ import {
   Tag,
   Typography,
   Upload,
-  message,
+  App as AntdApp,
 } from 'antd';
 import { useState } from 'react';
 import { api } from '../../api';
@@ -41,6 +41,7 @@ const IMPORT_KINDS = [
 ];
 
 export default function Sync() {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [running, setRunning] = useState(null);
   const [lastResult, setLastResult] = useState(null);
 

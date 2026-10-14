@@ -31,7 +31,7 @@ export default function Login() {
     <div className="login-wrap">
       <Card style={{ width: 380 }}>
         <Typography.Title level={3} style={{ textAlign: 'center', marginTop: 0 }}>
-          CMDB Portal
+          CMDB Портал
         </Typography.Title>
         <Typography.Paragraph type="secondary" style={{ textAlign: 'center' }}>
           Вход для ИТ-специалистов (корпоративный домен AD)

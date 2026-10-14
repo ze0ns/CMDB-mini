@@ -16,7 +16,7 @@ import {
   Switch,
   Tag,
   Typography,
-  message,
+  App as AntdApp,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -34,6 +34,7 @@ import { STATUS_META } from '../status';
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
 export default function Employees() {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const { isAdmin } = useAuth();
 
   // R1-3: URL — единственный источник состояния фильтров/страницы;
@@ -276,6 +277,7 @@ export default function Employees() {
 }
 
 function EmployeeModal({ open, employee, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 

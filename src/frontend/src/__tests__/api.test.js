@@ -43,7 +43,7 @@ describe('api(): ошибки', () => {
     expect(e.isValidation).toBe(false);
   });
 
-  it('401 снимает токен и редиректит только с redirectOn401', async () => {
+  it('401: без location.assign — soft-событие cmdb:unauthorized + снятие токена (R3-2)', async () => {
     setToken('t');
     const assign = vi.fn();
     Object.defineProperty(window, 'location', {
@@ -52,15 +52,24 @@ describe('api(): ошибки', () => {
       configurable: true,
     });
     vi.stubGlobal('fetch', async () => jsonResponse(401, { detail: 'нет' }));
+    let fired = 0;
+    const onEv = () => {
+      fired += 1;
+    };
+    window.addEventListener('cmdb:unauthorized', onEv);
     await expect(api('/api/x')).rejects.toMatchObject({ status: 401 });
+    window.removeEventListener('cmdb:unauthorized', onEv);
     expect(localStorage.getItem('cmdb_token')).toBeNull();
-    expect(assign).toHaveBeenCalledWith('/login');
+    expect(assign).not.toHaveBeenCalled(); // R3-2: никакой полной перезагрузки SPA
+    expect(fired).toBe(1); // RequireAuth сам уведёт на /login с state.from
 
-    // redirectOn401:false (напр. restore/login) — редиректа нет, токен на месте
+    // redirectOn401:false (напр. restore/login) — без события, токен на месте
     setToken('t2');
-    assign.mockClear();
+    fired = 0;
+    window.addEventListener('cmdb:unauthorized', onEv);
     await expect(api('/api/x', { redirectOn401: false })).rejects.toMatchObject({ status: 401 });
-    expect(assign).not.toHaveBeenCalled();
+    window.removeEventListener('cmdb:unauthorized', onEv);
+    expect(fired).toBe(0);
     expect(localStorage.getItem('cmdb_token')).toBe('t2');
   });
 });

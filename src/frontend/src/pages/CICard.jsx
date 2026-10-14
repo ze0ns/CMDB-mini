@@ -9,6 +9,7 @@ import {
   SwapOutlined,
 } from '@ant-design/icons';
 import {
+  App as AntdApp,
   AutoComplete,
   Button,
   Card,
@@ -27,7 +28,6 @@ import {
   Spin,
   Tag,
   Typography,
-  message,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
@@ -67,6 +67,7 @@ function fmtAttr(value) {
 // Модалка: создание связи (ТЗ 4.4 — ручное создание связей инженером)
 // ---------------------------------------------------------------------------
 function RelModal({ open, ci, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 
@@ -152,6 +153,7 @@ function RelModal({ open, ci, onClose, onSaved }) {
 // Модалка: установка ПО на КЕ (утилизация лицензий, ТЗ 4.5)
 // ---------------------------------------------------------------------------
 function InstallSwModal({ open, ci, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [licenses, setLicenses] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -258,6 +260,7 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
 // Модалка: перемещение КЕ на другого сотрудника (с историей)
 // ---------------------------------------------------------------------------
 function MoveModal({ open, ci, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
@@ -367,6 +370,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
 // Карточка КЕ
 // ---------------------------------------------------------------------------
 export default function CICard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const { id } = useParams();
   const navigate = useNavigate();
   const { canWrite, isAdmin } = useAuth();

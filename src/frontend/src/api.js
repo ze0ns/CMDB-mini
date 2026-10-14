@@ -55,9 +55,10 @@ export async function api(
 
   if (res.status === 401 && redirectOn401) {
     clearToken();
-    if (!window.location.pathname.startsWith('/login')) {
-      window.location.assign('/login');
-    }
+    // R3-2: вместо location.assign (полная перезагрузка SPA с потерей пути)
+    // — мягкое событие: AuthProvider гасит сессию, RequireAuth уходит на
+    // /login с state.from, после логина возвращает на исходный роут.
+    window.dispatchEvent(new Event('cmdb:unauthorized'));
     throw new ApiError(401, 'Требуется вход в систему');
   }
 

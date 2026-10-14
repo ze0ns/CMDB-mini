@@ -1,5 +1,5 @@
 import { DownloadOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Input, Select, Space, Switch, Tag, message } from 'antd';
+import { App as AntdApp, Button, Input, Select, Space, Switch, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
@@ -21,6 +21,7 @@ const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 const GROUP_PAGE = 50; // R2-5: строк на группу при серверной группировке
 
 export default function CIList() {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const navigate = useNavigate();
   const { canWrite } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
@@ -134,7 +135,8 @@ export default function CIList() {
         setLoadingGroup(null);
       }
     },
-    [data, q, status],
+    // message — стейбллен within App-контекста, но правило требует в deps
+    [data, q, status, message],
   );
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;

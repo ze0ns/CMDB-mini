@@ -17,12 +17,16 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { Avatar, Button, Dropdown, Layout, Menu, Space, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { ROLE_COLORS, ROLE_LABELS } from '../status';
 import AsyncBoundary from './AsyncBoundary';
-import GlobalSearch from './GlobalSearch';
+
+// R3-5: тяжёлый оверлей поиска (Modal + списки) — ленивым чанком:
+// на /login и при обычном серфинге его код не грузится, пока не нажмут
+// «Поиск»/Ctrl+K.
+const GlobalSearch = lazy(() => import('./GlobalSearch'));
 
 const { Sider, Header, Content } = Layout;
 
@@ -78,7 +82,7 @@ export default function AppLayout() {
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Sider breakpoint="lg" collapsedWidth={64}>
-        <div className="logo">CMDB Portal</div>
+        <div className="logo">CMDB Портал</div>
         <Menu
           theme="dark"
           mode="inline"
@@ -141,11 +145,13 @@ export default function AppLayout() {
           </AsyncBoundary>
         </Content>
       </Layout>
-      <GlobalSearch
-        open={searchOpen}
-        onOpen={() => setSearchOpen(true)}
-        onClose={() => setSearchOpen(false)}
-      />
+      <Suspense fallback={null}>
+        <GlobalSearch
+          open={searchOpen}
+          onOpen={() => setSearchOpen(true)}
+          onClose={() => setSearchOpen(false)}
+        />
+      </Suspense>
     </Layout>
   );
 }

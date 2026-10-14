@@ -1,8 +1,12 @@
-import { Skeleton, Spin } from 'antd';
+import { App as AntdApp, Skeleton, Spin } from 'antd';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
-import AppLayout from './components/AppLayout';
+import AsyncBoundary from './components/AsyncBoundary';
+
+// R3-5: обёртка-макет (Layout/Menu/Dropdown + ленивый GlobalSearch) тоже
+// асинхронная — страница /login не тянет её код и antd-зависимости шапки.
+const AppLayout = lazy(() => import('./components/AppLayout'));
 
 // Route-level code-splitting (P1-1): каждая страница грузится отдельным
 // чанком по требованию. AppLayout/Login остаются в основном бандле.
@@ -54,25 +58,35 @@ function PageSkeleton() {
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <Spinner />;
-  if (!user) return <Navigate to="/login" replace />;
+  // R3-2: помним, откуда вытеснили, — логин вернёт на исходный диплинк
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   return children;
 }
 
 // Админ-раздел (ТЗ 5: Администратор — полный доступ к конфигурации портала)
 function AdminRoute({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <Spinner />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (user.role !== 'admin') return <Navigate to="/" replace />;
   return children;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Suspense fallback={<PageSkeleton />}>
+    // R3-3: boundary НАД роутером — краш любой страницы, включая /login и
+    // печать акта (/ci/:id/act/...), даёт экран восстановления, а не белый лист.
+    // Внутренний AsyncBoundary в AppLayout остаётся: он сбрасывает ошибку
+    // при смене маршрута (resetKey=pathname), внешний — страховка всего дерева.
+    // R3-4: AntdApp — контекст message (App.useApp()) для всего дерева
+    <AntdApp>
+      <AsyncBoundary>
+        <AuthProvider>
+        <BrowserRouter>
+          <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route
@@ -141,8 +155,10 @@ export default function App() {
             />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </Suspense>
-      </BrowserRouter>
-    </AuthProvider>
+          </Suspense>
+        </BrowserRouter>
+        </AuthProvider>
+      </AsyncBoundary>
+    </AntdApp>
   );
 }

@@ -1,5 +1,6 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import {
+  App as AntdApp,
   Alert,
   Button,
   Card,
@@ -15,7 +16,6 @@ import {
   Tag,
   Tooltip,
   Typography,
-  message,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
@@ -37,6 +37,7 @@ const TYPE_TAG = { system: 'purple', application: 'blue' };
 // Модалка лицензии
 // ---------------------------------------------------------------------------
 function LicenseModal({ open, lic, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 
@@ -158,6 +159,7 @@ function LicenseModal({ open, lic, onClose, onSaved }) {
 // Модалка ПО
 // ---------------------------------------------------------------------------
 function SoftwareModal({ open, sw, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 
@@ -232,6 +234,7 @@ function SoftwareModal({ open, sw, onClose, onSaved }) {
 // Страница «Лицензии и ПО» (ТЗ 4.5 / 6.5)
 // ---------------------------------------------------------------------------
 export default function Licenses() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const { canWrite, isAdmin } = useAuth();
   const [query, setQuery] = useQueryState({
     tab: 'licenses',

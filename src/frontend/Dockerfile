@@ -7,6 +7,8 @@ COPY package.json package-lock.json ./
 # Блок 4 аудита: npm ci — детерминированная установка по lock-файлу
 RUN npm ci
 COPY index.html vite.config.js ./
+# R3-6: public/ — favicon и прочая статика вне src/
+COPY public ./public
 COPY src ./src
 RUN npm run build
 

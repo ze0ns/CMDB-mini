@@ -1,5 +1,6 @@
 import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import {
+  App as AntdApp,
   Button,
   Card,
   DatePicker,
@@ -15,7 +16,6 @@ import {
   Switch,
   Tag,
   Typography,
-  message,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -50,6 +50,7 @@ const STATUS_COLORS = Object.fromEntries(
 // Модалка создания/редактирования
 // ---------------------------------------------------------------------------
 function AssetModal({ open, asset, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 
@@ -184,6 +185,7 @@ function AttachSelect({ url, label, excludeValues, placeholder, onAdd, canWrite 
 }
 
 function AssetsDrawer({ assetId, onClose, canWrite }) {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   // R1-2: abort+seq-guard при смене assetId. R2-2: списки cis/software
   // (по 200 строк) больше не тянем — пикеры ищут на сервере.
   const { data: view, loading, reload: load } = useAsyncList(
@@ -406,6 +408,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
 // Страница реестра ИТ-активов
 // ---------------------------------------------------------------------------
 export default function ItAssets() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const { canWrite, isAdmin } = useAuth();
 
   const [query, setQuery] = useQueryState({
@@ -519,7 +522,7 @@ export default function ItAssets() {
         setLoadingGroup(null);
       }
     },
-    [q, status],
+    [q, status, message],
   );
 
   // R2-5: стабильные колбэки группировки
@@ -535,7 +538,7 @@ export default function ItAssets() {
     if (data?.truncated) {
       message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
     }
-  }, [data]);
+  }, [data, message]);
 
   const remove = async (id) => {
     try {

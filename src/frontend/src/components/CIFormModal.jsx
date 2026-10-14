@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Form, Input, InputNumber, Modal, Select, Switch, message } from 'antd';
+import { App as AntdApp, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import { api } from '../api';
 import { STATUS_META } from '../status';
 
 // Форма КЕ: создание и редактирование (ТЗ 4.1/6.3).
 // Атрибуты рендерятся динамически по конструктору атрибутов выбранного типа.
 export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [typeId, setTypeId] = useState(null);

@@ -1,5 +1,5 @@
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Space, Tooltip, Typography, message } from 'antd';
+import { App as AntdApp, Button, Space, Tooltip, Typography } from 'antd';
 import { fmtStamp } from '../lib/format';
 import { useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -33,6 +33,7 @@ function saveSvg(node, filename) {
  *   file   — имя файла при скачивании (по умолчанию qr.svg).
  */
 export default function IdentityQr({ items = [], size = 180, file = 'qr.svg' }) {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [stamp, setStamp] = useState(() => fmtStamp(new Date()));
   const svgRef = useRef(null);
 

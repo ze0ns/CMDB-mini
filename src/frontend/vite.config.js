@@ -7,10 +7,25 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   build: {
-    // P1-2 (вариант без ручного дробления): чанки по динамическим импортам
-    // маршрутов формирует сам Rollup — это исключает циклические ссылки между
-    // чанками, которые ломают инициализацию при ручном manualChunks.
-    chunkSizeWarningLimit: 800,
+    // P1-2: чанки маршрутов формирует сам Rollup (без ручного дробления —
+    // оно ломало инициализацию циклами). R3-5 добавил ОДИН ручной boundary:
+    // react/роутер в стабильный vendor-чанк (не меняется между деплоями →
+    // годовой immutable-кэш, см. nginx R3-1).
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (
+            /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/.test(id)
+          )
+            return 'vendor-react';
+          return undefined; // остальное — за Rollup (antd сам разойдётся по чанкам)
+        },
+      },
+    },
+    // R3-5: «честный» лимит — дефолтные 500 КБ, завышать нечем: входной
+    // чанк после разделения меньше, а vendor-чанки превышают осознанно.
+    chunkSizeWarningLimit: 500,
   },
   server: {
     host: '0.0.0.0',

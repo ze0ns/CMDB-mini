@@ -45,6 +45,12 @@ export default [
         {
           paths: [
             { name: 'antd', importNames: ['Table'], message: TABLE_MSG },
+            // R3-4: статический message не наследует тему/контекст — только App.useApp()
+            {
+              name: 'antd',
+              importNames: ['message'],
+              message: 'Используйте const { message } = App.useApp() (antd <App> из R3-4) — статические message.* не знают про тему и контейнер.',
+            },
           ],
         },
       ],

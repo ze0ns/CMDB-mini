@@ -180,7 +180,7 @@ const entry = await loadModule(chunkId(entryPath));
 await entry.evaluate();
 
 // 1. страница логина
-await waitFor(() => text().includes('CMDB Portal') && text().includes('Войти'), 'login page');
+await waitFor(() => text().includes('CMDB') && text().includes('Войти'), 'login page');
 console.log('OK: страница логина отрисована');
 
 // 2. логин admin/cmdb-dev-pass через реальный API (env UI_USER / UI_PASS)
@@ -976,6 +976,37 @@ console.log('OK: синхронизация — ручные запуски, и�
 goto('/admin/audit');
 await waitFor(() => text().includes('Старое → новое'), 'admin audit');
 console.log('OK: журнал аудита — фильтры и таблица отрисованы');
+
+// 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
+//     логин возвращает на исходный диплингк (state.from)
+goto('/licenses');
+// дожидаемся РЕАЛЬНОГО монтирования страницы (title ставит только смонтированный
+// компонент; текст «Лицензии» есть и в меню — на него полагаться нельзя)
+await waitFor(
+  () => doc.title.includes('Лицензии и ПО') && text().includes('Добавить лицензию'),
+  'licenses до истечения сессии',
+);
+window.dispatchEvent(new window.Event('cmdb:unauthorized'));
+await waitFor(
+  () => window.location.pathname === '/login' && doc.querySelector('input[autocomplete="username"]'),
+  'R3-2: мягкий выход на /login',
+);
+if (doc.title.includes('Лицензии'))
+  throw new Error('после истечения сессии карточка всё ещё смонтирована');
+const againUser = doc.querySelector('input[autocomplete="username"]');
+const againPass = doc.querySelector('input[type="password"]');
+setInput(againUser, process.env.UI_USER || 'admin');
+setInput(againPass, process.env.UI_PASS || 'cmdb-dev-pass');
+againUser.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+await waitFor(
+  () => window.location.pathname === '/licenses' && text().includes('Лицензии'),
+  'R3-2: возврат на /licenses после логина',
+);
+console.log('OK: R3-2 — истёкшая сессия: мягкий логин + возврат на исходный маршрут');
+
+// 15. R3-6: русские заголовок вкладки и бренд
+await waitFor(() => doc.title.includes('Лицензии и ПО') && doc.title.includes('CMDB Портал'), 'R3-6: русская вкладка');
+console.log(`OK: R3-6 — заголовок вкладки: ${doc.title}`);
 }
 
 // итог: ни одной ошибки рантайма (кроме шумного «not implemented» jsdom)

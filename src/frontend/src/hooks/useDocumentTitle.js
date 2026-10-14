@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-const BASE = 'CMDB Portal';
+const BASE = 'CMDB Портал'; // R3-6: русская база заголовка
 
 // Заголовок вкладки браузера для текущей страницы.
 export default function useDocumentTitle(title) {

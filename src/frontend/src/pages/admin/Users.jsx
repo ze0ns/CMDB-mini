@@ -8,7 +8,7 @@ import {
   Space,
   Switch,
   Tag,
-  message,
+  App as AntdApp,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
@@ -123,6 +123,7 @@ export default function Users() {
 }
 
 function UserModal({ open, user, onClose, onSaved, onError }) {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 

@@ -9,7 +9,7 @@ import {
   Space,
   Switch,
   Tag,
-  message,
+  App as AntdApp,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
@@ -29,6 +29,7 @@ const FIELD_TYPES = [
 ];
 
 export default function CITypes() {
+  const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [typeModal, setTypeModal] = useState({ open: false, type: null });
   const [attrModal, setAttrModal] = useState({
     open: false,
