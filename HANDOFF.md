@@ -11,6 +11,77 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R1 — «Единый слой + принуждение» — ВЫПОЛНЕН
+
+**Goal.** Этап R1 (R1‑1…R1‑8) из `UI_IMPROVEMENT_PLAN.md` §12: все загрузки страниц
+переведены на `useAsyncList`, URL‑состояние — на `useQueryState`, таблицы — на
+`DataTable`, добавлены стражи (ESLint + негативный smoke + юниты).
+
+**Что сделано (по задачам):**
+- **R1‑1** `api.js`: `signal`/`timeout=20000` (AbortController, таймаут → `ApiError(0)`,
+  внешняя отмена пробрасывается AbortError), `ApiError.isValidation`, 422‑массив pydantic →
+  русское «Некорректные данные (поля: …)» (поле = последний строковый сегмент `loc`).
+  `apiAll` принимает `signal`. **Юниты:** `src/__tests__/api.test.js` (5 тестов).
+- **R1‑2** `hooks/useAsyncList.js` (реализован предыдущим потоком) + перевод ВСЕХ
+  загрузчиков: CIList, ItAssets (реестр+drawer), Licenses (софт/лицензии/алерты),
+  Employees (список+типы+drawer), MovementJournal, Dashboard, Topology, CICard (карточка+
+  типы+модалки RelModal/InstallSwModal/MoveModal — через новый `hooks/useTypeaheadSearch.js`:
+  abort предыдущего + отбрасывание устаревших ответов), MovementAct, admin/{Users,Audit,Sync,Settings},
+  GlobalSearch (3 параллельных источника одним fetcher'ом), `auth.jsx` (restore сессии).
+  Самописные `cancelled` (CIList/Employees/Journal/Settings-loader) удалены.
+  **Юниты:** `src/__tests__/useAsyncList.test.jsx` — в т.ч. приёмка «быстрый A→B: показан B»
+  и «unmount не пишет setState».
+- **R1‑3** `useQueryState` расширен (§11.1): boolean (`?flag=1`) и CSV‑массивы
+  (`?types=a,b`); хенд‑ролл `updateParams` удалён из Employees/MovementJournal/CIList/
+  Topology. Drawer/модалка сотрудников — в URL (`?emp_id=`, `?edit_id=`, `?new=1`);
+  топология — `types`/`status` массивами.
+- **R1‑4** `import { Table } from 'antd'` — только в `DataTable.jsx` (проверено grep'ом):
+  переведены MovementJournal, Employees (+drawer), Licenses (обе вкладки), Dashboard (3
+  таблицы), CICard (5 таблиц), Sync, Users (пагинация 50), CITypes (типы+вложенные
+  атрибуты), Settings (правила Zabbix), ItAssets (2 вложенные в drawer), GroupedTable.
+  `DataTable`: `pagination=false` явный, `emptyText` как prop.
+- **R1‑5** `eslint.config.js` + devDeps (eslint 9, @eslint/js, globals, eslint‑plugin‑react,
+  react‑hooks, vitest, react‑test‑renderer, jsdom): `no-restricted-imports` (antd Table),
+  `no-restricted-syntax` (`.format(`/`.toISOString(` вне `lib/format.js`; `destroyOnClose`),
+  `react-hooks/rules-of-hooks`=error, `exhaustive-deps`=warn. Скрипты `npm run lint`,
+  `npm run test:unit`. **CI:** шаги добавлены в `.github/workflows/ci.yml` — отдельным
+  коммитом (токен без `workflow` scope не пускает его в push; см. предупреждение ниже).
+  Все `.format(`‑нарушения из страниц вынесены в `lib/format.js` (`fmtTime`/`fmtStamp`/
+  `toISODateTime`, `fmtDateTimeSec`).
+- **R1‑6** `ui_smoke.mjs`: инжектор `smokeFails` (window.fetch‑обёртка отвечает 500 по
+  пути) + лог API‑запросов `smokeReqs`; новые шаги (admin): контракт «Всего:» во всех 8
+  реестрах, негативный путь (500 → ErrorState «Повторить» → восстановление), D2‑страж
+  (ISO round‑trip + мусорная дата не уходит на сервер), D5‑страж (software_id в запросе
+  и в URL), восстановление URL‑состояния после возвращения, D1‑страж live (временные
+  software+license, инженер PATCH `***`, проверка admin‑GET, очистка в finally); viewer:
+  D4‑страж (нет кнопок записи в ИТ‑Активах/лицензиях). Монтирование страниц ждётся по
+  `document.title` + `.ant-pagination-total-text` (после DataTable «Всего:» есть и в
+  карточке — прежний маркер стал неоднозначным).
+- **R1‑7/R1‑8** CITypes: модалки на `form.submit()+onFinish` (0 unhandled rejection при
+  невалидной форме), `preserve={false}` на `__options` + `options=null` для не‑select,
+  мёртвый `stopPropagation` удалён.
+
+**Побочные исправления по ходу:** `EmployeeDrawer` падал с drawer'ом в закрытом состоянии
+(`employee.id` на null) — fetcher теперь guard'ит; Dashboard «Обновлено в» пишется одним
+апдейтом с данными (убрана гонка second-effect, ловившая smoke); `useSettingsLoader` —
+поверх useAsyncList, интерфейс (loaded/retry, D3‑гейт PUT) сохранён.
+
+**Проверено:** `npx vite build` зелёная (входной чанк 747.84 КБ / 245.53 КБ gzip);
+`npm run lint` — 0; `npm run test:unit` — **9 passed**; `make test` (docker) — exit 0
+(212‑й бэкенд‑прогон зелёный, бэкенд не менялся); `ui_smoke` admin + `UI_VIEWER=1` —
+**ALL PASSED** (включая новые стражи). Фронт задеплоен (docker rebuild). `history.back()`
+в jsdom — no‑op, поэтому post‑back шаг проверяет повторное монтирование по тому же URL
+(тот же контракт «состояние из URL»).
+
+**НЕ пушить молча:** коммит правки `.github/workflows/ci.yml` требует PAT со `workflow`
+scope (см. урок в более ранних секциях). Коды R1 пушится без него.
+
+**Далее:** R2 «Масштаб 5000 КЕ» (SearchSelect, стриминговый CSV, серверные sort/q,
+лимиты графа, часовые пояса дат лицензий R2‑7 — сейчас транспорт через `toISODateTime`
+со старой семиантикой полуночи UTC).
+
+---
+
 ## Session Handoff — 2026‑10‑14: повторный аудит (C‑1…C‑4) — **ЗАКОММИЧЕНО (`95876ef`)**
 
 > **Точка входа для нового агента.** Находки C‑1/C‑2/C‑3b/C‑4 закоммичены (`95876ef`,

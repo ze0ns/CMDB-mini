@@ -697,6 +697,21 @@ flowchart TB
 
 ### Этап R1 — «Единый слой + принуждение» (≈1–2 дня)
 
+> **Статус: выполнен (2026‑10‑14).** Все 8 задач. `npm run test:unit` — 9 passed
+> (`api.test.js`: signal/timeout/422‑русский/401; `useAsyncList.test.jsx`: «быстрый
+> A→B показан B», abort при смене deps/unmount, error+reload, AbortError‑не‑ошибка);
+> `npm run lint` — 0 (стражи ниже); `make test` зелёный; `ui_smoke` admin + viewer —
+> ALL PASSED с новыми шагами: контракт «Всего:» в 8 реестрах, негативный 500→retry,
+> D2‑страж (ISO round‑trip), D5‑страж (software_id в запросе и URL), post‑back
+> восстановление URL‑состояния, D1‑страж live на временных данных (PATCH инженером
+> `***` → ключ цел), D4‑страж viewer. Уточнения: typeahead'ы CICard/RelModal/MoveModal
+> прикрыты новым `hooks/useTypeaheadSearch.js` (R2‑3 лишь заменит их на SearchSelect);
+> `history.back()` в jsdom no‑op — post‑back шаг перемонтирует по тому же URL;
+> `.format(`/`toISOString(` вне `lib/format.js` сведены к 0 (fmtTime/fmtStamp/
+> fmtDateTimeSec/toISODateTime); Dashboard «Обновлено в» пишется одним апдейтом с
+> данными; EmployeeDrawer/InstallSwModal грузятся только при open (guard в fetcher).
+> CI‑шаги lint/test:unit — в отдельном workflow‑коммите (PAT без `workflow` scope).
+
 | ID | Задача | Файлы | Приёмка |
 |---|---|---|---|
 | R1‑1 | `api()` c `signal`/`timeout`; `ApiError.isValidation` | `api.js:15-56` | юнит: abort предыдущего запроса при новом; 422 несёт русское сообщение |
