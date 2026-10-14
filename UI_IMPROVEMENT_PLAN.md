@@ -787,6 +787,30 @@ flowchart TB
 
 ### Этап R4 — «a11y, тема, формы, мобильность» (перенос старого P3 + новые находки, ≈2–3 дня)
 
+> **Статус: выполнен (2026‑10‑14).** Все 8 задач (= старый P3 + U13 + A‑находки).
+> `utils/a11y.js::activatable` — строки CIList/ItAssets/Employees, заголовки
+> групп (role=button+aria-expanded, Enter), узел топологии (data.onOpen→Enter),
+> триггер меню пользователя — `<Button>` (раньше выход был недостижим с
+> клавиатуры); GlobalSearch — listbox/option/aria-activedescendant + счётчик
+> `aria-live`. Иконки-кнопки и Switch — все с доступными именами; smoke-страж
+> `assertNamedButtons` (0 безымянников на 7 экранах). `index.css` — CSS-токены
+> `:root`/`[data-theme=dark]` вместо hex; тема — `ConfigProvider`+algorithm в
+> `App.jsx` (переехал из main), переключатель в шапке, localStorage+data-theme.
+> Формы: `useDirtyClose` (8 модалок спрашивают «Закрыть без сохранения?»),
+> email/url-native инпуты, Select `default_type_code`, `managed_by` —
+> SearchSelect-`free` (ФИО из справочника + ручной ввод), атрибуты date/json —
+> DatePicker/JSON-редактор + серверная валидация. Метки: severity/статусы
+> синка/kind — русские, JSON-дамп в Alert → `fmtSyncResult`. reduced-motion +
+> `:focus-visible` + объяснённый отказ фуллскрина. Мобильность: login-card
+> `min()`, отступы ≤576px, `--cmdb-graph-h`. **R4‑8: `GET /api/ci/meta`** —
+> имена граф-типов из `CIType.name` (переименование типа видно легенде без
+> правки фронта — закреплено тестом), `EDGE_TYPE_META`/`FIELD_TYPE_LABELS` —
+> единый источник; локальные словари — фолбак. pytest **226** (+2 contract),
+> lint 0, vitest 14, smoke admin+viewer — ALL PASSED (шаги 13a…13g). Честный
+> хвост: Lighthouse ≥90 и 360px — ручной браузерный аудит (нет Chrome в
+> окружении; семантика/клавиатура покрыты smoke).
+
+
 | ID | Задача | Файлы | Приёмка |
 |---|---|---|---|
 | R4‑1 | Клавиатура и семантика: меню пользователя → `Dropdown+Button`; строки таблиц → `tabIndex`/Enter + `<a>`-семантика; `GroupedTable`-заголовки → `role="button"`+`aria-expanded`; узел графа и результаты ⌘K → `role=option`/`aria-activedescendant`; переключение через «только чтение» — фокус-ловушка в модалках | `AppLayout.jsx:126-135`, `CIList/ItAssets`, `GroupedTable.jsx:69-81`, `Topology.jsx:50-74`, `GlobalSearch.jsx:221-248` | **полный сценарий без мыши**: вход → поиск → карточка → акт → выход; Lighthouse a11y ≥ 90 на Login/CIList/Employees |

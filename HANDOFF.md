@@ -11,6 +11,96 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R4 — «a11y, тема, формы, мобильность» — ВЫПОЛНЕН
+
+**Goal.** Этап R4 (R4‑1…R4‑8 = старый P3 + находки A/T): клавиатурная
+доступность и семантика, доступные имена, CSS-токены с тёмной темой,
+формы без потери ввода, русские метки, reduced-motion, мобильность,
+единый источник UI-справочников фронт↔бэк.
+
+**Что сделано (по задачам):**
+- **R4‑1 клавиатура/семантика:** новый `utils/a11y.js` — `activatable()`
+  (role+tabIndex+aria-label+Enter/Space), применён: строки CIList/ItAssets
+  (клик-в-строку теперь достижим Tab; колонка имени и раньше была `<Link>`),
+  Employees (были `Typography.Link` без href — недостижимы), заголовок группы
+  `GroupedTable` (role=button+aria-expanded, Enter сворачивает), узел
+  топологии `CiNode` (role=link + `data.onOpen`→navigate), триггер меню
+  пользователя в `AppLayout` — `<Space cursor:pointer>` → `<Button aria-label="Меню пользователя">`
+  (выход из портала был недоступен с клавиатуры ВООБЩЕ — A1). `GlobalSearch`:
+  список — `role=listbox`+id, варианты — `role=option`, у input —
+  `aria-activedescendant`/`aria-controls`/`aria-expanded`, счётчик —
+  `role=status aria-live`. Фокус-ловушка в модалках — штатная (rc-dialog).
+- **R4‑2 доступные имена:** `title`+`aria-label` на всех иконках-кнопках
+  (Users/CITypes/Licenses/Settings/CICard/ItAssets-дрозер) и `Switch`
+  (Dashboard авто, ItAssets группировка). Smoke-страж `assertNamedButtons`:
+  0 иконок-безымянников на 7 экранах (исключения — служебные контролы antd:
+  сортер колонки, prev/next пагинации, ✕, tabs-«ещё», react-flow controls).
+- **R4‑3 токены/тема:** `index.css` — `:root`/`[data-theme=dark]` переменные
+  (page/panel/border/text/active/hit/focus/graph-h); хардкод-hex из стилей
+  оболочки заменён на var() (печатный акт — сознательно белая бумага);
+  скелетоны/шапка/контент/результаты поиска переведены с inline-стилей на
+  классы. `ConfigProvider` переехал из `main.jsx` в `App.jsx` (locale+theme
+  в одном месте): `darkAlgorithm/defaultAlgorithm` + `ThemeContext`
+  (`theme.jsx`), переключатель в шапке (aria-pressed), персист —
+  localStorage `cmdb_theme` + `documentElement.dataset.theme`.
+- **R4‑4 формы:** хук `useDirtyClose(form)` — закрытие заполненной формы
+  спрашивает «Закрыть без сохранения?» (Продолжить ввод/Закрыть), повешен на
+  onCancel 8 модалок (CIFormModal, Users, Employees, ItAssets, Licenses×2,
+  CITypes×2). Email — `type=email`+правило (Users), Zabbix URL — `type=url`
+  + `{type:'url'}` (AD `ldaps://` не проверяем — не http-URL).
+  `default_type_code` — Select из `/api/ci/types` (был свободный текст).
+  `managed_by` — SearchSelect `free` (новый режим = AutoComplete: подсказки
+  ФИО с сервера + ручной ввод сохранён; значение = ФИО, бэк привязывает КЕ
+  по точному совпадению). Атрибуты `date` → DatePicker (в форме dayjs,
+  в транспорт `YYYY-MM-DD`), `json` → TextArea с валидатором + объект на
+  сервер; бэк валидирует оба (`_validate_attributes`) и whitelist типов
+  полей теперь из `FIELD_TYPE_LABELS` (он же отдаётся фронту).
+- **R4‑5 локализация:** `SEVERITY_META` — русские метки (Катастрофа/Высокая/
+  Средняя/Предупреждение/Информация); `SYNC_STATUS_LABELS` — колонка статуса
+  журнала запусков (раньше сырой `success`); kind уведомлений → `KIND_LABELS`;
+  `JSON.stringify(result)` в Alert → `fmtSyncResult` («обработано N, создано
+  N… + ошибок N»). Формат дат — единственные `lib/format` (ESLint-страж с R1).
+- **R4‑6 motion/fullscreen:** `prefers-reduced-motion` → transition/animation
+  off для `.ci-node`/react-flow + `fitView({duration:0})` (`prefersReducedMotion()`);
+  отказ фуллскрина — явный `message.error` (был молчаливый catch) +
+  `aria-pressed`; глобальные `:focus-visible` стили (U13).
+- **R4‑7 мобильность:** логин — класс `login-card` `min(380px, 100vw−24px)`;
+  `.app-content` margin 24→8 и `.app-header` padding→8 на ≤576px; высота
+  графа — `--cmdb-graph-h` (моб. 150px). Таблицы уже с `scroll.x`.
+- **R4‑8 единый источник справочников:** бэк — `GET /api/ci/meta`
+  (`UIMetaOut` в schemas.py): graph-типы с **именами из CIType.name (БД)** +
+  цвета `GRAPH_TYPE_COLORS`, `EDGE_TYPE_META`, `FIELD_TYPE_LABELS`
+  (constants в `ci.py`). Фронт: Topology (легенда, фильтр, раскладка узлов)
+  и CITypes (тип поля) читают meta; словари `status.js`/локальные — фолбак до
+  ответа. Контракт-тест: переименование типа через PATCH → meta сразу отдаёт
+  новое имя (правки фронта нет). **+2 теста → pytest 226 passed.**
+
+**Поймано по пути (урок harness'а, не продукта):** antd Modal — портал в
+`body`, `text()` (читает `#root`) модалку не видит → ждать `doc.body.textContent`;
+leave-анимация `modal.confirm` в jsdom не завершается → проверяем ФАКТ
+появления подтверждения и состав кнопок, а не исчезновение; ESC rc-dialog
+требует `keyCode=27` (jsdom его не ставит) → жмём ✕ (тот же onCancel);
+TTI-ассер топологии шумит при холодном compile чанка → добавлен warmup-визит
+до замера; **правку одного файла несколькими параллельными python-скриптами
+губительна** (ui_smoke был изодран competing edits — восстановлен из HEAD и
+перепримён ОДНИМ финальным проходом; последовательность > параллельность для
+edit одного файла).
+
+**Проверки (все зелёные):** pytest 226 (+2 contract: meta single-source,
+date/json validation), lint 0, vitest 14, `npm run build` — входной чанк
+112.6 КБ gzip (без предупреждений), `UI_VIEWER=1` и admin `npm run smoke` —
+ALL PASSED (новые шаги 13a…13g: accessible-name скан, Enter-группы, триггер
+меню, тема, meta-легенда + aria узла, русские статусы, guard формы).
+Задеплоено: backend restart (meta+валидация), frontend image rebuild.
+**Не автоматизировано честно:** Lighthouse a11y ≥90 и «360px без
+гориз.скролла» — нет Chrome в окружении; смычка проверена CSS/семантикой и
+smoke-клавиатурой, визуальный аудит — руками в браузере.
+
+**Round 2 — закрыт полностью (R0…R4).** В main 9 незапушенных коммитов;
+для push коммита `.github/workflows` нужен PAT с workflow-скоупом.
+
+---
+
 ## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R3 — «Оболочка, сессия, доставка» — ВЫПОЛНЕН
 
 **Goal.** Этап R3 (R3‑1…R3‑6): сжатие/кэш доставки, возврат после логина,
@@ -1081,7 +1171,7 @@ Iterative enhancements to the CMDB after the security blocks, driven by user req
 20. **Открыто после повторного аудита** (не реализовано): средние — N+1 в `get_ci`/CSV-импорте, отсутствие `require_role(ADMIN)` на admin-GET, plaintext-секреты в `integration_setting`; порт-периметр из `POST_AUDIT_IMPROVEMENT_PLAN.md` (frontend `3000`, Prometheus `9090`, Grafana `3001`, дефолт `GRAFANA_PASSWORD`); алерт на свободное место в `/var` (нет node_exporter; `/var/lib/containerd` занимает ~7 ГБ при разделе 8.1 ГБ).
     **Инцидент 2026‑10‑14 (подтверждение пункта на практике):** `/var` снова дошёл до 100% — PostgreSQL (`db`) ушёл в crash‑loop (`FATAL: could not write lock file "postmaster.pid": No space left on device`), `/healthz` отдавал `DB unavailable` (рестартующий контейнер выпадал из DNS). Восстановлено `docker builder prune --all -f` — освобождено **3.46 ГБ** build‑кэша (`/var` → 63%, все сервисы healthy, данные целы: КЕ 39, активы 1, лицензии 2, аудит 355). **Не применялись** `docker container prune` / `image prune -a`: на хосте контейнеры другого проекта `notes_ai_service-*` (порт 8000) — их нельзя трогать. Последствие: build‑кэш пуст, первый после инцидента `make test` / `docker compose build` пересобирает слои без кэша (медленнее, нужен network). Инцидент подтверждает необходимость node_exporter + алерта на свободное место.
 21. ~~**Закоммитить и запушить закрытые находки C‑1/C‑2/C‑3b/C‑4**~~ — DONE (2026‑10‑14): коммит `95876ef` (23 файла; полный прогон с R0 — 212 passed). Правки домена `cmdb.ptgs.ru` (`docker-compose.yml` `CORS_ORIGINS`, `infra/nginx/cmdb.conf` `server_name`, `.gitignore` `cert/`) вынесены **отдельным коммитом** `8d8fdd8`; сам каталог `cert/` с сертификатами в git не попадает (gitignore). См. раздел «Session Handoff — 2026‑10‑14» в начале документа.
-22. **UI, Раунд 2 (2026‑10‑14): анализ и план готовы** — `UI_IMPROVEMENT_PLAN.md` §9–§16. Два **Critical с потерей данных/неработающим сценарием**, подтверждённые чтением кода: D1 — инженер при редактировании лицензии затирает `license_key` маскирующей заглушкой `***` (`Licenses.jsx:44-70` + `assets.py:273-286`); D2 — фильтр по датам в журнале перемещений всегда отдаёт 422, т.к. фронт шлёт `DD.MM.YYYY`, а бэкенд ждёт ISO (`MovementJournal.jsx:159-169` vs `movements.py:31-32`), плюс без `customParseFormat` диапазон после «назад» превращается в 10 января. Первопричина регресса: новые экраны (Employees/MovementJournal/MovementAct/IdentityQr) обошли слой контрактов P0–P2 — `DataTable` используют 3 из 14 реестров, `useQueryState` — 1 из 9, при этом `Employees.jsx:58-75` ≡ `MovementJournal.jsx:36-53` (побайтовая копия). Отсюда порядок: R0 → R1 (в т.ч. ESLint-стражи + негативные smoke-сценарии), затем R2 (масштаб 5000 КЕ: неограниченный граф, пикеры с `page_size=200/500`, экспорт через `apiAll`), R3 (gzip/кэш, redirect-back после логина), R4 (a11y/тема/формы = старый P3). Раунд 2 накладывать **поверх** коммита безопасности из п. 21. **Статус: этап R0 выполнен и закоммичен** (`9a18181`; все 6 задач, 212 passed, smoke зелёный, живые проверки — см. раздел «Session Handoff — 2026‑10‑14 (продолжение)»). Следующий — **R1** (единый слой + стражи: без ESLint/negative-smoke из R1‑5/R1‑6 дефекты уровня D1/D2 снова пройдут smoke зелёными).
+22. **UI, Раунд 2 (2026‑10‑14): анализ и план готовы** — `UI_IMPROVEMENT_PLAN.md` §9–§16. Два **Critical с потерей данных/неработающим сценарием**, подтверждённые чтением кода: D1 — инженер при редактировании лицензии затирает `license_key` маскирующей заглушкой `***` (`Licenses.jsx:44-70` + `assets.py:273-286`); D2 — фильтр по датам в журнале перемещений всегда отдаёт 422, т.к. фронт шлёт `DD.MM.YYYY`, а бэкенд ждёт ISO (`MovementJournal.jsx:159-169` vs `movements.py:31-32`), плюс без `customParseFormat` диапазон после «назад» превращается в 10 января. Первопричина регресса: новые экраны (Employees/MovementJournal/MovementAct/IdentityQr) обошли слой контрактов P0–P2 — `DataTable` используют 3 из 14 реестров, `useQueryState` — 1 из 9, при этом `Employees.jsx:58-75` ≡ `MovementJournal.jsx:36-53` (побайтовая копия). Отсюда порядок: R0 → R1 (в т.ч. ESLint-стражи + негативные smoke-сценарии), затем R2 (масштаб 5000 КЕ: неограниченный граф, пикеры с `page_size=200/500`, экспорт через `apiAll`), R3 (gzip/кэш, redirect-back после логина), R4 (a11y/тема/формы = старый P3). Раунд 2 накладывать **поверх** коммита безопасности из п. 21. **Статус: Раунд 2 ЗАКРЫТ (2026‑10‑14): R0 `9a18181`, R1 `20c0bff`+`c7738d3`(+workflow `2243338`), R2 `831a3cd`+`f3d0ba6`, R3 `5acf305`+`bd16f77`, R4 — свежие коммиты** (детали каждого — в session-секциях выше). Итоговые прогоны: pytest 226, lint 0, vitest 14, ui_smoke admin+viewer ALL PASSED. Остатки: push main (9 коммитов; workflow-коммиту нужен PAT со `workflow`-scope), ручной Lighthouse-аудит (Login/CIList/Employees) и 360px-проверка в реальном браузере — нет Chrome в окружении.
 
 ## How to run & verify (для следующего агента)
 ```bash
