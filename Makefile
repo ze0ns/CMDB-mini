@@ -30,7 +30,7 @@ build: ## Пересобрать образы
 migrate: ## Применить миграции Alembic
 	$(COMPOSE) run --rm backend alembic upgrade head
 
-seed: ## Засеять справочники и dev-пользователей
+seed: ## Засеять справочники и пользователей (пароль: SEED_USER_PASSWORD; в проде только он)
 	$(COMPOSE) run --rm backend python -m app.seed
 
 test: ## Запустить pytest (изолированная cmdb_test)

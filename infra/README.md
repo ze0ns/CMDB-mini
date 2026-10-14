@@ -91,9 +91,28 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 У TLS-шлюза `/metrics` дополнительно ограничен приватными сетями
 (`allow 10/8, 172.16/12, 192.168/16; deny all`).
 Доменные метрики: `cmdb_ci_total`, `cmdb_ci_status_total{status}`,
-`cmdb_critical_alarms`, `cmdb_license_deficit`. HTTP-метрики:
+`cmdb_critical_alarms`, `cmdb_license_deficit`,
+`cmdb_login_limiter_keys{kind="failures"|"locked"}`. HTTP-метрики:
 `cmdb_http_requests_total{method,path,status}` и
 `cmdb_http_request_duration_seconds`.
+
+Метки HTTP-метрик ограничены белым списком (находка C-3): `path` — только
+шаблон маршрута (`/api/ci/{ci_id}`), для несовпавших путей — `/api/*` (по
+известному префиксу) или `<unmatched>`; `method` — стандартные HTTP-методы,
+иначе `OTHER`. Поэтому перебор путей/методов не создаёт новых серий: число
+серий не зависит от действий клиента (проверено `tests/test_metrics_cardinality.py`).
+
+## Логи контейнеров
+
+Ротация задана для всех сервисов: `max-size=${LOG_MAX_SIZE:-10m}`,
+`max-file=${LOG_MAX_FILES:-3}` (до 30 МБ на контейнер). Это не косметика:
+nginx/uvicorn пишут в лог URI запроса, а URI задаёт клиент — без ограничения
+перебор путей заполняет `/var` (там же лежат данные PostgreSQL).
+
+- проверить: `docker inspect cmdb-nginx-1 --format '{{.HostConfig.LogConfig}}'`;
+- изменить: `LOG_MAX_SIZE`/`LOG_MAX_FILES` в `.env`, затем
+  `docker compose up -d` (потребуется пересоздание контейнеров);
+- диагностика по логам: `docker compose logs --since 10m backend`.
 
 Дашборд и источник данных подключаются автоматически:
 `infra/monitoring/grafana/provisioning/`.
@@ -119,6 +138,16 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
   приватных сетей.
 - **Креды**: в compose только через `${VAR:-default}` — единый источник —
   `.env`/`.env.example` (включая роли БД `POSTGRES_*`, `CMDB_APP_DB_*`).
+- **Ротация логов контейнеров** (находка C-3b): у всех сервисов (базовый стек,
+  monitoring, backup, tests) задан драйвер `json-file` с
+  `max-size=${LOG_MAX_SIZE:-10m}` и `max-file=${LOG_MAX_FILES:-3}` — до 30 МБ на
+  контейнер. Без лимита логи растут бесконечно, а их содержимое частично задаёт
+  клиент: nginx пишет в access-log URI запроса (в контейнере `access.log` —
+  симлинк на `/dev/stdout`), поэтому перебор путей забивает `/var` — на этом
+  хосте он доходил до 100%, PostgreSQL уходил в recovery-цикл. Проверка:
+  `docker inspect cmdb-nginx-1 --format '{{.HostConfig.LogConfig}}'`.
+  Ротация подтверждена вживую: после ~19 МБ, записанных в stdout PID 1, файлы
+  выглядят как `-json.log` + `-json.log.1` + `-json.log.2` (10 МБ каждый).
 
 ## CI/CD
 

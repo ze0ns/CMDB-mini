@@ -1,13 +1,23 @@
 """Начальное заполнение БД: типы КЕ, пользователи, базовые атрибуты.
 
 Запуск: python -m app.seed  (идемпотентен — повторный запуск ничего не ломает)
+
+Пароли локальных учёток (находка C-4):
+- dev: ``SEED_USER_PASSWORD`` или публично известный ``cmdb-dev-pass``;
+- prod: только явный ``SEED_USER_PASSWORD`` и не заглушка (иначе RuntimeError);
+  без него учётки создаются без локального пароля — вход через AD/LDAP.
 """
 from __future__ import annotations
+
+import logging
+import os
 
 from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models import AttributeDef, CIType, Role, User
+
+log = logging.getLogger("cmdb.seed")
 
 # Типы КЕ по ТЗ (4.2) + бизнес-сервис для графа (4.6)
 CI_TYPES = [
@@ -71,7 +81,47 @@ DEFAULT_USERS = [
 ]
 
 
+def resolve_seed_password() -> str | None:
+    """Пароль для локальных учёток; ``None`` — локальный вход не включаем.
+
+    Публично известный dev-пароль в продакшене = открытый админ-доступ, поэтому
+    там он не принимается ни как дефолт, ни явно (заглушка/короткий пароль →
+    RuntimeError). Проверка вызывается до любых записей в БД: при отказе не
+    должно остаться частично засеянного состояния.
+    """
+    from app.security import DEV_SEED_PASSWORD, is_production, is_weak_password
+
+    raw = (os.environ.get("SEED_USER_PASSWORD") or "").strip()
+    if is_production():
+        if not raw:
+            log.warning(
+                "SEED_USER_PASSWORD не задан: сид-пользователи будут созданы "
+                "БЕЗ локального пароля (вход только через AD/LDAP). Вход по "
+                "локальному паролю в продакшене требует явного "
+                "SEED_USER_PASSWORD (>= 12 символов, не заглушка)."
+            )
+            return None
+        if is_weak_password(raw):
+            raise RuntimeError(
+                "SEED_USER_PASSWORD в продакшене — заглушка или короче 12 "
+                "символов (публично известный dev-пароль недопустим: это "
+                "открытый доступ администратора). Задайте уникальный пароль "
+                "или оставьте переменную пустой, если вход только через AD/LDAP."
+            )
+        return raw
+
+    if raw and is_weak_password(raw):
+        log.warning(
+            "SEED_USER_PASSWORD похож на заглушку/короче 12 символов — "
+            "допустимо только вне продакшена"
+        )
+    return raw or DEV_SEED_PASSWORD
+
+
 def seed() -> None:
+    # Пароль проверяем до записи в БД (fail fast, без частичного сида)
+    password = resolve_seed_password()
+
     db = SessionLocal()
     try:
         type_ids: dict[str, int] = {}
@@ -96,22 +146,24 @@ def seed() -> None:
                     db.add(AttributeDef(ci_type_id=type_ids[code], **a))
                     print(f"[seed] атрибут {code}.{a['key']}")
 
-        # Локальные пароли для dev-входа (ТЗ 7.3: прод-вход через AD/LDAP).
-        # Переопределяется env SEED_USER_PASSWORD.
-        import os
-
+        # Локальные пароли: dev — для входа без AD; прод — только из
+        # SEED_USER_PASSWORD (см. resolve_seed_password, находка C-4).
         from app.security import hash_password
 
-        dev_password = os.environ.get("SEED_USER_PASSWORD", "cmdb-dev-pass")
         for username, full_name, role in DEFAULT_USERS:
             u = db.scalar(select(User).where(User.username == username))
             if u is None:
                 u = User(username=username, full_name=full_name, role=role)
                 db.add(u)
                 print(f"[seed] пользователь: {username} ({role.value})")
-            if u.password_hash is None:
-                u.password_hash = hash_password(dev_password)
+            if u.password_hash is None and password is not None:
+                u.password_hash = hash_password(password)
                 print(f"[seed] локальный пароль установлен: {username}")
+            elif u.password_hash is None:
+                print(
+                    f"[seed] локальный пароль не задан: {username} "
+                    "(вход через AD/LDAP)"
+                )
 
         # Демо-цепочка для графа топологии (ТЗ 4.6):
         # Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство

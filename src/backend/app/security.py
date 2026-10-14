@@ -93,35 +93,192 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on", "y", "да")
 
 
+# Значения-заглушки, попадающие в репозиторий (docker-compose, .env.example,
+# CI). Если такое значение принято в продакшене, любой, кто читал репозиторий,
+# может подделать JWT администратора, поэтому они запрещены безусловно.
+_KNOWN_INSECURE_SECRETS = frozenset(
+    {
+        "dev-secret-change-me-0123456789abcdef",
+        "dev-data-key-change-me-0123456789abcdef",
+        "test-secret-change-me-0123456789abcdef",
+        "test-data-key-change-me-0123456789abcdef",
+        "ci-secret-change-me-0123456789abcdef",
+    }
+)
+
+# Маркеры «заглушка не заменена» (регистр не важен). Ловят варианты вроде
+# CHANGE_ME/change_me/<...>-example, даже если значение не в списке выше.
+_INSECURE_SECRET_MARKERS = (
+    "change-me",
+    "change_me",
+    "changeme",
+    "placeholder",
+    "example",
+)
+
+# Локальный пароль сид-учёток (находка C-4). Значение публично известно из
+# репозитория: в dev оно штатное (чтобы `make seed` работал сразу после
+# клонирования), в продакшене — недопустимо ни в env, ни в БД.
+DEV_SEED_PASSWORD = "cmdb-dev-pass"
+KNOWN_DEV_PASSWORDS = frozenset({DEV_SEED_PASSWORD})
+
+# Минимальная длина пароля локальной учётки (сид/проверка заглушек)
+_MIN_PASSWORD_BYTES = 12
+# Потолок числа проверок паролей при старте: один pbkdf2 ≈ 0.25 c
+_MAX_PASSWORD_AUDIT = 10
+
+
 def is_production() -> bool:
-    return os.environ.get("APP_ENV", "development").strip().lower() == "production"
+    # 'prod' принимаем наравне с 'production': иначе опечатка в APP_ENV
+    # отключала бы все прод-проверки (fail-open).
+    return os.environ.get("APP_ENV", "development").strip().lower() in (
+        "production",
+        "prod",
+    )
+
+
+def _reject_weak_secret(name: str) -> None:
+    """Проверить обязательный секрет: задан, >=32 байт, не заглушка.
+
+    Бросает RuntimeError с понятным сообщением (без вывода самого значения).
+    """
+    value = os.environ.get(name) or ""
+    if len(value.encode("utf-8")) < _TOKEN_MIN_BYTES:
+        raise RuntimeError(
+            f"{name} должен быть задан и содержать не менее 32 байт "
+            "в продакшене (APP_ENV=production)"
+        )
+    if _looks_like_placeholder(value):
+        raise RuntimeError(
+            f"{name} содержит известное значение-заглушку (dev/CI/example). "
+            "В продакшене задайте уникальный секрет: openssl rand -hex 32"
+        )
+
+
+def _looks_like_placeholder(value: str) -> bool:
+    """Значение — публично известная заглушка из репозитория (dev/CI/example)."""
+    normalized = value.strip()
+    return normalized in _KNOWN_INSECURE_SECRETS or any(
+        marker in normalized.lower() for marker in _INSECURE_SECRET_MARKERS
+    )
+
+
+def is_weak_password(value: str) -> bool:
+    """Пароль локальной учётной записи слабый (заглушка/короткий).
+
+    Для сида: dev-пароль публично известен, поэтому в продакшене он недопустим
+    (находка C-4). Требования к длине ниже, чем у секретов: пароль вводит
+    человек, 12 байт + запрет заглушек достаточно, чтобы отсечь дефолты.
+    """
+    normalized = (value or "").strip()
+    if len(normalized.encode("utf-8")) < _MIN_PASSWORD_BYTES:
+        return True
+    # dev-пароль сида известен из репозитория — он слабый, как ни длина
+    if normalized in KNOWN_DEV_PASSWORDS:
+        return True
+    return _looks_like_placeholder(normalized)
+
+
+def is_known_dev_password(value: str) -> bool:
+    """Пароль совпадает с публично известным dev-паролем из репозитория.
+
+    Используется на запись (создание/смена пользователя): в продакшене такой
+    пароль всё равно не даст приложению стартовать, поэтому лучше отклонить его
+    сразу и с понятным сообщением, чем ловить отказ при следующем рестарте.
+    """
+    return (value or "").strip() in KNOWN_DEV_PASSWORDS
+
+
+def assert_no_known_dev_passwords() -> None:
+    """В продакшене не допускаем старт с публично известным паролем.
+
+    Сид до исправления C-4 создавал admin/engineer/helpdesk с паролем
+    ``cmdb-dev-pass``. Если такая БД уже развёрнута в продакшене, пароль
+    остаётся валидным, поэтому проверяем хеши при старте: найденный дефолт —
+    это открытый админ-доступ, приложение стартовать не должно.
+
+    Вне прода — no-op (dev-пароль штатен). Стоимость: один pbkdf2 на
+    пользователя с локальным паролем (~0.25 c), поэтому число проверок
+    ограничено: в этом приложении локальные хеши есть только у сид-учёток.
+    """
+    if not is_production():
+        return
+
+    # локальные импорты: security не должен тянуть движок БД на импорте модуля
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import User
+
+    db = SessionLocal()
+    try:
+        users = db.scalars(
+            select(User).where(User.password_hash.is_not(None)).order_by(User.id)
+        ).all()
+        if len(users) > _MAX_PASSWORD_AUDIT:
+            log.warning(
+                "Проверка паролей при старте ограничена %d пользователями "
+                "(всего с локальным паролем: %d)",
+                _MAX_PASSWORD_AUDIT,
+                len(users),
+            )
+            users = users[:_MAX_PASSWORD_AUDIT]
+        for user in users:
+            if any(
+                verify_password(known, user.password_hash)
+                for known in KNOWN_DEV_PASSWORDS
+            ):
+                raise RuntimeError(
+                    f"Пользователь {user.username!r} в продакшене имеет "
+                    "локальный пароль, публично известный из репозитория "
+                    "(cmdb-dev-pass). Смените пароль и перезапустите, либо "
+                    "отключите локальный вход: "
+                    "UPDATE \"user\" SET password_hash = NULL "
+                    f"WHERE username = '{user.username}';"
+                )
+    finally:
+        db.close()
 
 
 def validate_security_config() -> None:
     """Проверки безопасности при старте приложения.
 
-    В продакшене (APP_ENV=production) запрещает слабый/отсутствующий
-    AUTH_SECRET и включённый dev-заголовок. Вне прода — no-op.
+    В продакшене (APP_ENV=production/prod) запрещает слабый, отсутствующий
+    или публично известный (dev/CI) AUTH_SECRET и DATA_ENCRYPTION_KEY, а также
+    включённый dev-заголовок. Вне прода — no-op.
     """
     if not is_production():
         return
-    secret = os.environ.get("AUTH_SECRET") or ""
-    if len(secret.encode("utf-8")) < _TOKEN_MIN_BYTES:
-        raise RuntimeError(
-            "AUTH_SECRET должен быть задан и содержать не менее 32 байт "
-            "в продакшене (APP_ENV=production)"
-        )
+    _reject_weak_secret("AUTH_SECRET")
     if _env_flag("AUTH_ALLOW_DEV_HEADER", False):
         raise RuntimeError(
             "AUTH_ALLOW_DEV_HEADER=true недопустимо в продакшене "
             "(APP_ENV=production)"
         )
-    data_key = os.environ.get("DATA_ENCRYPTION_KEY") or ""
-    if len(data_key.encode("utf-8")) < _TOKEN_MIN_BYTES:
-        raise RuntimeError(
-            "DATA_ENCRYPTION_KEY должен быть задан и содержать не менее 32 байт "
-            "в продакшене (шифрование чувствительных колонок)"
-        )
+    _reject_weak_secret("DATA_ENCRYPTION_KEY")
+    _warn_if_client_ip_unresolvable()
+
+
+def _warn_if_client_ip_unresolvable() -> None:
+    """Предупредить о конфигурации, при которой лимитер входа бьёт по всем.
+
+    Если backend стоит за прокси (штатная схема: TLS-шлюз nginx), а
+    TRUSTED_PROXIES пуст, X-Forwarded-For игнорируется и клиентом считается
+    адрес прокси — один и тот же для всех. Тогда серия неудачных попыток
+    блокирует вход всему порталу (находка C-2). Пустой список допустим только
+    при прямом доступе к backend без прокси, поэтому это warning, а не отказ
+    старта.
+    """
+    if os.environ.get("TRUSTED_PROXIES", "").strip():
+        return
+    log.warning(
+        "TRUSTED_PROXIES пуст: X-Forwarded-For не учитывается, клиент "
+        "определяется по адресу сокета. Если перед backend есть прокси "
+        "(nginx), у всех клиентов будет один IP и после %s неудачных входов "
+        "лимитер заблокирует вход всем. Задайте TRUSTED_PROXIES с IP/CIDR "
+        "прокси; при прямом доступе без прокси — оставьте пустым.",
+        os.environ.get("LOGIN_MAX_ATTEMPTS") or "10",
+    )
 
 
 def issue_token(user: User) -> str:

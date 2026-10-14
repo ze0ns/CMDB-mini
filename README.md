@@ -59,22 +59,29 @@ docker compose ps                  # всё должно быть healthy
 Портал: **https://localhost** (доверьтесь `ca.crt` с `/ca.crt`, либо `curl -k`).
 
 Dev-пользователи: `admin` / `engineer` / `helpdesk`, пароль `cmdb-dev-pass`
-(задаётся через `SEED_USER_PASSWORD` в `.env`; **для прода обязательна смена**).
+(подставляется, если `SEED_USER_PASSWORD` пуст).
+
+В продакшене dev-пароль не работает: сид принимает только явный
+`SEED_USER_PASSWORD` (≥ 12 символов, не заглушка), а без него создаёт учётки
+**без** локального пароля — вход только через AD/LDAP. Если в БД уже остался
+локальный пароль `cmdb-dev-pass`, приложение в продакшене не стартует и
+печатает SQL для отключения такого входа.
 
 ## Доступы и порты
 
 | Назначение | Адрес | Примечание |
 |---|---|---|
 | Портал (HTTPS) | `https://localhost` | TLS-шлюз nginx (`80→443`), основной путь |
-| Backend API / Swagger | `http://127.0.0.1:8010` | dev-доступ, `/docs`, `/metrics` |
+| Backend API / Swagger | `http://127.0.0.1:8010` | только loopback (dev-доступ, `/docs`, `/metrics`) |
 | Frontend (dev) | `http://localhost:3000` | dev-обход шлюза без TLS |
 | Prometheus | `http://localhost:9090` | метрики (внутренняя сеть) |
 | Grafana | `http://localhost:3001` | `admin` / `${GRAFANA_PASSWORD:-admin}` |
 | Health | `/healthz` | `{"status":"ok","db":"ok"}` |
 
-> ⚠️ Порты `8010`, `3000`, `9090`, `3001` открыты наружу **только для dev**.
-> Для прод-развёртывания их нужно закрыть/ограничить — см.
-> [POST_AUDIT_IMPROVEMENT_PLAN.md](POST_AUDIT_IMPROVEMENT_PLAN.md), Этап A.
+> ⚠️ Порт `8010` публикуется **только на loopback** (`127.0.0.1:8010`) — из сети
+> backend недоступен, вход и метрики идут через шлюз nginx. Порты `3000`, `9090`,
+> `3001` открыты наружу **только для dev**: для прод-развёртывания их нужно
+> закрыть/ограничить — см. [POST_AUDIT_IMPROVEMENT_PLAN.md](POST_AUDIT_IMPROVEMENT_PLAN.md), Этап A.
 
 ## Пользователи и роли
 
@@ -100,9 +107,12 @@ JWT (HS256, TTL 12 ч) + опционально LDAP/AD (TLS-проверка ц
 | `POSTGRES_USER/PASSWORD/DB` | владелец БД (миграции) | обязательны |
 | `MIGRATION_DATABASE_URL` | URL для миграций/DCL | автоматически из ролей |
 | `DB_POOL_SIZE/MAX_OVERFLOW/RECYCLE` | пул соединений (Block 3) | по умолчанию 5/10/1800 |
-| `SEED_USER_PASSWORD` | dev-пароль сид-пользователей | менять |
+| `SEED_USER_PASSWORD` | локальный пароль сид-учёток | ≥ 12 символов, не заглушка; пусто = вход через AD/LDAP |
 | `BACKUP_ENCRYPTION_PASSWORD` | gpg-шифрование бэкапов (AES256) | рекомендуется |
 | `LOGIN_MAX_ATTEMPTS/WINDOW/LOCKOUT` | защита входа от перебора | по умолчанию 10/300/300 |
+| `LOGIN_LIMITER_MAX_KEYS` | потолок числа ключей лимитера входа (защита памяти) | по умолчанию 10000 |
+| `TRUSTED_PROXIES` | CIDR, которым доверяем `X-Forwarded-For`/`X-Real-IP` | сузить до адреса шлюза |
+| `LOG_MAX_SIZE`/`LOG_MAX_FILES` | ротация логов контейнеров (json-file) | по умолчанию `10m` / `3` |
 
 В `production` приложение откажется стартовать без валидных секретов
 (`validate_security_config`).
@@ -179,8 +189,19 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 ```
 
 Метрики backend: `cmdb_ci_total`, `cmdb_ci_status_total`, `cmdb_critical_alarms`,
-`cmdb_license_deficit`, HTTP-счётчики и гистограммы. Дашборд Grafana
-подключается автоматически (provisioning).
+`cmdb_license_deficit`, `cmdb_login_limiter_keys`, HTTP-счётчики и гистограммы.
+Дашборд Grafana подключается автоматически (provisioning).
+
+Метки HTTP-метрик ограничены белым списком (шаблон маршрута или `<unmatched>`,
+метод → `OTHER`), поэтому перебор путей не растит число серий.
+
+### Логи контейнеров
+
+У всех сервисов задана ротация `json-file` (`LOG_MAX_SIZE=10m`, `LOG_MAX_FILES=3`,
+итого до 30 МБ на контейнер). Это существенно: nginx пишет в access-log URI
+запроса, который задаёт клиент, — без ограничения перебор путей заполняет диск
+(на этом хосте `/var` уже доходил до 100%, PostgreSQL уходил в recovery-цикл).
+Проверить: `docker inspect cmdb-nginx-1 --format '{{.HostConfig.LogConfig}}'`.
 
 ## Интеграции (настраиваются в UI: «Администрирование» → «Синхронизация»)
 
@@ -210,7 +231,11 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 CI: GitHub Actions (тесты + аудит зависимостей + сборка образов + GHCR по тегам)
 и эквивалентный `.gitlab-ci.yml`.
 
-Находки независимого пост-аудита и план дальнейших улучшений —
+Повторный аудит (2026-10) дополнительно закрыл: отказ от известных dev-секретов и
+dev-пароля сид-учёток в проде (плюс блокировка старта, если такой пароль уже в БД,
+и запрет задать его через API администратора), определение клиентского IP только от
+доверенных прокси, ограничение кардинальности меток и ротацию логов контейнеров.
+Открытые пункты —
 в [POST_AUDIT_IMPROVEMENT_PLAN.md](POST_AUDIT_IMPROVEMENT_PLAN.md) (этапы A–F).
 
 ## Структура репозитория

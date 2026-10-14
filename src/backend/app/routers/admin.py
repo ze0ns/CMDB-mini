@@ -511,10 +511,16 @@ def list_users(db: DbSession):
     summary="Создать локального пользователя",
 )
 def create_user(payload: UserCreate, db: DbSession, user: CurrentUser):
-    from app.security import hash_password
+    from app.security import hash_password, is_known_dev_password
 
     if db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(409, "Пользователь уже существует")
+    if is_known_dev_password(payload.password):
+        raise HTTPException(
+            422,
+            "Пароль публично известен из репозитория (dev-пароль) — "
+            "задайте уникальный",
+        )
     u = User(
         username=payload.username,
         full_name=payload.full_name,
@@ -542,11 +548,17 @@ def create_user(payload: UserCreate, db: DbSession, user: CurrentUser):
     summary="Изменить пользователя (роль, доступ, пароль)",
 )
 def update_user(uid: int, payload: UserUpdate, db: DbSession, user: CurrentUser):
-    from app.security import hash_password
+    from app.security import hash_password, is_known_dev_password
 
     target = db.get(User, uid)
     if target is None:
         raise HTTPException(404, "Пользователь не найден")
+    if payload.password is not None and is_known_dev_password(payload.password):
+        raise HTTPException(
+            422,
+            "Пароль публично известен из репозитория (dev-пароль) — "
+            "задайте уникальный",
+        )
     # защита от самоблокировки: админ не может снять себя роль/доступ
     if user and target.id == user.id and (
         (payload.role is not None and payload.role != target.role)

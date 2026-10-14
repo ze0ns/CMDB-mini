@@ -33,3 +33,9 @@ services:
     entrypoint: ["/bin/sh", "/opt/backup/run_daemon.sh"]
     depends_on:
       - db
+    # C-3b: ограничение размера логов контейнера
+    logging:
+      driver: json-file
+      options:
+        max-size: ${LOG_MAX_SIZE:-10m}
+        max-file: "${LOG_MAX_FILES:-3}"

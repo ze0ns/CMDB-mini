@@ -8,6 +8,12 @@
 #   Grafana    — http://localhost:3001 (admin / ${GRAFANA_PASSWORD:-admin})
 #
 # Метрики backend отдаются на /metrics внутри compose-сети (наружу не публикуются).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -22,6 +28,7 @@ services:
       - "9090:9090"
     depends_on:
       - backend
+    logging: *default-logging
 
   grafana:
     image: grafana/grafana:11.3.0
@@ -36,6 +43,7 @@ services:
       - "3001:3000"
     depends_on:
       - prometheus
+    logging: *default-logging
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.16.0
@@ -44,6 +52,7 @@ services:
       - DATA_SOURCE_NAME=${DATABASE_EXPORTER_DSN:-postgresql://cmdb_user:cmdb_pass@db:5432/cmdb_db?sslmode=disable}
     depends_on:
       - db
+    logging: *default-logging
 
 volumes:
   prometheus_data:

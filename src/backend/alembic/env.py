@@ -13,7 +13,10 @@ from app import models  # noqa: F401,E402  (register all models on Base.metadata
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # disable_existing_loggers=True (дефолт fileConfig) гасит логгеры, созданные
+    # до этого вызова — в тестах (миграции выполняются в процессе pytest) так
+    # отключался `cmdb.seed`, и caplog молча не видел предупреждений приложения.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # URL миграций: предпочитаем MIGRATION_DATABASE_URL (владелец БД, DDL),
 # затем общий DATABASE_URL. Приложение (рантайм) ходит под least-privilege

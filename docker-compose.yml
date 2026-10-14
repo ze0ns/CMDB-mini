@@ -1,11 +1,24 @@
+# Ограничение размера логов контейнеров (находка C-3b). Драйвер json-file без
+# max-size растёт бесконечно, а содержимое логов (URI запросов nginx, трейсбеки)
+# частично управляется клиентом: перебор путей забивает диск. На этом хосте /var
+# уже доходил до 100%, из-за чего PostgreSQL уходил в цикл recovery.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   backend:
     build:
       context: ./src/backend
       target: base
-    # host port 8000 is taken by another local service; use 8010 for now
+    # host port 8000 is taken by another local service; use 8010 for now.
+    # ВАЖНО: bind только на loopback — иначе backend доступен из сети мимо
+    # TLS-шлюза nginx (/metrics, /docs, логин по чистому HTTP) и, кроме того,
+    # к лимитеру входа можно подделать X-Forwarded-For (находки C1/C2).
     ports:
-      - "8010:8000"
+      - "127.0.0.1:8010:8000"
     environment:
       # Рантайм-подключение — least-privilege роль приложения (Блок 2 аудита)
       - DATABASE_URL=postgresql://${CMDB_APP_DB_USER:-cmdb_app}:${CMDB_APP_DB_PASSWORD:-cmdb-app-dev-pass}@db/cmdb_db
@@ -14,11 +27,15 @@ services:
       # Пароль/имя роли приложения — используются миграцией для провижининга
       - CMDB_APP_DB_USER=${CMDB_APP_DB_USER:-cmdb_app}
       - CMDB_APP_DB_PASSWORD=${CMDB_APP_DB_PASSWORD:-cmdb-app-dev-pass}
-      # Ключ шифрования чувствительных колонок (pgcrypto); в проде >= 32 байт
+      # Ключ шифрования чувствительных колонок (pgcrypto). Значение по умолчанию —
+      # ТОЛЬКО для dev: в продакшене validate_security_config() отклонит его
+      # (и любой секрет с маркером-заглушкой), приложение не стартует.
       - DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:-dev-data-key-change-me-0123456789abcdef}
-      # Окружение (development | production). В production обязателен AUTH_SECRET.
+      # Окружение (development | production). В production обязательны
+      # AUTH_SECRET и DATA_ENCRYPTION_KEY — задайте их в .env (см. .env.example).
       - APP_ENV=${APP_ENV:-development}
-      # dev-секрет JWT; в проде задать через .env (см. .env.example), >= 32 байт
+      # Секрет подписи JWT. Дефолт — ТОЛЬКО для dev и публично известен:
+      # в продакшене он будет отвергнут, нужен свой (openssl rand -hex 32).
       - AUTH_SECRET=${AUTH_SECRET:-dev-secret-change-me-0123456789abcdef}
       # X-Username разрешён только вне прода и только при this флаге = true
       - AUTH_ALLOW_DEV_HEADER=${AUTH_ALLOW_DEV_HEADER:-false}
@@ -26,6 +43,15 @@ services:
       - LOGIN_MAX_ATTEMPTS=${LOGIN_MAX_ATTEMPTS:-10}
       - LOGIN_WINDOW_SECONDS=${LOGIN_WINDOW_SECONDS:-300}
       - LOGIN_LOCKOUT_SECONDS=${LOGIN_LOCKOUT_SECONDS:-300}
+      # Ограничение числа ключей лимитера (защита от роста памяти)
+      - LOGIN_LIMITER_MAX_KEYS=${LOGIN_LIMITER_MAX_KEYS:-10000}
+      # Кому верим в X-Forwarded-For/X-Real-IP. По умолчанию — приватные сети
+      # Docker (в них живёт nginx). Без этого лимитер входа ключевался бы по IP
+      # nginx-контейнера, общему для всех, и 10 неудачных попыток блокировали бы
+      # вход всему порталу. Значение 172.16.0.0/12 допустимо, пока порт 8010
+      # привязан к loopback (см. ports выше): иначе XFF сможет подделать любой,
+      # кто достаёт backend напрямую. Прод: сузить до IP прокси.
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.16.0.0/12}
       # Пул соединений (Блок 3 аудита): предпочитаемые значения на x5
       - DB_POOL_SIZE=${DB_POOL_SIZE:-5}
       - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-10}
@@ -45,6 +71,7 @@ services:
       start_period: 10s
     mem_limit: 512m
     cpus: "1.0"
+    logging: *default-logging
   # TLS-терминатор (ТЗ 7.3: HTTPS). Сертификаты: ./infra/gen_cert.sh
   nginx:
     image: nginx:1.27-alpine
@@ -67,6 +94,7 @@ services:
       retries: 3
     mem_limit: 128m
     cpus: "0.5"
+    logging: *default-logging
   frontend:
     build:
       context: ./src/frontend
@@ -82,6 +110,7 @@ services:
       retries: 3
     mem_limit: 128m
     cpus: "0.5"
+    logging: *default-logging
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -98,5 +127,6 @@ services:
       retries: 5
     mem_limit: 1024m
     cpus: "1.0"
+    logging: *default-logging
 volumes:
   pgdata:

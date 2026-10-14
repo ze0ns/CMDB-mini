@@ -1,12 +1,14 @@
 """Эндпоинты аутентификации (ТЗ 7.3): логин, профиль, смена пароля."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.audit import log_action
+from app.clientip import resolve_client
 from app.deps import DbSession, require_auth
 from app.models import AuditAction, Role, User
 from app.ratelimit import login_limiter
@@ -22,6 +24,8 @@ from typing import Annotated
 from fastapi import Depends
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+log = logging.getLogger(__name__)
 
 
 class LoginRequest(BaseModel):
@@ -59,8 +63,18 @@ class ChangePasswordRequest(BaseModel):
     summary="Вход в портал (local или AD/LDAP)",
 )
 def login(payload: LoginRequest, request: Request, db: DbSession) -> LoginResponse:
-    client_ip = request.client.host if request.client else "unknown"
-    keys = (f"user:{payload.username.lower()}", f"ip:{client_ip}")
+    client = resolve_client(request)
+    keys = [f"user:{payload.username.lower()}"]
+    if client.ip is None:
+        # Все прыжки — доверенные прокси: реальный клиент неизвестен. По IP не
+        # ключуемся, иначе общий ключ прокси заблокирует вход всему порталу (C-2).
+        log.warning(
+            "не удалось определить IP клиента (source=%s): лимитер входа "
+            "учитывает только логин — проверьте TRUSTED_PROXIES",
+            client.source,
+        )
+    else:
+        keys.append(f"ip:{client.ip}")
     retry_after = max(login_limiter.retry_after(key) for key in keys)
     if retry_after > 0:
         raise HTTPException(

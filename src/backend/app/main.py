@@ -30,10 +30,12 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from app.integrations.scheduler import scheduler, start_scheduler
-    from app.security import validate_security_config
+    from app.security import assert_no_known_dev_passwords, validate_security_config
 
     # Блок 1 аудита: в проде запрещены слабый AUTH_SECRET и dev-заголовок
     validate_security_config()
+    # Находка C-4: в проде не стартуем с публично известным паролем учётки
+    assert_no_known_dev_passwords()
     start_scheduler()
     yield
     if scheduler.running:

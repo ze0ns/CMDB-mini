@@ -88,6 +88,11 @@ LICENSE_DEFICIT = Gauge(
     "cmdb_license_deficit",
     "Позиции ПО с дефицитом лицензий (назначено больше, чем куплено)",
 )
+LOGIN_LIMITER_KEYS = Gauge(
+    "cmdb_login_limiter_keys",
+    "Ключей в in-process лимитере входа (контроль роста состояния, находка C-2)",
+    ["kind"],
+)
 
 
 async def metrics_middleware(request: Request, call_next):
@@ -115,6 +120,11 @@ def _collect_domain_metrics() -> None:
         CISoftware,
         License,
     )
+    from app.ratelimit import login_limiter
+
+    failures, locked = login_limiter.sizes()
+    LOGIN_LIMITER_KEYS.labels("failures").set(failures)
+    LOGIN_LIMITER_KEYS.labels("locked").set(locked)
 
     db = SessionLocal()
     try:
