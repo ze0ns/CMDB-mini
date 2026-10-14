@@ -1,0 +1,322 @@
+"""Контракты списочных эндпоинтов (R2-6, §11.2 п.4) + этапы R2 в целом.
+
+Каждый реестр: total, sort/order по белому списку (неизвестное поле — откат,
+не 500), дата-параметры только ISO. Плюс:
+R2-1 — граф limit/truncated/total, root/depth;
+R2-4 — серверный CSV-экспорт (фильтр, порядок, BOM, экранирование формул);
+R2-5 — серверная группировка (cap группы + честные total);
+R2-7 — окно истекающих по бизнес-календарю;
+R2-8 — дефицит одной строкой на ПО.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from app import biztime
+
+
+def _server_type_id(client, auth) -> int:
+    types = client.get("/api/ci/types", headers=auth()).json()
+    return next(t["id"] for t in types if t["code"] == "server")
+
+
+# ---------------------------------------------------------------------------
+# R2-1: граф — cap, флаг усечения, root/depth
+# ---------------------------------------------------------------------------
+def test_graph_limit_truncated_and_root(client, auth, create_ci):
+    svc = create_ci("контракт-сервис", "business_service")
+    for i in range(12):
+        srv = create_ci(f"контракт-srv-{i:02d}", "server")
+        client.post(
+            f"/api/ci/{srv['id']}/relationships",
+            json={"dst_ci_id": svc["id"], "rel_type": "runs_on"},
+            headers=auth("engineer"),
+        )
+    for i in range(10):
+        create_ci(f"контракт-sw-{i:02d}", "network_device")
+
+    r = client.get("/api/ci/graph", params={"limit": 20}, headers=auth())
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["nodes"]) == 20
+    assert body["total"] == 23  # 12 серверов + сервис + 10 свитчей
+    assert body["truncated"] is True
+
+    # root/depth: подграф вокруг сервиса = сервис + 12 серверов
+    sub = client.get(
+        "/api/ci/graph", params={"root": svc["id"], "depth": 1}, headers=auth()
+    ).json()
+    ids = {n["id"] for n in sub["nodes"]}
+    assert svc["id"] in ids
+    assert len(sub["nodes"]) == 13
+    assert sub["truncated"] is False  # обрезка по depth — осознанна, не усечение cap'ом
+    assert all(e["source"] in ids and e["target"] in ids for e in sub["edges"])
+
+
+def test_graph_limit_bounds(client, auth):
+    assert client.get("/api/ci/graph", params={"limit": 5}, headers=auth()).status_code == 422
+    assert client.get("/api/ci/graph", params={"limit": 20001}, headers=auth()).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# R2-6: сортировка/поиск по белым спискам
+# ---------------------------------------------------------------------------
+def test_lists_sort_whitelist_no_500(client, auth, create_ci):
+    create_ci("сортировка-б")
+    create_ci("сортировка-а")
+    create_ci("сортировка-в")
+    for path in (
+        "/api/ci",
+        "/api/it-assets",
+        "/api/assets/software",
+        "/api/assets/licenses",
+        "/api/movements",
+        "/api/audit",
+    ):
+        r = client.get(
+            path, params={"sort": "1; DROP TABLE ci", "order": "desc"}, headers=auth()
+        )
+        assert r.status_code == 200, (path, r.text)
+        assert "total" in r.json()
+
+    names = [
+        i["name"]
+        for i in client.get(
+            "/api/ci", params={"sort": "name", "order": "asc"}, headers=auth()
+        ).json()["items"]
+    ]
+    assert names == sorted(names)
+
+
+def test_movements_audit_q_and_iso(client, auth, ci_type_id):
+    emp = client.post(
+        "/api/employees", json={"full_name": "Контракт Тестович"}, headers=auth("admin")
+    ).json()
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-CONTRACT-1",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {},
+        },
+        headers=auth("engineer"),
+    ).json()
+    client.post(
+        f"/api/ci/{ci['id']}/move",
+        json={"to_employee_id": emp["id"], "act_number": "K-1", "act_date": "2026-10-01"},
+        headers=auth("engineer"),
+    )
+
+    mv = client.get("/api/movements", params={"q": "K-1", "sort": "act_number"}, headers=auth())
+    assert mv.status_code == 200 and mv.json()["total"] == 1
+
+    # дата — только ISO (D2-контракт не регрессит)
+    bad = client.get("/api/movements", params={"date_from": "01.10.2026"}, headers=auth())
+    assert bad.status_code == 422
+    ok = client.get("/api/movements", params={"date_from": "2026-10-01"}, headers=auth())
+    assert ok.status_code == 200
+
+    ad = client.get("/api/audit", params={"q": "WS-CONTRACT"}, headers=auth())
+    assert ad.status_code == 200 and ad.json()["total"] >= 1  # создание КЕ в журнале
+    assert (
+        client.get("/api/audit", params={"sort": "username"}, headers=auth()).status_code == 200
+    )
+
+
+def test_software_sort_and_license_q(client, auth):
+    for name in ("Контракт-Софт-Б", "Контракт-Софт-А"):
+        client.post(
+            "/api/assets/software",
+            json={"name": name, "vendor": "Вендор", "sw_type": "application"},
+            headers=auth("engineer"),
+        )
+    sw = client.get(
+        "/api/assets/software",
+        params={"q": "Контракт-Софт", "sort": "name", "order": "asc"},
+        headers=auth(),
+    ).json()
+    assert [s["name"] for s in sw["items"]] == ["Контракт-Софт-А", "Контракт-Софт-Б"]
+
+    lic = client.get(
+        "/api/assets/licenses",
+        params={"q": "Контракт-Софт-А", "sort": "software_id", "order": "asc"},
+        headers=auth(),
+    )
+    assert lic.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# R2-4: серверный CSV-экспорт
+# ---------------------------------------------------------------------------
+def test_ci_export_csv_contract(client, auth, create_ci):
+    create_ci("экспорт-я", "server")
+    resp = client.get("/api/ci/export", params={"q": "экспорт", "sort": "name"}, headers=auth())
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "attachment" in resp.headers["content-disposition"]
+    assert resp.content.startswith(b"\xef\xbb\xbf")  # BOM для Excel
+    text = resp.content.decode("utf-8-sig")
+    lines = [ln for ln in text.split("\r\n") if ln]
+    assert lines[0] == "ID;Имя;Тип;Статус;IP;ОС;Ответственный;Создано"
+    assert any("экспорт-я" in ln for ln in lines[1:])
+    assert any("В эксплуатации" in ln for ln in lines[1:])  # русская метка статуса
+
+    empty = client.get("/api/ci/export", params={"q": "нет-таких-ки"}, headers=auth())
+    elines = [ln for ln in empty.content.decode("utf-8-sig").split("\r\n") if ln]
+    assert elines == [lines[0]]  # пустой набор — только шапка
+
+
+def test_ci_export_escapes_formulas(client, auth, create_ci):
+    create_ci('=HYPERLINK("http://evil")', "server")
+    resp = client.get("/api/ci/export", params={"q": "HYPERLINK"}, headers=auth())
+    text = resp.content.decode("utf-8-sig")
+    row = [ln for ln in text.split("\r\n") if "HYPERLINK" in ln]
+    assert row
+    # leading '=' нейтрализован апострофом (OWASP CSV-injection)
+    assert "'=HYPERLINK" in row[0]
+
+
+def test_asset_export_csv(client, auth):
+    client.post(
+        "/api/it-assets",
+        json={"name": "Экспорт-Актив", "category": "equipment", "status": "in_use"},
+        headers=auth("engineer"),
+    )
+    resp = client.get("/api/it-assets/export", params={"q": "Экспорт-Актив"}, headers=auth())
+    assert resp.status_code == 200
+    text = resp.content.decode("utf-8-sig")
+    assert text.split("\r\n")[0] == (
+        "№;Название;Инв. №;Категория;Владелец;Статус;Стоимость, ₽;Дата покупки;Описание"
+    )
+    assert "Экспорт-Актив" in text and "Оборудование" in text
+
+
+# ---------------------------------------------------------------------------
+# R2-5: серверная группировка
+# ---------------------------------------------------------------------------
+def test_ci_grouped_caps_and_totals(client, auth, ci_type_id):
+    server_id = ci_type_id("server")
+    for i in range(25):
+        client.post(
+            "/api/ci",
+            json={
+                "name": f"группа-{i:02d}",
+                "ci_type_id": server_id,
+                "status": "in_service",
+                "attributes": {},
+            },
+            headers=auth("engineer"),
+        )
+    r = client.get("/api/ci/grouped", params={"per_group": 10}, headers=auth())
+    assert r.status_code == 200
+    body = r.json()
+    grp = next(g for g in body["groups"] if g["type_id"] == server_id)
+    assert len(grp["items"]) == 10  # cap группы
+    assert grp["total"] == 25  # честное полное число
+    assert body["total"] == 25
+    d = client.get("/api/ci/grouped", headers=auth()).json()
+    assert d["per_group"] == 50
+
+
+def test_assets_grouped(client, auth):
+    for i in range(3):
+        client.post(
+            "/api/it-assets",
+            json={"name": f"группа-актив-{i}", "category": "service", "status": "in_use"},
+            headers=auth("engineer"),
+        )
+    body = client.get(
+        "/api/it-assets/grouped", params={"per_group": 2}, headers=auth()
+    ).json()
+    grp = next(g for g in body["groups"] if g["category"] == "service")
+    assert len(grp["items"]) == 2
+    assert grp["total"] == 3
+
+
+# ---------------------------------------------------------------------------
+# R2-7: бизнес-календарь (сервер может жить в UTC, люди — в MSK)
+# ---------------------------------------------------------------------------
+def test_licensing_window_business_dates(client, auth):
+    sw = client.post(
+        "/api/assets/software", json={"name": "Оконный-Софт"}, headers=auth("engineer")
+    ).json()
+    tz = biztime.business_tz()
+    today = biztime.business_today()
+
+    def midnight(offset_days: int) -> str:
+        return datetime.combine(
+            today + timedelta(days=offset_days), datetime.min.time(), tzinfo=tz
+        ).isoformat()
+
+    lic_today = client.post(
+        "/api/assets/licenses",
+        json={"software_id": sw["id"], "expires_at": midnight(0)},
+        headers=auth("engineer"),
+    ).json()
+    lic_plus2 = client.post(
+        "/api/assets/licenses",
+        json={"software_id": sw["id"], "expires_at": midnight(2)},
+        headers=auth("engineer"),
+    ).json()
+    lic_minus1 = client.post(
+        "/api/assets/licenses",
+        json={"software_id": sw["id"], "expires_at": midnight(-1)},
+        headers=auth("engineer"),
+    ).json()
+
+    alerts = client.get(
+        "/api/assets/licenses/alerts", params={"warning_days": 1}, headers=auth()
+    ).json()
+    exp = {e["license_id"]: e for e in alerts["expiring"]}
+    assert lic_today["id"] in exp  # «сегодня» — истекает (окно 1 дня)
+    assert exp[lic_today["id"]]["days_left"] == 0
+    assert lic_plus2["id"] not in exp  # +2 вне окна
+    assert lic_minus1["id"] not in exp  # истекшая — не «истекающая»
+
+    # фильтр expiring_days списка — то же бизнес-окно
+    lst = client.get(
+        "/api/assets/licenses",
+        params={"software_id": sw["id"], "expiring_days": 0},
+        headers=auth(),
+    ).json()
+    assert [l["id"] for l in lst["items"]] == [lic_today["id"]]
+
+
+# ---------------------------------------------------------------------------
+# R2-8: дефицит — одна строка на ПО (не на каждую лицензию)
+# ---------------------------------------------------------------------------
+def test_deficit_unique_per_software(client, auth):
+    sw = client.post(
+        "/api/assets/software", json={"name": "Дефицит-Софт"}, headers=auth("engineer")
+    ).json()
+    for _ in range(3):  # три лицензии по 1 купленной
+        client.post(
+            "/api/assets/licenses",
+            json={"software_id": sw["id"], "purchase_qty": 1},
+            headers=auth("engineer"),
+        )
+    server_id = _server_type_id(client, auth)
+    for i in range(6):  # назначаем ПО на 6 КЕ > куплено (3)
+        ci = client.post(
+            "/api/ci",
+            json={
+                "name": f"Дефицит-Хост-{i}",
+                "ci_type_id": server_id,
+                "status": "in_service",
+                "attributes": {},
+            },
+            headers=auth("engineer"),
+        ).json()
+        client.post(
+            f"/api/assets/ci/{ci['id']}/software",
+            json={"software_id": sw["id"]},
+            headers=auth("engineer"),
+        )
+
+    alerts = client.get("/api/assets/licenses/alerts", headers=auth()).json()
+    rows = [d for d in alerts["deficit"] if d["software"] == "Дефицит-Софт"]
+    assert len(rows) == 1, rows
+    assert rows[0]["purchased"] == 3
+    assert rows[0]["assigned"] == 6
+    assert rows[0]["shortage"] == 3

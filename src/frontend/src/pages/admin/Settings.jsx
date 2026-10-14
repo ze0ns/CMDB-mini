@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import DataTable from '../../components/DataTable';
+import SearchSelect from '../../components/SearchSelect';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useAsyncList from '../../hooks/useAsyncList';
@@ -123,18 +124,14 @@ function ZabbixMappingCard() {
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // R1-2: два запроса одним fetcher'ом с общим signal + seq-guard.
+  // R1-2: abort+seq-guard; R2-2: список активов (page_size=200) больше не
+  // тянем — пикер ищет на сервере, имя актива в таблице приходит из API.
   const { data: view, loading, error, reload: load } = useAsyncList(
-    (signal) =>
-      Promise.all([
-        api('/api/admin/integrations/zabbix/mappings', { signal }),
-        api('/api/it-assets?page_size=200', { signal }),
-      ]).then(([m, a]) => ({ rules: m, assets: a.items || [] })),
+    (signal) => api('/api/admin/integrations/zabbix/mappings', { signal }),
     [],
-    { initial: { rules: [], assets: [] } },
+    { initial: [] },
   );
-  const rules = view?.rules ?? [];
-  const assets = view?.assets ?? [];
+  const rules = view ?? [];
 
   const addRule = async () => {
     if (!pattern.trim() || !assetId) {
@@ -217,14 +214,14 @@ function ZabbixMappingCard() {
             onChange={(e) => setPattern(e.target.value)}
             onPressEnter={addRule}
           />
-          <Select
-            showSearch
-            optionFilterProp="label"
-            placeholder="ИТ-Актив"
+          <SearchSelect
+            url="/api/it-assets"
+            label={(a) => `#${a.id} ${a.name}`}
+            placeholder="ИТ-Актив — поиск по названию"
+            aria-label="ИТ-Актив для правила"
             style={{ flex: 3 }}
             value={assetId}
             onChange={setAssetId}
-            options={assets.map((a) => ({ value: a.id, label: `#${a.id} ${a.name}` }))}
           />
           <Input
             placeholder="Комментарий"

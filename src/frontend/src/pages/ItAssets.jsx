@@ -18,7 +18,7 @@ import {
   message,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import DataTable from '../components/DataTable';
@@ -26,13 +26,14 @@ import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import IdentityQr from '../components/IdentityQr';
 import PageHeader from '../components/PageHeader';
+import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
 import { toISODate } from '../lib/format';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
-import { csvFilename, exportCsv } from '../utils/csv';
+import { downloadCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
 
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
@@ -150,17 +151,21 @@ function AssetModal({ open, asset, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 // Состав актива: КЕ и ПО (m2m)
 // ---------------------------------------------------------------------------
-function AttachSelect({ options, placeholder, onAdd, canWrite }) {
+// R2-2: пикер состава с серверным поиском (раньше тянул page_size=200 всего
+// справочника; КЕ/ПО с id за пределами страницы были недоступны).
+function AttachSelect({ url, label, excludeValues, placeholder, onAdd, canWrite }) {
   const [value, setValue] = useState();
   if (!canWrite) return null;
   return (
     <Space.Compact style={{ marginBottom: 12, display: 'flex' }}>
-      <Select
-        showSearch
-        optionFilterProp="label"
+      <SearchSelect
+        url={url}
+        label={label}
+        valueKey="id"
+        excludeValues={excludeValues}
         placeholder={placeholder}
+        aria-label={placeholder}
         value={value}
-        options={options}
         onChange={setValue}
         style={{ flex: 1 }}
       />
@@ -179,29 +184,20 @@ function AttachSelect({ options, placeholder, onAdd, canWrite }) {
 }
 
 function AssetsDrawer({ assetId, onClose, canWrite }) {
-  // R1-2: один fetcher на 4 параллельных запроса с общим signal;
-  // смена assetId/unmount отменяет предыдущий (нет гонок при быстром A→B).
+  // R1-2: abort+seq-guard при смене assetId. R2-2: списки cis/software
+  // (по 200 строк) больше не тянем — пикеры ищут на сервере.
   const { data: view, loading, reload: load } = useAsyncList(
-    (signal) => {
-      if (!assetId) return Promise.resolve(null);
-      return Promise.all([
-        api(`/api/it-assets/${assetId}`, { signal }),
-        api('/api/ci?page_size=200', { signal }),
-        api('/api/assets/software?page_size=200', { signal }),
-        api('/api/ci/types', { signal }),
-      ]).then(([d, ciPage, swPage, typeList]) => ({
-        detail: d,
-        cis: ciPage.items,
-        software: swPage.items,
-        types: typeList,
-      }));
-    },
+    (signal) =>
+      assetId
+        ? Promise.all([
+            api(`/api/it-assets/${assetId}`, { signal }),
+            api('/api/ci/types', { signal }),
+          ]).then(([d, typeList]) => ({ detail: d, types: typeList }))
+        : Promise.resolve(null),
     [assetId],
     { initial: null, onError: (e) => message.error(e.message) },
   );
   const detail = assetId ? view?.detail ?? null : null;
-  const cis = view?.cis ?? [];
-  const software = view?.software ?? [];
   // стабильная ссылка на types между рендерами одного view (memo-зависимости)
   const types = useMemo(() => view?.types ?? [], [view]);
 
@@ -294,13 +290,12 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           <Typography.Title level={5}>Конфигурационные единицы</Typography.Title>
           <AttachSelect
             canWrite={canWrite}
-            options={cis
-              .filter((c) => !ownCiIds.has(c.id))
-              .map((c) => ({
-                value: c.id,
-                label: `${c.name}${typeById[c.ci_type_id] ? ` · ${typeById[c.ci_type_id]}` : ''}`,
-              }))}
-            placeholder="Выберите КЕ для включения"
+            url="/api/ci"
+            label={(c) =>
+              `${c.name}${typeById[c.ci_type_id] ? ` · ${typeById[c.ci_type_id]}` : ''} (#${c.id})`
+            }
+            excludeValues={[...ownCiIds]}
+            placeholder="КЕ для включения — поиск по имени"
             onAdd={addCi}
           />
           {detail.cis.length === 0 ? (
@@ -366,10 +361,10 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           </Typography.Title>
           <AttachSelect
             canWrite={canWrite}
-            options={software
-              .filter((s) => !ownSwIds.has(s.id))
-              .map((s) => ({ value: s.id, label: `${s.name}${s.version ? ` ${s.version}` : ''} (${s.vendor || '—'})` }))}
-            placeholder="Выберите ПО для включения"
+            url="/api/assets/software"
+            label={(row) => `${row.name}${row.version ? ` ${row.version}` : ''} (${row.vendor || '—'})`}
+            excludeValues={[...ownSwIds]}
+            placeholder="ПО для включения — поиск по имени"
             onAdd={addSw}
           />
           {detail.software.length === 0 ? (
@@ -443,43 +438,15 @@ export default function ItAssets() {
 
   useDocumentTitle('ИТ-Активы');
 
-  // P2-4: экспорт CSV — текущие фильтры (q/status/category), все страницы
+  // R2-4: экспорт CSV — серверный, наследует фильтры И сортировку (весь набор).
   const exportRows = async () => {
     setExporting(true);
     try {
-      const filters = {};
-      if (q) filters.q = q;
-      if (status) filters.status = status;
-      if (category) filters.category = category;
-      const data = await apiAll('/api/it-assets', filters);
-      const headers = [
-        '№',
-        'Название',
-        'Инв. №',
-        'Категория',
-        'Владелец',
-        'Статус',
-        'Стоимость, ₽',
-        'Дата покупки',
-        'Описание',
-      ];
-      const rows = data.items.map((r) => [
-        r.id,
-        r.name,
-        r.asset_code ?? '',
-        CATEGORY_LABELS[r.category] || r.category,
-        r.owner ?? '',
-        STATUS_LABELS[r.status] || r.status,
-        r.cost == null ? '' : String(r.cost),
-        r.purchase_date || '',
-        r.description ?? '',
-      ]);
-      exportCsv(csvFilename('cmdb_it_assets'), headers, rows);
-      if (data.truncated) {
-        message.warning(
-          `Экспортированы первые ${data.items.length} из ${data.total} записей`,
-        );
-      }
+      await downloadCsv(
+        '/api/it-assets/export',
+        { q, status, category, sort, order },
+        'cmdb_it_assets',
+      );
     } catch (e) {
       message.error(`Не удалось выгрузить CSV: ${e.message}`);
     } finally {
@@ -487,33 +454,82 @@ export default function ItAssets() {
     }
   };
 
-  // R1-2: abort + seq-guard из useAsyncList (раньше гонка: быстрый A→B
-  // показывал A, потому что guard'а не было вовсе).
-  const { data, loading, error, reload: load } = useAsyncList(
-    (signal) => {
-      const filters = {};
-      if (q) filters.q = q;
-      if (status) filters.status = status;
-      if (category) filters.category = category;
+  const filters = {};
+  if (q) filters.q = q;
+  if (status) filters.status = status;
+  if (category) filters.category = category;
 
-      if (grouped) {
-        return apiAll('/api/it-assets', filters, { signal });
-      }
-      // P1-4: серверная сортировка sort/order передаются в URL
-      const params = new URLSearchParams({
-        page,
-        page_size: pageSize,
-        ...filters,
-        ...(sort ? { sort } : {}),
-        ...(order ? { order } : {}),
-      });
-      return api(`/api/it-assets?${params}`, { signal });
-    },
+  // R1-2: abort + seq-guard из useAsyncList.
+  // R2-5: группировка — серверный /grouped (cap на категорию) вместо
+  // последовательного apiAll всего множества.
+  const { data, loading, error, reload: load } = useAsyncList(
+    (signal) =>
+      grouped
+        ? api(
+            `/api/it-assets/grouped?${new URLSearchParams({ ...filters, per_group: '50' })}`,
+            { signal },
+          )
+        : api(
+            // P1-4: серверная сортировка sort/order передаются в URL
+            `/api/it-assets?${new URLSearchParams({
+              page: String(page),
+              page_size: String(pageSize),
+              ...filters,
+              ...(sort ? { sort } : {}),
+              ...(order ? { order } : {}),
+            })}`,
+            { signal },
+          ),
     [page, pageSize, q, status, category, sort, order, grouped],
-    { initial: { items: [], total: 0 } },
+    { initial: null },
   );
-  const rows = data?.items ?? [];
+
+  const [fullGroups, setFullGroups] = useState({});
+  const [loadingGroup, setLoadingGroup] = useState(null);
+  useEffect(() => {
+    setFullGroups({});
+  }, [q, status, category, grouped]);
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    if (grouped) return (data.groups ?? []).flatMap((g) => fullGroups[g.category] ?? g.items);
+    return data.items ?? [];
+  }, [data, grouped, fullGroups]);
   const total = data?.total ?? 0;
+  const groupTotals = useMemo(
+    () => Object.fromEntries((data?.groups ?? []).map((g) => [g.category, g.total])),
+    [data],
+  );
+
+  const showAllGroup = useCallback(
+    async (cat) => {
+      setLoadingGroup(cat);
+      try {
+        const f = { category: cat };
+        if (q) f.q = q;
+        if (status) f.status = status;
+        const all = await apiAll('/api/it-assets', f, { pageSize: 500, cap: 5000 });
+        setFullGroups((prev) => ({ ...prev, [cat]: all.items }));
+        if (all.truncated) {
+          message.warning(`Группа показана частично: ${all.items.length} из ${all.total}`);
+        }
+      } catch (e) {
+        message.error(e.message);
+      } finally {
+        setLoadingGroup(null);
+      }
+    },
+    [q, status],
+  );
+
+  // R2-5: стабильные колбэки группировки
+  const groupKeyAsset = useCallback((r) => r.category, []);
+  const groupLabelAsset = useCallback((k) => CATEGORY_LABELS[k] || k || 'Без категории', []);
+  const groupOrderAsset = useMemo(() => Object.keys(CATEGORY_LABELS), []);
+  const rowClickAsset = useCallback(
+    (rec) => ({ style: { cursor: 'pointer' }, onClick: () => setDrawerId(rec.id) }),
+    [],
+  );
 
   useEffect(() => {
     if (data?.truncated) {
@@ -677,7 +693,7 @@ export default function ItAssets() {
           icon={<DownloadOutlined />}
           loading={exporting}
           onClick={exportRows}
-          title="Выгрузить текущие фильтры в CSV (до 2000 записей)"
+          title="Выгрузить текущие фильтры и сортировку в CSV (серверно, весь набор)"
         >
           Экспорт CSV
         </Button>
@@ -696,13 +712,13 @@ export default function ItAssets() {
             .filter((c) => c.dataIndex !== 'category')
             .map(({ sorter: _s, sortOrder: _o, ...plain }) => plain)}
           rows={rows}
-          groupKey={(r) => r.category}
-          groupLabel={(k) => CATEGORY_LABELS[k] || k || 'Без категории'}
-          groupOrder={Object.keys(CATEGORY_LABELS)}
-          onRow={(rec) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => setDrawerId(rec.id),
-          })}
+          groupKey={groupKeyAsset}
+          groupLabel={groupLabelAsset}
+          groupOrder={groupOrderAsset}
+          groupTotals={groupTotals}
+          onLoadGroup={showAllGroup}
+          loadingGroup={loadingGroup}
+          onRow={rowClickAsset}
         />
       ) : (
         <DataTable
@@ -717,10 +733,7 @@ export default function ItAssets() {
             total,
             showSizeChanger: true,
           }}
-          onRow={(rec) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => setDrawerId(rec.id),
-          })}
+          onRow={rowClickAsset}
         />
       )}
 

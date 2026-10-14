@@ -24,10 +24,11 @@ import { useAuth } from '../auth';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
-import { fmtDate, toISODateTime } from '../lib/format';
+import { fmtDate, toISODate } from '../lib/format';
 import { LICENSE_TYPE_LABELS, SW_TYPE_LABELS } from '../status';
 
 const TYPE_TAG = { system: 'purple', application: 'blue' };
@@ -35,7 +36,7 @@ const TYPE_TAG = { system: 'purple', application: 'blue' };
 // ---------------------------------------------------------------------------
 // Модалка лицензии
 // ---------------------------------------------------------------------------
-function LicenseModal({ open, lic, software, onClose, onSaved }) {
+function LicenseModal({ open, lic, onClose, onSaved }) {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
 
@@ -58,10 +59,11 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
     try {
       const payload = {
         ...values,
-        // §11.1: транспорт дат только через lib/format (семиантику времени
-        // у полуночи поправим в R2-7 — сейчас эквивалентная подмена)
-        purchased_at: toISODateTime(values.purchased_at),
-        expires_at: toISODateTime(values.expires_at),
+        // R2-7: даты лицензии — КАЛЕНДАРНАЯ дата (transport ISO 'YYYY-MM-DD').
+        // Сервер сравнивает окно «истекающих» по бизнес-дате (biztime), поэтому
+        // «сегодня» на фронте и на сервере совпадает при любом TZ процесса.
+        purchased_at: toISODate(values.purchased_at) ?? null,
+        expires_at: toISODate(values.expires_at) ?? null,
       };
       if (lic) {
         // R0-1 (D1): не-администратор получает ключ замаскированным ("***") —
@@ -100,10 +102,16 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
           label="ПО"
           rules={[{ required: true, message: 'Выберите ПО' }]}
         >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={software.map((s) => ({ value: s.id, label: s.name }))}
+          <SearchSelect
+            url="/api/assets/software"
+            label={(row) => `${row.name}${row.version ? ` ${row.version}` : ''}`}
+            pinned={
+              lic?.software_id
+                ? [{ value: lic.software_id, label: lic.software_name || `#${lic.software_id}` }]
+                : undefined
+            }
+            placeholder="ПО — поиск по справочнику"
+            aria-label="ПО"
           />
         </Form.Item>
         <Form.Item name="contract_number" label="Номер договора">
@@ -231,6 +239,7 @@ export default function Licenses() {
     page_size: 20,
     onlyExpiring: undefined,
     software_id: undefined,
+    sw_page: 1,
   });
   const { tab, page, page_size: pageSize } = query;
   const onlyExpiring = query.onlyExpiring === '1';
@@ -243,16 +252,23 @@ export default function Licenses() {
 
   useDocumentTitle('Лицензии и ПО');
 
-  // R1-2: три загрузчика на useAsyncList (abort + seq-guard вместо самописцев;
-  // у loadLicenses гонки не было вовсе — быстрый клик по вкладкам/фильтрам
-  // мог показать устаревший ответ).
-  const softwareList = useAsyncList(
-    (signal) => api('/api/assets/software?page_size=500', { signal }),
-    [],
-    { initial: { items: [] } },
+  // R1-2: загрузчики на useAsyncList. R2-2: вкладки/пикеры «ПО» пагинируются
+  // серверно — выгрузка page_size=500 в справочник ПО удалена.
+  const swPage = query.sw_page;
+  const softwareTab = useAsyncList(
+    (signal) =>
+      tab === 'software'
+        ? api(
+            `/api/assets/software?${new URLSearchParams({ page: String(swPage), page_size: '20' })}`,
+            { signal },
+          )
+        : Promise.resolve({ items: [], total: 0 }),
+    [tab, swPage],
+    { initial: { items: [], total: 0 } },
   );
-  const software = softwareList.data?.items ?? [];
-  const loadSoftware = softwareList.reload;
+  const software = softwareTab.data?.items ?? [];
+  const swTotal = softwareTab.data?.total ?? 0;
+  const loadSoftware = softwareTab.reload;
 
   const licensesList = useAsyncList(
     (signal) => {
@@ -277,8 +293,6 @@ export default function Licenses() {
   );
   const alerts = alertsList.data;
   const loadAlerts = alertsList.reload;
-
-  const swName = (id) => software.find((s) => s.id === id)?.name || `#${id}`;
 
   const removeLicense = async (id) => {
     try {
@@ -306,8 +320,8 @@ export default function Licenses() {
   const licColumns = [
     {
       title: 'ПО',
-      dataIndex: 'software_id',
-      render: (id) => swName(id),
+      dataIndex: 'software_name',
+      render: (v, r) => v || `#${r.software_id}`,
     },
     {
       title: 'Договор',
@@ -349,7 +363,8 @@ export default function Licenses() {
       width: 160,
       render: (v) => {
         if (!v) return <Tag>бессрочно</Tag>;
-        const days = dayjs(v).diff(dayjs(), 'day');
+        // R2-7: цельные календарные дни (полночь→полночь), как на сервере
+        const days = dayjs(v).startOf('day').diff(dayjs().startOf('day'), 'day');
         const color = days <= 0 ? 'red' : days <= 30 ? 'orange' : 'green';
         return (
           <Tag color={color}>
@@ -431,7 +446,7 @@ export default function Licenses() {
           <Space direction="vertical" size={4} style={{ width: '100%' }}>
             {alerts.deficit.map((d) => (
               <Alert
-                key={`d${d.license_id}`}
+                key={`d${d.software_id}`}
                 type="error"
                 showIcon
                 message={`Дефицит: ${d.software} — нехватка ${d.shortage} мест (куплено ${d.purchased}, назначено ${d.assigned})`}
@@ -504,15 +519,14 @@ export default function Licenses() {
                   >
                     Только истекающие ≤ 30 дн.
                   </Button>
-                  <Select
-                    allowClear
-                    showSearch
-                    optionFilterProp="label"
-                    placeholder="Фильтр по ПО"
+                  <SearchSelect
+                    url="/api/assets/software"
+                    label={(row) => row.name}
+                    placeholder="Фильтр по ПО — поиск по справочнику"
+                    aria-label="Фильтр по ПО"
                     style={{ width: 260 }}
                     value={softwareId ? Number(softwareId) : undefined}
                     onChange={(v) => setQuery({ software_id: v ?? undefined, page: 1 })}
-                    options={software.map((s) => ({ value: s.id, label: s.name }))}
                   />
                 </Space>
               </Card>
@@ -520,7 +534,7 @@ export default function Licenses() {
           },
           {
             key: 'software',
-            label: `Программное обеспечение (${software.length})`,
+            label: `Программное обеспечение (${swTotal})`,
             children: (
               <Card
                 size="small"
@@ -541,7 +555,9 @@ export default function Licenses() {
                   rowKey="id"
                   columns={swColumns}
                   dataSource={software}
-                  pagination={{ pageSize: 20, showSizeChanger: true }}
+                  loading={softwareTab.loading}
+                  onChange={(pag) => setQuery({ sw_page: pag.current })}
+                  pagination={{ current: swPage, pageSize: 20, total: swTotal }}
                 />
               </Card>
             ),
@@ -552,7 +568,6 @@ export default function Licenses() {
       <LicenseModal
         open={licModal.open}
         lic={licModal.lic}
-        software={software}
         onClose={() => setLicModal({ open: false, lic: null })}
         onSaved={() => {
           loadLicenses();
@@ -563,7 +578,10 @@ export default function Licenses() {
         open={swModal.open}
         sw={swModal.sw}
         onClose={() => setSwModal({ open: false, sw: null })}
-        onSaved={loadSoftware}
+        onSaved={() => {
+          loadSoftware();
+          loadLicenses(); // имя ПО попало и в колонку лицензий (software_name)
+        }}
       />
       </Space>
     </>

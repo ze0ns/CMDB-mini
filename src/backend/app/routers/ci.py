@@ -5,9 +5,13 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import selectinload
 
+from app import export as csvx
 from app.audit import log_action, log_model_changes
+from app.db import SessionLocal
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app.models import (
     Alarm,
@@ -34,6 +38,8 @@ from app.schemas import (
     AuditOut,
     CICreate,
     CIDetail,
+    CIGroup,
+    CIGroupedOut,
     CIMoveIn,
     CIOut,
     CIRef,
@@ -58,6 +64,53 @@ router = APIRouter(prefix="/api/ci", tags=["ci"])
 # Типы КЕ, участвующие в графе топологии (ТЗ 4.6):
 # Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство
 GRAPH_TYPE_CODES = ("business_service", "software", "server", "network_device")
+
+# ---------------------------------------------------------------------------
+# Общие фильтры/сортировка (Р2-4/R2-5): список, экспорт, группировка
+# ---------------------------------------------------------------------------
+
+def _ci_attr_like(key: str, value: str):
+    return CI.attributes[key].astext.ilike(f"%{value}%")
+
+
+def _ci_conditions(q, status, os_=None, ip=None) -> list:
+    conditions = []
+    if q:
+        pattern = f"%{q}%"
+        conditions.append(
+            or_(
+                CI.name.ilike(pattern),
+                CI.description.ilike(pattern),
+                _ci_attr_like("ip", q),
+                _ci_attr_like("os", q),
+            )
+        )
+    if status:
+        conditions.append(CI.status == status)
+    if ip:
+        conditions.append(_ci_attr_like("ip", ip))
+    if os_:
+        conditions.append(_ci_attr_like("os", os_))
+    return conditions
+
+
+# Белый список колонок: никакой пользовательский ввод в order_by не попадает.
+CI_SORT_FIELDS = {
+    "name": CI.name,
+    "status": CI.status,
+    "ci_type_id": CI.ci_type_id,
+    "managed_by": CI.managed_by,
+    "created_at": CI.created_at,
+    "updated_at": CI.updated_at,
+}
+
+
+def _ci_order(sort, order) -> tuple:
+    col = CI_SORT_FIELDS.get(sort or "")
+    if col is None:
+        return (CI.id,)
+    # Стабильная страницация: вторичный ключ — id.
+    return ((col.asc() if order == "asc" else col.desc()), CI.id)
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +292,19 @@ def get_graph(
         description="CSV кодов статусов КЕ (P2-5): purchased, deployment, "
         "in_service, repair, archive",
     ),
+    root: int | None = Query(
+        default=None,
+        description="R2-1: центр подграфа — BFS от КЕ id (соседи по связям)",
+    ),
+    depth: int = Query(
+        default=3, ge=1, le=6, description="R2-1: глубина BFS от root"
+    ),
+    limit: int = Query(
+        default=500,
+        ge=20,
+        le=2000,
+        description="R2-1: максимум узлов в ответе (защита клиента от 5000 КЕ)",
+    ),
 ):
     started = time.perf_counter()
     codes = (
@@ -253,17 +319,54 @@ def get_graph(
         except ValueError:
             raise HTTPException(422, "Недопустимый код статуса в параметре status")
 
-    stmt = (
-        select(CI)
-        .join(CIType)
+    base = (
+        select(CI.id, CI.name, CIType.code, CI.status)
+        .join(CIType, CI.ci_type_id == CIType.id)
         .where(CIType.code.in_(codes))
-        .order_by(CI.id)
     )
     if status_codes:
-        stmt = stmt.where(CI.status.in_(status_codes))
-    nodes = db.scalars(stmt).all()
-    node_ids = {c.id for c in nodes}
+        base = base.where(CI.status.in_(status_codes))
 
+    # всего узлов под фильтром (для баннера «показаны не все»)
+    total_nodes = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+
+    truncated = total_nodes > limit
+    if root is not None:
+        # R2-1: BFS от корня по связям (соседи могут выходить за типы — их
+        # отсекает фильтр base), cap — limit.
+        visited = {root}
+        frontier = {root}
+        hit_cap = False
+        for _ in range(depth):
+            if not frontier or len(visited) >= limit:
+                hit_cap = hit_cap or bool(frontier)
+                break
+            edges = db.execute(
+                select(Relationship.src_ci_id, Relationship.dst_ci_id).where(
+                    or_(
+                        Relationship.src_ci_id.in_(frontier),
+                        Relationship.dst_ci_id.in_(frontier),
+                    )
+                )
+            ).all()
+            nxt: set[int] = set()
+            for s, d in edges:
+                for x in (s, d):
+                    if x not in visited:
+                        visited.add(x)
+                        nxt.add(x)
+            frontier = nxt
+            if len(visited) >= limit:
+                hit_cap = True
+                break
+        keep = sorted(visited)[:limit]
+        # баннер «показаны не все» — только про cap; обрезка по depth осознанна
+        truncated = hit_cap
+        node_rows = db.execute(base.where(CI.id.in_(keep)) if keep else base.where(False)).all()
+    else:
+        node_rows = db.execute(base.order_by(CI.id).limit(limit)).all()
+
+    node_ids = {r.id for r in node_rows}
     # только связи внутри выбранных типов
     rel_stmt = (
         select(Relationship)
@@ -276,10 +379,8 @@ def get_graph(
     elapsed_ms = (time.perf_counter() - started) * 1000
     return GraphOut(
         nodes=[
-            GraphNode(
-                id=c.id, label=c.name, type_code=c.ci_type.code, status=c.status
-            )
-            for c in nodes
+            GraphNode(id=r.id, label=r.name, type_code=r.code, status=r.status)
+            for r in node_rows
         ],
         edges=[
             GraphEdge(
@@ -288,6 +389,134 @@ def get_graph(
             for r in rels
         ],
         build_ms=round(elapsed_ms, 2),
+        truncated=truncated,
+        total=total_nodes,
+    )
+
+
+# ---------------------------------------------------------------------------
+# R2-4: серверный CSV-экспорт (все отфильтрованные строки, видимый порядок)
+# ---------------------------------------------------------------------------
+@router.get("/export", summary="Экспорт реестра КЕ в CSV (серверный)")
+def export_cis(
+    q: str | None = None,
+    type: str | None = Query(default=None, description="code типа КЕ"),
+    status: CIStatus | None = None,
+    os: str | None = None,
+    ip: str | None = None,
+    sort: str | None = None,
+    order: Literal["asc", "desc"] = "asc",
+):
+    conds = _ci_conditions(q, status, os, ip)
+    order_clauses = _ci_order(sort, order)
+
+    def make_rows(page: int, page_size: int):
+        with SessionLocal() as s:
+            stmt = (
+                select(
+                    CI.id,
+                    CI.name,
+                    CIType.name.label("type_name"),
+                    CI.status,
+                    CI.attributes,
+                    CI.managed_by,
+                    CI.created_at,
+                )
+                .join(CIType, CI.ci_type_id == CIType.id)
+            )
+            for cond in conds:
+                stmt = stmt.where(cond)
+            if type:
+                stmt = stmt.where(CIType.code == type)
+            stmt = stmt.order_by(*order_clauses).offset((page - 1) * page_size).limit(page_size)
+            return [
+                [
+                    r.id,
+                    r.name,
+                    r.type_name,
+                    csvx.CI_STATUS_LABELS.get(
+                        r.status.value if hasattr(r.status, "value") else str(r.status),
+                        str(r.status),
+                    ),
+                    (r.attributes or {}).get("ip") or "",
+                    (r.attributes or {}).get("os") or "",
+                    r.managed_by or "",
+                    csvx.fmt_dt(r.created_at),
+                ]
+                for r in s.execute(stmt).all()
+            ]
+
+    return csvx.csv_stream_response(
+        ["ID", "Имя", "Тип", "Статус", "IP", "ОС", "Ответственный", "Создано"],
+        make_rows,
+        "cmdb_ci",
+    )
+
+
+# ---------------------------------------------------------------------------
+# R2-5: серверная группировка — cap на группу, DOM bounded
+# ---------------------------------------------------------------------------
+@router.get("/grouped", response_model=CIGroupedOut, summary="Реестр КЕ по типам (серверно)")
+def list_cis_grouped(
+    db: DbSession,
+    q: str | None = None,
+    type: str | None = Query(default=None, description="code типа КЕ"),
+    status: CIStatus | None = None,
+    per_group: int = Query(default=50, ge=1, le=200, description="Строк на группу"),
+):
+    conds = _ci_conditions(q, status)
+    rn = func.row_number().over(partition_by=CI.ci_type_id, order_by=CI.id).label("rn")
+    subq = select(CI.id.label("id"), CI.ci_type_id.label("ci_type_id"), rn)
+    if type:
+        subq = subq.join(CIType, CI.ci_type_id == CIType.id).where(CIType.code == type)
+    for cond in conds:
+        subq = subq.where(cond)
+    subq = subq.subquery()
+    picked = db.execute(
+        select(subq.c.id, subq.c.ci_type_id).where(subq.c.rn <= per_group)
+    ).all()
+
+    count_stmt = select(CI.ci_type_id, func.count(CI.id))
+    if type:
+        count_stmt = count_stmt.join(CIType, CI.ci_type_id == CIType.id).where(
+            CIType.code == type
+        )
+    for cond in conds:
+        count_stmt = count_stmt.where(cond)
+    counts = dict(db.execute(count_stmt.group_by(CI.ci_type_id)).all())
+
+    ids_by_type: dict[int, list[int]] = {}
+    for cid, tid in picked:
+        ids_by_type.setdefault(tid, []).append(cid)
+
+    ci_rows = {}
+    if ids_by_type:
+        all_ids = [cid for lst in ids_by_type.values() for cid in lst]
+        for c in db.scalars(
+            select(CI).where(CI.id.in_(all_ids)).options(selectinload(CI.employee))
+        ).all():
+            ci_rows[c.id] = c
+
+    groups = []
+    if ids_by_type:
+        types_present = db.scalars(
+            select(CIType).where(CIType.id.in_(ids_by_type.keys())).order_by(CIType.id)
+        ).all()
+        for t in types_present:
+            items = [CIOut.model_validate(ci_rows[cid]) for cid in sorted(ids_by_type[t.id])]
+            groups.append(
+                CIGroup(
+                    type_id=t.id,
+                    type_code=t.code,
+                    type_name=t.name,
+                    total=counts.get(t.id, len(items)),
+                    items=items,
+                )
+            )
+    return CIGroupedOut(
+        per_group=per_group,
+        total=sum(counts.values()),
+        groups=groups,
     )
 
 
@@ -310,36 +539,8 @@ def list_cis(
     ),
     order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
-    # Белый список колонок: никакой пользовательский ввод в order_by не попадает.
-    SORT_FIELDS = {
-        "name": CI.name,
-        "status": CI.status,
-        "ci_type_id": CI.ci_type_id,
-        "managed_by": CI.managed_by,
-        "created_at": CI.created_at,
-        "updated_at": CI.updated_at,
-    }
-
-    def attr_like(key: str, value: str):
-        return CI.attributes[key].astext.ilike(f"%{value}%")
-
-    conditions = []
-    if q:
-        pattern = f"%{q}%"
-        conditions.append(
-            or_(
-                CI.name.ilike(pattern),
-                CI.description.ilike(pattern),
-                attr_like("ip", q),
-                attr_like("os", q),
-            )
-        )
-    if status:
-        conditions.append(CI.status == status)
-    if ip:
-        conditions.append(attr_like("ip", ip))
-    if os:
-        conditions.append(attr_like("os", os))
+    # R2: единый набор фильтров/сортировки со списком и экспортом
+    conditions = _ci_conditions(q, status, os, ip)
 
     count_stmt = select(func.count(CI.id))
     stmt = select(CI)
@@ -351,13 +552,7 @@ def list_cis(
         count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
-    order_col = SORT_FIELDS.get(sort or "")
-    if order_col is None:
-        stmt = stmt.order_by(CI.id)
-    else:
-        # Стабильная страницация: вторичный ключ — id.
-        order_col = order_col.asc() if order == "asc" else order_col.desc()
-        stmt = stmt.order_by(order_col, CI.id)
+    stmt = stmt.order_by(*_ci_order(sort, order))
     rows = db.scalars(
         stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
@@ -409,8 +604,12 @@ def get_ci(ci_id: int, db: DbSession):
         for _, s, lic in sw_rows
     ]
 
+    # R2-6: cap на аварии — карточка не тянет неограниченный список
     alarms = db.scalars(
-        select(Alarm).where(Alarm.ci_id == ci_id).order_by(Alarm.started_at.desc())
+        select(Alarm)
+        .where(Alarm.ci_id == ci_id)
+        .order_by(Alarm.started_at.desc())
+        .limit(200)
     ).all()
 
     history = db.scalars(

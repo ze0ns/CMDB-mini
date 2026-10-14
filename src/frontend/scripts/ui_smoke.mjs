@@ -300,16 +300,24 @@ await waitFor(() => !new URLSearchParams(window.location.search).has('q'), 'clea
 await waitFor(() => totalText() === totalBeforeSearch, 'full list restored');
 console.log('OK: реестр КЕ — очистка поиска возвращает полный список');
 
-// 4d. P2-4: экспорт CSV с текущими фильтрами (файл скачивается в браузер)
+// 4d. P2-4/R2-4: экспорт CSV — серверный, наследует фильтры и сортировку
 const exportBtn = [...doc.querySelectorAll('button')].find((b) =>
   b.textContent.includes('Экспорт CSV'),
 );
 if (!exportBtn) throw new Error('кнопка «Экспорт CSV» не найдена в реестре КЕ');
+smokeReqs.length = 0;
 exportBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const dl = await waitFor(() => doc.querySelector('a[download]'), 'csv download anchor');
 if (!dl.getAttribute('download').startsWith('cmdb_ci_'))
   throw new Error(`имя CSV-файла реестра: ${dl.getAttribute('download')}`);
-console.log(`OK: реестр КЕ — экспорт CSV (${dl.getAttribute('download')})`);
+if (!/^(blob:|data:)/.test(dl.getAttribute('href') || ''))
+  throw new Error('CSV реестра не скачан (href: ' + (dl.getAttribute('href') || '') + ')');
+const expReq = smokeReqs.find((r) => r.startsWith('/api/ci/export'));
+if (!expReq) throw new Error('R2-4: экспорт не ходит на сервер (/api/ci/export)');
+const expQs = new URLSearchParams(expReq.split('?')[1] || '');
+if (expQs.get('sort') !== 'name' || !expQs.has('order'))
+  throw new Error(`R2-4: экспорт не наследует сортировку: ${expReq}`);
+console.log(`OK: реестр КЕ — серверный экспорт CSV (${dl.getAttribute('download')}, ${expQs.get('sort')}/${expQs.get('order')})`);
 
 // 5. фильтр по типу через query-параметр
 window.history.pushState({}, '', '/ci?type=server');
@@ -320,10 +328,16 @@ console.log('OK: фильтрация реестра работает');
 // 5b. группировка по типу в реестре КЕ
 const ciGroupSwitch = doc.querySelector('.ant-switch');
 if (!ciGroupSwitch) throw new Error('переключатель «Группировать по типу» не найден');
+smokeReqs.length = 0;
 ciGroupSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await waitFor(() => doc.querySelectorAll('.grouped-table-group').length, 'grouped CI table');
-if (doc.querySelector('.ant-pagination'))
-  throw new Error('в режиме группировки пагинация не должна показываться');
+await waitFor(() => smokeReqs.some((r) => r.startsWith('/api/ci/grouped?')), 'R2-5: запрос /api/ci/grouped');
+// R2-5: DOM ограничен — нет общей пагинации реестра (группы пагинируются внутри)
+const strayPag = [...doc.querySelectorAll('.ant-pagination')].filter(
+  (el) => !el.closest('.grouped-table-group'),
+);
+if (strayPag.length)
+  throw new Error('в режиме группировки пагинация реестра не должна показываться');
 console.log('OK: реестр КЕ — группировка по типу (секции со счётчиками)');
 // вернуть обычный табличный вид
 doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -563,16 +577,60 @@ for (const btn of ['Редактировать', 'Связь', 'Установи
 }
 console.log('OK: карточка КЕ — кнопки действий (редактирование, связи, ПО) на месте');
 
-// 8. топология (ТЗ 4.6: React Flow, ≤1.5 с, легенда)
+// 7b. R2-2/R2-3: пикер «Связь» ищет на сервере (bounded page_size, debounce)
+const relBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Связь');
+if (relBtn) {
+  relBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // в DOM живут и скрытые модалки (GlobalSearch, не до конца размонтированная
+  // модалка перемещения) — ищем окно строго по заголовку
+  const byTitle = () =>
+    [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.querySelector('.ant-modal-title')?.textContent || '').includes('Новая связь'),
+    );
+  await waitFor(byTitle, 'модалка связи открыта');
+  smokeReqs.length = 0;
+  // уникальный q — searchValue модалки может сохраниться с прошлого открытия
+  const relQ = `rel${String(Date.now()).slice(-6)}`;
+  // в модалке три комбобокса — ищем input именно поля «Связанная КЕ»
+  const relField = [...byTitle().querySelectorAll('.ant-form-item')].find((fi) =>
+    fi.textContent.includes('Связанная КЕ'),
+  );
+  const relInput = relField && relField.querySelector('input');
+  if (!relInput) throw new Error('R2-2: не найден input пикера «Связанная КЕ»');
+  setInput(relInput, relQ);
+  await waitFor(
+    () =>
+      smokeReqs.some(
+        (r) => r.startsWith('/api/ci?') && r.includes(`q=${relQ}`) && r.includes('page_size=20'),
+      ),
+    `R2-2: серверный поиск КЕ в пикере (q=${relQ} + page_size=20)`,
+  );
+  const relCancel = [...byTitle().querySelectorAll('button')].find(
+    (b) => b.textContent.trim() === 'Отмена',
+  );
+  relCancel?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => {
+    const wrap = doc.querySelector('.ant-modal-wrap');
+    return !wrap || (wrap.getAttribute('style') || '').includes('none');
+  }, 'модалка связи закрыта');
+  console.log('OK: R2-2 — КЕ-пикер ищет на сервере (страница ≤20, не выгрузка 200/500)');
+}
+
+// 8. топология (ТЗ 4.6: React Flow, ≤1.5 с, легенда).
+// R2-1: полный клиентский TTI — от навигации до отрисованных узлов
+// (чанк + запрос + dagre-раскладка + render), а не только серверный build_ms.
+const topoTti0 = Date.now();
 goto('/topology');
 await waitFor(() => text().includes('построение:'), 'topology page');
 const graphNodeCount = await waitFor(
   () => doc.querySelectorAll('.react-flow__node').length,
   'graph nodes',
 );
+const topoTti = Date.now() - topoTti0;
+if (topoTti > 1500) throw new Error(`R2-1: полный TTI топологии ${topoTti} мс > 1500 мс`);
 if (!text().includes('клик по узлу')) throw new Error('легенда графа не отрисована');
 if (!/норма ≤ 1500 мс/.test(text())) throw new Error('норматив времени построения не показан');
-console.log(`OK: топология — ${graphNodeCount} узлов, легенда и тайминг отрисованы`);
+console.log(`OK: топология — ${graphNodeCount} узлов, легенда и тайминг отрисованы; полный TTI ${topoTti} мс ≤ 1500`);
 
 // 8b. P2-5: фильтр по статусу (URL), поиск узла с подсветкой, легенда связей, полный экран
 const topoSearch = doc.querySelector('input[placeholder="Поиск узла…"]');
@@ -641,11 +699,14 @@ const assetExportBtn = [...doc.querySelectorAll('button')].find((b) =>
   b.textContent.includes('Экспорт CSV'),
 );
 if (!assetExportBtn) throw new Error('кнопка «Экспорт CSV» не найдена в ИТ-Активах');
+smokeReqs.length = 0;
 assetExportBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const dlAssets = await waitFor(() => doc.querySelector('a[download]'), 'assets csv download');
 if (!dlAssets.getAttribute('download').startsWith('cmdb_it_assets_'))
   throw new Error(`имя CSV-файла активов: ${dlAssets.getAttribute('download')}`);
-console.log('OK: ИТ-Активы — экспорт CSV');
+if (!smokeReqs.some((r) => r.startsWith('/api/it-assets/export')))
+  throw new Error('R2-4: экспорт активов не ходит на сервер');
+console.log('OK: ИТ-Активы — экспорт CSV (серверный)');
 
 // 9d. QR-идентификация ИТ-актива в выезжающей карточке (Drawer)
 const assetRow = doc.querySelector('.ant-table-tbody tr.ant-table-row');
@@ -696,6 +757,21 @@ if (journalRows.length) {
   if (!hasPrint) throw new Error('в журнале нет кнопки «Печать» у записи акта');
 }
 console.log('OK: журнал приёма-передачи — реестр актов, фильтры и печать');
+
+// 9f2. R2-6: сортировка журнала — серверная (белый список sort/order в movements)
+smokeReqs.length = 0;
+goto('/movements?sort=ci_name&order=asc&page=1');
+await waitFor(
+  () =>
+    smokeReqs.some(
+      (r) =>
+        r.startsWith('/api/movements?') &&
+        r.includes('sort=ci_name') &&
+        r.includes('order=asc'),
+    ),
+  'R2-6: журнал — запрос с sort=ci_name&order=asc',
+);
+console.log('OK: R2-6 — сортировка журнала передаётся на сервер');
 
 // 9g. R1-4/R1-6: контракт реестров — «Всего:» везде (рендерится только через DataTable)
 for (const [path, title] of [

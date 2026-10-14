@@ -17,8 +17,9 @@ export const fmtStamp = (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss');
 
 // dayjs -> 'YYYY-MM-DD' для query-параметров; undefined — чтобы удалить параметр.
 export const toISODate = (d) => (d ? dayjs(d).format(ISO_DATE) : undefined);
-// dayjs -> ISO datetime для тела запроса (даты лицензий и т.п.); null — очистить.
-export const toISODateTime = (d) => (d ? d.toISOString() : null);
+// dayjs -> ISO datetime с исходным смещением ('...T00:00:00+03:00') — сервер
+// сохраняет верный инстант; для КАЛЕНДАРНЫХ дат используй toISODate (R2-7).
+export const toISODateTime = (d) => (d ? d.format('YYYY-MM-DDTHH:mm:ssZ') : null);
 
 // Строка из URL: оставляем только корректный ISO-формат, иначе пусто.
 export const isoOrEmpty = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s : '');

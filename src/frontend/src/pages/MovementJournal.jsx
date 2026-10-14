@@ -27,6 +27,8 @@ export default function MovementJournal() {
     date_from: '',
     date_to: '',
     with_act_only: false,
+    sort: undefined,
+    order: undefined,
   });
   useDocumentTitle('Журнал приёма-передачи');
 
@@ -36,6 +38,9 @@ export default function MovementJournal() {
   const dateFrom = isoOrEmpty(st.date_from);
   const dateTo = isoOrEmpty(st.date_to);
   const withActOnly = st.with_act_only;
+  // R2-6: сортировка журнала — серверная (белый список в movements.py)
+  const sort = st.sort;
+  const order = st.order;
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
@@ -57,13 +62,20 @@ export default function MovementJournal() {
       if (dateFrom) params.set('date_from', dateFrom);
       if (dateTo) params.set('date_to', dateTo);
       if (withActOnly) params.set('with_act_only', 'true');
+      if (sort) {
+        params.set('sort', sort);
+        params.set('order', order || 'asc');
+      }
       return api(`/api/movements?${params}`, { signal });
     },
-    [page, pageSize, q, dateFrom, dateTo, withActOnly],
+    [page, pageSize, q, dateFrom, dateTo, withActOnly, sort, order],
     { initial: { items: [], total: 0 } },
   );
   const rows = data?.items ?? [];
   const total = data?.total ?? 0;
+
+  const sortOrderFor = (field) =>
+    sort === field ? (order === 'asc' ? 'ascend' : 'descend') : null;
 
   const rangeValue =
     dateFrom || dateTo ? [parseISODate(dateFrom), parseISODate(dateTo)] : null;
@@ -73,35 +85,53 @@ export default function MovementJournal() {
       title: 'Перемещение',
       dataIndex: 'created_at',
       width: 150,
+      sorter: true,
+      sortOrder: sortOrderFor('created_at'),
       render: (v) => fmtDateTime(v),
     },
     {
       title: '№ акта',
       dataIndex: 'act_number',
       width: 110,
+      sorter: true,
+      sortOrder: sortOrderFor('act_number'),
       render: (v) => v || <Typography.Text type="secondary">б/н</Typography.Text>,
     },
     {
       title: 'Дата акта',
       dataIndex: 'act_date',
       width: 110,
+      sorter: true,
+      sortOrder: sortOrderFor('act_date'),
       render: (v) => fmtDate(v),
     },
     {
       title: 'КЕ',
       dataIndex: 'ci_name',
+      sorter: true,
+      sortOrder: sortOrderFor('ci_name'),
       render: (name, row) => <Link to={`/ci/${row.ci_id}`}>{name}</Link>,
     },
     {
       title: 'От кого',
       dataIndex: 'from_name',
+      sorter: true,
+      sortOrder: sortOrderFor('from_name'),
       render: (v) => v || '— (не назначен)',
     },
-    { title: 'Кому', dataIndex: 'to_name', render: (v) => v || '—' },
+    {
+      title: 'Кому',
+      dataIndex: 'to_name',
+      sorter: true,
+      sortOrder: sortOrderFor('to_name'),
+      render: (v) => v || '—',
+    },
     {
       title: 'Кто выполнил',
       dataIndex: 'moved_by',
       width: 130,
+      sorter: true,
+      sortOrder: sortOrderFor('moved_by'),
       render: (v) => v || '—',
     },
     {
@@ -177,7 +207,17 @@ export default function MovementJournal() {
         dataSource={rows}
         loading={loading}
         scroll={{ x: 1100 }}
-        onChange={(pag) => setSt({ page: pag.current, page_size: pag.pageSize })}
+        onChange={(pag, _f, sorter) => {
+          const patch = { page: pag.current, page_size: pag.pageSize };
+          if (sorter && sorter.order && sorter.field != null) {
+            patch.sort = sorter.field;
+            patch.order = sorter.order === 'ascend' ? 'asc' : 'desc';
+          } else {
+            patch.sort = undefined;
+            patch.order = undefined;
+          }
+          setSt(patch);
+        }}
         pagination={{
           current: page,
           pageSize,

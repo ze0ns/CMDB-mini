@@ -261,6 +261,23 @@ class CIOut(ORMModel):
     updated_at: datetime
 
 
+class CIGroup(BaseModel):
+    type_id: int
+    type_code: str
+    type_name: str
+    total: int  # всего записей в группе под фильтром
+    items: list[CIOut]  # не больше per_group (R2-5)
+
+
+class CIGroupedOut(BaseModel):
+    """R2-5: серверная группировка — каждая группа ограничена per_group,
+    DOM страниц bounded; «Показать все» досчитывает группу отдельно."""
+
+    per_group: int
+    total: int
+    groups: list[CIGroup]
+
+
 class CICreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
     ci_type_id: int
@@ -387,6 +404,8 @@ class LicenseOut(ORMModel):
 class LicenseWithUtil(LicenseOut):
     assigned: int
     available: int
+    software_name: str | None = None  # R2-2: имя ПО в строке — клиентский
+    # справочник-«затенитель» (page_size=500) для колонок/подписей больше не нужен
 
 
 class LicenseCreate(BaseModel):
@@ -429,6 +448,10 @@ class GraphOut(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
     build_ms: float
+    # R2-1: серверный cap графа. total — число узлов под фильтром (до cap),
+    # truncated — «показаны не все» (фронт рисует баннер).
+    truncated: bool = False
+    total: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -446,6 +469,20 @@ class ItAssetOut(ORMModel):
     cost: float | None
     created_at: datetime
     updated_at: datetime
+
+
+class ItAssetGroup(BaseModel):
+    category: str
+    total: int
+    items: list[ItAssetOut]
+
+
+class ItAssetsGroupedOut(BaseModel):
+    """R2-5: серверная группировка ИТ-Активов по категории."""
+
+    per_group: int
+    total: int
+    groups: list[ItAssetGroup]
 
 
 class ItAssetCreate(BaseModel):

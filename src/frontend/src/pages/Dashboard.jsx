@@ -50,11 +50,22 @@ export default function Dashboard() {
     { initial: null },
   );
 
-  // P2-2: интервал авто-обновления; останавливается при переходе со страницы
+  // P2-2: интервал авто-обновления; останавливается при переходе со страницы.
+  // R2-8: в фоновой вкладке тик не запускает запрос (10 клиентов не плодят
+  // N×сканов в минуту); возврат на видимую вкладку обновляет сразу.
   useEffect(() => {
     if (!auto) return undefined;
-    const timer = setInterval(load, AUTO_REFRESH_MS);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, AUTO_REFRESH_MS);
+    const onVis = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [auto, load]);
 
   if (error) {
@@ -170,7 +181,7 @@ export default function Dashboard() {
           <Typography.Text strong>Дефицит (превышена утилизация)</Typography.Text>
           <DataTable
             size="small"
-            rowKey="license_id"
+            rowKey="software_id"
             style={{ marginTop: 8 }}
             dataSource={data.license_alerts.deficit}
             pagination={false}

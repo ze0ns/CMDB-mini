@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+
+from app import biztime
 
 from app.audit import log_action, log_model_changes
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
@@ -44,7 +47,19 @@ def list_software(
     page_size: PageSizeParam = 50,
     q: str | None = Query(default=None, description="поиск по имени/вендору"),
     sw_type: SoftwareType | None = None,
+    sort: str | None = Query(
+        default=None,
+        description="R2-6 сортировка: name, vendor, sw_type, version, created_at",
+    ),
+    order: Literal["asc", "desc"] = Query(default="asc"),
 ):
+    sort_map = {
+        "name": Software.name,
+        "vendor": Software.vendor,
+        "sw_type": Software.sw_type,
+        "version": Software.version,
+        "created_at": Software.created_at,
+    }
     stmt = select(Software)
     count_stmt = select(func.count(Software.id))
     if q:
@@ -57,10 +72,12 @@ def list_software(
         count_stmt = count_stmt.where(Software.sw_type == sw_type)
 
     total = db.scalar(count_stmt) or 0
+    sort_col = sort_map.get(sort or "name") or Software.name
+    stmt = stmt.order_by(
+        (sort_col.asc() if order == "asc" else sort_col.desc()), Software.id
+    )
     rows = db.scalars(
-        stmt.order_by(Software.name)
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
     return Page[SoftwareOut](
         items=[SoftwareOut.model_validate(r) for r in rows],
@@ -201,28 +218,62 @@ def list_licenses(
     expiring_days: int | None = Query(
         default=None, ge=0, description="истекающие в течение N дней"
     ),
+    q: str | None = Query(
+        default=None, description="R2-6 поиск: номер договора / имя ПО"
+    ),
+    sort: str | None = Query(
+        default=None,
+        description="R2-6 сортировка: expires_at, created_at, contract_number, purchase_qty, software_id",
+    ),
+    order: Literal["asc", "desc"] = Query(default="asc"),
 ):
+    sort_map = {
+        "expires_at": License.expires_at,
+        "created_at": License.created_at,
+        "contract_number": License.contract_number,
+        "purchase_qty": License.purchase_qty,
+        "software_id": License.software_id,
+    }
     stmt = select(License)
     count_stmt = select(func.count(License.id))
     if software_id:
         stmt = stmt.where(License.software_id == software_id)
         count_stmt = count_stmt.where(License.software_id == software_id)
+    if q:
+        pattern = f"%{q}%"
+        cond = License.contract_number.ilike(pattern) | Software.name.ilike(pattern)
+        stmt = stmt.join(Software, License.software_id == Software.id).where(cond)
+        count_stmt = count_stmt.join(
+            Software, License.software_id == Software.id
+        ).where(cond)
     if expiring_days is not None:
-        limit = datetime.now(timezone.utc) + timedelta(days=expiring_days)
-        cond = License.expires_at.between(datetime.now(timezone.utc), limit)
+        # R2-7: окно по бизнес-календарю (полночь BUSINESS_TZ), не по «now+days»
+        start, end = biztime.expiring_bounds(expiring_days)
+        cond = License.expires_at >= start
+        cond = cond & (License.expires_at < end)
         stmt = stmt.where(cond)
         count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
+    sort_col = sort_map.get(sort or "expires_at") or License.expires_at
+    stmt = stmt.order_by(
+        (sort_col.asc() if order == "asc" else sort_col.desc()).nulls_last(),
+        License.id,
+    )
     rows = db.scalars(
-        stmt.order_by(License.expires_at.asc().nulls_last())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
 
     items = []
     include_key = _is_admin(user)
     util = _utilization_map(db, [l.software_id for l in rows])
+    names = dict(
+        db.execute(
+            select(Software.id, Software.name).where(
+                Software.id.in_({l.software_id for l in rows})
+            )
+        ).all()
+    ) if rows else {}
     for lic in rows:
         purchased, assigned = util.get(lic.software_id, (0, 0))
         items.append(
@@ -230,6 +281,7 @@ def list_licenses(
                 **_license_out(lic, include_key=include_key).model_dump(),
                 assigned=assigned,
                 available=max(purchased - assigned, 0),
+                software_name=names.get(lic.software_id),
             )
         )
     return Page[LicenseWithUtil](
@@ -400,36 +452,70 @@ def unassign_software(ci_id: int, sw_id: int, db: DbSession, user: CurrentUser):
     summary="Дефицит и истекающие лицензии",
 )
 def license_alerts(db: DbSession, warning_days: int = Query(default=30, ge=0)):
-    now = datetime.now(timezone.utc)
-    horizon = now + timedelta(days=warning_days)
+    """R2-7/R2-8: SQL-агрегация вместо полной таблицы на каждый запрос.
 
-    licenses = db.scalars(select(License)).all()
-    expiring, deficit = [], []
-    util = _utilization_map(db, [l.software_id for l in licenses])
-    sw_names: dict[int, str] = dict(
-        db.execute(
-            select(Software.id, Software.name).where(
-                Software.id.in_(list(dict.fromkeys(l.software_id for l in licenses)))
-            )
-        ).all()
-    ) if licenses else {}
-    for lic in licenses:
-        purchased, assigned = util.get(lic.software_id, (0, 0))
-        sw_name = sw_names.get(lic.software_id)
-        available = purchased - assigned
-        if available < 0:
-            deficit.append({
-                "license_id": lic.id,
-                "software": sw_name,
-                "purchased": purchased,
-                "assigned": assigned,
-                "shortage": -available,
-            })
-        if lic.expires_at and now <= lic.expires_at <= horizon:
-            expiring.append({
-                "license_id": lic.id,
-                "software": sw_name,
-                "expires_at": lic.expires_at.isoformat(),
-                "days_left": (lic.expires_at - now).days,
-            })
+    expiring: окно по бизнес-календарю (biztime) с cap 500;
+    deficit: одна строка на ПО (раньше дублировался на каждую лицензию
+    сверхнормативного ПО — и ключ React-строки license_id это маскировал).
+    """
+    start, end = biztime.expiring_bounds(warning_days)
+    exp_rows = db.execute(
+        select(License, Software.name)
+        .join(Software, License.software_id == Software.id)
+        .where(
+            License.expires_at.isnot(None),
+            License.expires_at >= start,
+            License.expires_at < end,
+        )
+        .order_by(License.expires_at)
+        .limit(500)
+    ).all()
+    expiring = [
+        {
+            "license_id": lic.id,
+            "software": name,
+            "expires_at": lic.expires_at.isoformat(),
+            "days_left": biztime.days_left(lic.expires_at),
+        }
+        for lic, name in exp_rows
+    ]
+
+    purchased_q = (
+        select(
+            License.software_id.label("software_id"),
+            func.coalesce(func.sum(License.purchase_qty), 0).label("purchased"),
+        )
+        .group_by(License.software_id)
+        .subquery()
+    )
+    assigned_q = (
+        select(
+            CISoftware.software_id.label("software_id"),
+            func.count(CISoftware.id).label("assigned"),
+        )
+        .group_by(CISoftware.software_id)
+        .subquery()
+    )
+    d_rows = db.execute(
+        select(
+            purchased_q.c.software_id,
+            Software.name,
+            purchased_q.c.purchased,
+            func.coalesce(assigned_q.c.assigned, 0),
+        )
+        .select_from(purchased_q)
+        .join(Software, Software.id == purchased_q.c.software_id)
+        .outerjoin(assigned_q, assigned_q.c.software_id == purchased_q.c.software_id)
+        .where(func.coalesce(assigned_q.c.assigned, 0) > purchased_q.c.purchased)
+    ).all()
+    deficit = [
+        {
+            "software_id": sid,
+            "software": name,
+            "purchased": int(p),
+            "assigned": int(a),
+            "shortage": int(a) - int(p),
+        }
+        for sid, name, p, a in d_rows
+    ]
     return {"deficit": deficit, "expiring": expiring, "warning_days": warning_days}

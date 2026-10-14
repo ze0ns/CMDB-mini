@@ -11,7 +11,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
 
+from app import export as csvx
 from app.audit import log_action, log_model_changes
+from app.db import SessionLocal
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app.models import (
     Alarm,
@@ -29,6 +31,8 @@ from app.models import (
 from app.schemas import (
     AssetCIRef,
     CIRef,
+    ItAssetGroup,
+    ItAssetsGroupedOut,
     ItAssetCIAttach,
     ItAssetCreate,
     ItAssetDetail,
@@ -41,6 +45,37 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/api/it-assets", tags=["it-assets"])
+
+ASSET_SORT_FIELDS = {
+    "name": ItAsset.name,
+    "asset_code": ItAsset.asset_code,
+    "category": ItAsset.category,
+    "status": ItAsset.status,
+    "cost": ItAsset.cost,
+    "owner": ItAsset.owner,
+    "created_at": ItAsset.created_at,
+}
+
+
+def _asset_conditions(q, status, category) -> list:
+    conditions = []
+    if q:
+        pattern = f"%{q}%"
+        conditions.append(
+            or_(ItAsset.name.ilike(pattern), ItAsset.asset_code.ilike(pattern))
+        )
+    if status:
+        conditions.append(ItAsset.status == status)
+    if category:
+        conditions.append(ItAsset.category == category)
+    return conditions
+
+
+def _asset_order(sort, order) -> tuple:
+    col = ASSET_SORT_FIELDS.get(sort or "")
+    if col is None:
+        return (ItAsset.id,)
+    return ((col.asc() if order == "asc" else col.desc()), ItAsset.id)
 
 
 def _get_asset(db: DbSession, asset_id: int) -> ItAsset:
@@ -118,27 +153,8 @@ def list_assets(
     ),
     order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
-    # Белый список колонок: никакой пользовательский ввод в order_by не попадает.
-    SORT_FIELDS = {
-        "name": ItAsset.name,
-        "asset_code": ItAsset.asset_code,
-        "category": ItAsset.category,
-        "status": ItAsset.status,
-        "cost": ItAsset.cost,
-        "owner": ItAsset.owner,
-        "created_at": ItAsset.created_at,
-    }
-
-    conditions = []
-    if q:
-        pattern = f"%{q}%"
-        conditions.append(
-            or_(ItAsset.name.ilike(pattern), ItAsset.asset_code.ilike(pattern))
-        )
-    if status:
-        conditions.append(ItAsset.status == status)
-    if category:
-        conditions.append(ItAsset.category == category)
+    # R2: единый набор фильтров/сортировки со списком и экспортом
+    conditions = _asset_conditions(q, status, category)
 
     count_stmt = select(func.count(ItAsset.id))
     stmt = select(ItAsset)
@@ -147,13 +163,7 @@ def list_assets(
         count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
-    order_col = SORT_FIELDS.get(sort or "")
-    if order_col is None:
-        stmt = stmt.order_by(ItAsset.id)
-    else:
-        # Стабильная страницация: вторичный ключ — id.
-        order_col = order_col.asc() if order == "asc" else order_col.desc()
-        stmt = stmt.order_by(order_col, ItAsset.id)
+    stmt = stmt.order_by(*_asset_order(sort, order))
     rows = db.scalars(
         stmt.offset((page - 1) * page_size).limit(page_size)
     ).all()
@@ -162,6 +172,111 @@ def list_assets(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+# ---------------------------------------------------------------------------
+# R2-4: серверный CSV-экспорт (все отфильтрованные строки, видимый порядок)
+# ---------------------------------------------------------------------------
+@router.get("/export", summary="Экспорт ИТ-Активов в CSV (серверный)")
+def export_assets(
+    q: str | None = None,
+    status: ItAssetStatus | None = None,
+    category: str | None = None,
+    sort: str | None = None,
+    order: Literal["asc", "desc"] = "asc",
+):
+    conds = _asset_conditions(q, status, category)
+    order_clauses = _asset_order(sort, order)
+
+    def make_rows(page: int, page_size: int):
+        with SessionLocal() as s:
+            stmt = select(ItAsset)
+            for cond in conds:
+                stmt = stmt.where(cond)
+            stmt = stmt.order_by(*order_clauses).offset((page - 1) * page_size).limit(page_size)
+            return [
+                [
+                    r.id,
+                    r.name,
+                    r.asset_code or "",
+                    csvx.ASSET_CATEGORY_LABELS.get(r.category, r.category),
+                    r.owner or "",
+                    csvx.ASSET_STATUS_LABELS.get(
+                        r.status.value if hasattr(r.status, "value") else str(r.status),
+                        str(r.status),
+                    ),
+                    "" if r.cost is None else str(r.cost),
+                    csvx.fmt_date(r.purchase_date),
+                    r.description or "",
+                ]
+                for r in s.scalars(stmt).all()
+            ]
+
+    return csvx.csv_stream_response(
+        [
+            "№",
+            "Название",
+            "Инв. №",
+            "Категория",
+            "Владелец",
+            "Статус",
+            "Стоимость, ₽",
+            "Дата покупки",
+            "Описание",
+        ],
+        make_rows,
+        "cmdb_it_assets",
+    )
+
+
+# ---------------------------------------------------------------------------
+# R2-5: серверная группировка по категории — cap на группу, DOM bounded
+# ---------------------------------------------------------------------------
+@router.get("/grouped", response_model=ItAssetsGroupedOut, summary="ИТ-Активы по категориям (серверно)")
+def list_assets_grouped(
+    db: DbSession,
+    q: str | None = None,
+    status: ItAssetStatus | None = None,
+    category: str | None = None,
+    per_group: int = Query(default=50, ge=1, le=200, description="Строк на группу"),
+):
+    conds = _asset_conditions(q, status, category)
+    rn = func.row_number().over(partition_by=ItAsset.category, order_by=ItAsset.id).label("rn")
+    subq = select(ItAsset.id.label("id"), ItAsset.category.label("category"), rn)
+    for cond in conds:
+        subq = subq.where(cond)
+    subq = subq.subquery()
+    picked = db.execute(
+        select(subq.c.id, subq.c.category).where(subq.c.rn <= per_group)
+    ).all()
+
+    count_stmt = select(ItAsset.category, func.count(ItAsset.id))
+    for cond in conds:
+        count_stmt = count_stmt.where(cond)
+    counts = dict(db.execute(count_stmt.group_by(ItAsset.category)).all())
+
+    ids_by_cat: dict[str, list[int]] = {}
+    for aid, cat in picked:
+        ids_by_cat.setdefault(cat, []).append(aid)
+
+    assets: dict[int, ItAsset] = {}
+    if ids_by_cat:
+        all_ids = [aid for lst in ids_by_cat.values() for aid in lst]
+        for a in db.scalars(select(ItAsset).where(ItAsset.id.in_(all_ids))).all():
+            assets[a.id] = a
+
+    order_of = {c: i for i, c in enumerate(csvx.ASSET_CATEGORY_LABELS)}
+    groups = []
+    for cat in sorted(ids_by_cat, key=lambda c: (order_of.get(c, 99), c or "")):
+        items = [ItAssetOut.model_validate(assets[aid]) for aid in sorted(ids_by_cat[cat])]
+        groups.append(
+            ItAssetGroup(category=cat, total=counts.get(cat, len(items)), items=items)
+        )
+    return ItAssetsGroupedOut(
+        per_group=per_group,
+        total=sum(counts.values()),
+        groups=groups,
     )
 
 

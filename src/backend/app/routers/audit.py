@@ -1,8 +1,10 @@
 """Журнал аудита (ТЗ 4.7): только чтение, удаление запрещено."""
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, or_, select
 
 from app.deps import DbSession, PageParam, PageSizeParam
 from app.models import AuditAction, AuditLog, Role
@@ -20,7 +22,23 @@ def list_audit(
     entity_id: int | None = None,
     action: AuditAction | None = None,
     username: str | None = None,
+    q: str | None = Query(
+        default=None,
+        description="R2-6 поиск: логин, тип/ид сущности, действие, значения изменений",
+    ),
+    sort: str | None = Query(
+        default=None,
+        description="R2-6 сортировка: created_at, username, action, entity_type, entity_id",
+    ),
+    order: Literal["asc", "desc"] | None = Query(default=None),
 ):
+    sort_map = {
+        "created_at": AuditLog.created_at,
+        "username": AuditLog.username,
+        "action": AuditLog.action,
+        "entity_type": AuditLog.entity_type,
+        "entity_id": AuditLog.entity_id,
+    }
     stmt = select(AuditLog)
     count_stmt = select(func.count(AuditLog.id))
     for cond in (
@@ -33,9 +51,30 @@ def list_audit(
             stmt = stmt.where(cond)
             count_stmt = count_stmt.where(cond)
 
+    if q:
+        pattern = f"%{q}%"
+        cond = or_(
+            AuditLog.username.ilike(pattern),
+            AuditLog.entity_type.ilike(pattern),
+            AuditLog.field_name.ilike(pattern),
+            AuditLog.old_value.ilike(pattern),
+            AuditLog.new_value.ilike(pattern),
+            cast(AuditLog.entity_id, Text).ilike(pattern),
+        )
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+
     total = db.scalar(count_stmt) or 0
+    sort_key = sort or "created_at"
+    sort_col = sort_map.get(sort_key) or AuditLog.created_at
+    if order is not None:
+        descending = order == "desc"
+    else:
+        descending = sort_key in ("created_at", "entity_id")
     rows = db.scalars(
-        stmt.order_by(AuditLog.created_at.desc())
+        stmt.order_by(
+            sort_col.desc() if descending else sort_col.asc(), AuditLog.id.desc()
+        )
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

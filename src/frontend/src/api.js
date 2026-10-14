@@ -92,18 +92,26 @@ export async function api(
   return data;
 }
 
-// Собрать все страницы списка (для режима группировки).
+// Собрать все страницы списка (R2-5: параллельно, а не последовательно).
 // Возвращает { items, total, truncated }. Ограничено cap записями.
-export async function apiAll(path, params = {}, { pageSize = 200, cap = 2000, signal } = {}) {
-  const items = [];
-  let total = 0;
-  for (let page = 1; ; page += 1) {
-    const sp = new URLSearchParams({ ...params, page: String(page), page_size: String(pageSize) });
-    const data = await api(`${path}?${sp}`, { signal });
-    const batch = data.items || [];
-    items.push(...batch);
-    total = data.total ?? items.length;
-    if (batch.length < pageSize || items.length >= total || items.length >= cap) break;
+// Первая страница даёт total, остальные (с учётом cap) докачиваются одним
+// Promise.all — на 5000 КЕ cap 2000 — это 10 страниц параллельно вместо
+// 10 последовательных RTT.
+export async function apiAll(path, params = {}, { pageSize = 200, cap = 5000, signal } = {}) {
+  const fetchPage = (page) =>
+    api(`${path}?${new URLSearchParams({ ...params, page: String(page), page_size: String(pageSize) })}`, {
+      signal,
+    });
+  const first = await fetchPage(1);
+  const items = [...(first.items || [])];
+  const total = first.total ?? items.length;
+  const wanted = Math.min(total, cap);
+  const pages = Math.ceil(wanted / pageSize);
+  if (pages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: pages - 1 }, (_, i) => fetchPage(i + 2)),
+    );
+    for (const d of rest) items.push(...(d.items || []));
   }
   return { items, total, truncated: items.length < total };
 }

@@ -5,6 +5,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   Button,
   Card,
   Empty,
@@ -150,7 +151,8 @@ function TopologyInner() {
   // P2-5: фильтры в URL — types/status (CSV) и q (клиентский поиск узла).
   // R1-3: единый useQueryState вместо хенд-ролла updateParams; CSV-массивы
   // (?types=server,software) понимает расширенный хук (§11.1).
-  const [st, setSt] = useQueryState({ types: [], status: [], q: '' });
+    // R2-1: root/depth — подграф вокруг КЕ (BFS на сервере) вместо 5000 узлов
+  const [st, setSt] = useQueryState({ types: [], status: [], q: '', root: undefined, depth: undefined });
   const typesCsv = st.types.join(',');
   const statusCsv = st.status.join(',');
   const q = st.q;
@@ -175,10 +177,13 @@ function TopologyInner() {
       const params = new URLSearchParams();
       if (typesCsv) params.set('types', typesCsv);
       if (statusCsv) params.set('status', statusCsv);
+      // R2-1: серверный cap (limit по умолчанию 500) + опциональный подграф
+      if (st.root) params.set('root', st.root);
+      if (st.depth) params.set('depth', st.depth);
       const qs = params.toString();
       return api(`/api/ci/graph${qs ? `?${qs}` : ''}`, { signal });
     },
-    [typesCsv, statusCsv],
+    [typesCsv, statusCsv, st.root, st.depth],
     { initial: null },
   );
 
@@ -244,6 +249,15 @@ function TopologyInner() {
         title="Топология"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Топология' }]}
       />
+      {graph?.truncated && (
+        // R2-1: явный баннер, что граф усечён серверным лимитом
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`Показаны не все узлы: ${graph.nodes.length} из ${graph.total}. Сузьте фильтры или задайте корень: ?root=<id КЕ>&depth=1..6`}
+        />
+      )}
       <Space wrap style={{ marginBottom: 12 }}>
         <Input
           allowClear

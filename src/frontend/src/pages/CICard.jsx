@@ -30,7 +30,7 @@ import {
   message,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
@@ -38,6 +38,7 @@ import CIFormModal from '../components/CIFormModal';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import IdentityQr from '../components/IdentityQr';
+import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
 import useTypeaheadSearch from '../hooks/useTypeaheadSearch';
 import { fmtDate, fmtDateTime, fmtDateTimeSec, toISODate } from '../lib/format';
@@ -67,38 +68,14 @@ function fmtAttr(value) {
 // ---------------------------------------------------------------------------
 function RelModal({ open, ci, onClose, onSaved }) {
   const [form] = Form.useForm();
-  const [options, setOptions] = useState([]);
   const [saving, setSaving] = useState(false);
-  // R1-2: поиск КЕ — с abort и guard'ом устаревания ответа
-  const runSearch = useTypeaheadSearch();
 
   useEffect(() => {
     if (open) {
       form.resetFields();
-      setOptions([]);
       form.setFieldsValue({ direction: 'out', rel_type: 'depends_on' });
     }
   }, [open, form]);
-
-  const searchCi = async (q) => {
-    if (!q || q.length < 1) {
-      setOptions([]);
-      return;
-    }
-    try {
-      const d = await runSearch((signal) =>
-        api(`/api/ci?q=${encodeURIComponent(q)}&page_size=20`, { signal }),
-      );
-      if (d === undefined) return; // ответ устарел — более новый поиск в полёте
-      setOptions(
-        d.items
-          .filter((i) => i.id !== ci.id)
-          .map((i) => ({ value: i.id, label: `${i.name} (#${i.id})` })),
-      );
-    } catch {
-      setOptions([]);
-    }
-  };
 
   const onFinish = async (values) => {
     setSaving(true);
@@ -150,13 +127,13 @@ function RelModal({ open, ci, onClose, onSaved }) {
           label="Связанная КЕ"
           rules={[{ required: true, message: 'Выберите КЕ' }]}
         >
-          <Select
-            showSearch
-            filterOption={false}
-            onSearch={searchCi}
-            options={options}
-            placeholder="Начните вводить имя…"
-            notFoundContent="Введите имя для поиска"
+          <SearchSelect
+            url="/api/ci"
+            label={(r) => `${r.name} (#${r.id})`}
+            valueKey="id"
+            excludeValues={[ci.id]}
+            placeholder="Начните вводить имя (поиск по серверу)"
+            aria-label="Связанная КЕ"
           />
         </Form.Item>
         <Form.Item
@@ -180,17 +157,6 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const runLicenseSearch = useTypeaheadSearch();
 
-  // R1-2: список ПО грузится через useAsyncList только при открытом окне.
-  const swList = useAsyncList(
-    (signal) =>
-      open
-        ? api('/api/assets/software?page_size=500', { signal })
-        : Promise.resolve({ items: [] }),
-    [open],
-    { initial: { items: [] } },
-  );
-  const software = swList.data?.items ?? [];
-
   useEffect(() => {
     if (open) {
       form.resetFields();
@@ -205,7 +171,7 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
     }
     try {
       const d = await runLicenseSearch((signal) =>
-        api(`/api/assets/licenses?software_id=${swId}&page_size=100`, { signal }),
+        api(`/api/assets/licenses?software_id=${swId}&page_size=50`, { signal }),
       );
       if (d === undefined) return; // быстрый A→B: поздний ответ A отброшен
       setLicenses(d.items);
@@ -264,11 +230,11 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
           label="ПО"
           rules={[{ required: true, message: 'Выберите ПО' }]}
         >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={software.map((s) => ({ value: s.id, label: s.name }))}
-            placeholder="Выберите ПО из справочника"
+          <SearchSelect
+            url="/api/assets/software"
+            label={(row) => `${row.name}${row.version ? ` ${row.version}` : ''} (${row.vendor || '—'})`}
+            placeholder="Выберите ПО — поиск по справочнику"
+            aria-label="ПО"
           />
         </Form.Item>
         <Form.Item name="license_id" label="Лицензия (необязательно)">
@@ -293,46 +259,14 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 function MoveModal({ open, ci, onClose, onSaved }) {
   const [form] = Form.useForm();
-  const [options, setOptions] = useState([]);
-  const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
-  // R1-2: abort + guard устаревших ответов для typeahead и для загрузки реквизитов
-  const runEmployeeSearch = useTypeaheadSearch();
-
-  const searchEmployees = useCallback(
-    async (query) => {
-      setSearching(true);
-      try {
-        const params = new URLSearchParams({ page_size: '50', active_only: 'true' });
-        if (query) params.set('q', query);
-        const d = await runEmployeeSearch((signal) =>
-          api(`/api/employees?${params}`, { signal }),
-        );
-        if (d === undefined) return; // более новый поиск уже в полёте
-        setOptions(
-          d.items
-            .filter((e) => e.id !== ci?.employee_id)
-            .map((e) => ({
-              value: e.id,
-              label: e.department ? `${e.full_name} — ${e.department}` : e.full_name,
-            })),
-        );
-      } catch {
-        setOptions([]);
-      } finally {
-        setSearching(false);
-      }
-    },
-    [ci?.employee_id, runEmployeeSearch],
-  );
 
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
     form.resetFields();
     form.setFieldsValue({ act_date: dayjs() });
-    searchEmployees('');
     // основание по умолчанию — из реквизитов организации; guard: не писать
     // в форму после закрытия/перемонтирования модалки
     api('/api/admin/integrations/org')
@@ -343,7 +277,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
     return () => {
       cancelled = true;
     };
-  }, [open, form, searchEmployees]);
+  }, [open, form]);
 
   const onFinish = async (values) => {
     setSaving(true);
@@ -394,14 +328,13 @@ function MoveModal({ open, ci, onClose, onSaved }) {
           label="Новый сотрудник"
           rules={[{ required: true, message: 'Выберите сотрудника' }]}
         >
-          <Select
-            showSearch
-            filterOption={false}
-            onSearch={searchEmployees}
-            loading={searching}
-            options={options}
+          <SearchSelect
+            url="/api/employees"
+            label={(e) => (e.department ? `${e.full_name} — ${e.department}` : e.full_name)}
+            excludeValues={ci?.employee_id ? [ci.employee_id] : undefined}
+            extraParams={{ active_only: 'true', page_size: 30 }}
             placeholder="Начните вводить ФИО…"
-            notFoundContent={searching ? 'Поиск…' : 'Ничего не найдено'}
+            aria-label="Новый сотрудник"
           />
         </Form.Item>
 

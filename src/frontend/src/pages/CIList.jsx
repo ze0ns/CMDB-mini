@@ -1,6 +1,6 @@
 import { DownloadOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Input, Select, Space, Switch, Tag, message } from 'antd';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
@@ -13,12 +13,12 @@ import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
-import { fmtDateTime } from '../lib/format';
 import { STATUS_META } from '../status';
-import { csvFilename, exportCsv } from '../utils/csv';
+import { downloadCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
+const GROUP_PAGE = 50; // R2-5: строк на группу при серверной группировке
 
 export default function CIList() {
   const navigate = useNavigate();
@@ -67,12 +67,20 @@ export default function CIList() {
   Object.entries(filters).forEach(([k, v]) => {
     if (!v) delete filters[k];
   });
+  const groupFilters = { q, type, status };
+  Object.entries(groupFilters).forEach(([k, v]) => {
+    if (!v) delete groupFilters[k];
+  });
 
-  // R1-2: abort + seq-guard из useAsyncList (вместо самописного cancelled).
+  // R1-2: abort + seq-guard из useAsyncList.
+  // R2-5: группировка — серверный /grouped (cap GROUP_PAGE строк на группу,
+  // честные total) вместо последовательного apiAll всего множества.
   const { data, loading, error, reload } = useAsyncList(
     (signal) =>
       grouped
-        ? apiAll('/api/ci', filters, { signal })
+        ? api(`/api/ci/grouped?${new URLSearchParams({ ...groupFilters, per_group: String(GROUP_PAGE) })}`, {
+            signal,
+          })
         : api(
             `/api/ci?${new URLSearchParams({
               page: String(page),
@@ -82,46 +90,73 @@ export default function CIList() {
             { signal },
           ),
     [page, pageSize, q, type, status, sort, order, grouped],
-    { initial: { items: [], total: 0 } },
+    { initial: null },
   );
-  const rows = data?.items ?? [];
-  const total = data?.total ?? 0;
 
-  // группировка тянет cap (2000) — предупреждаем об обрезке один раз на загрузку
+  // «Показать все» группы: досчитываем полную группу отдельным запросом.
+  const [fullGroups, setFullGroups] = useState({});
+  const [loadingGroup, setLoadingGroup] = useState(null);
   useEffect(() => {
-    if (data?.truncated) {
-      message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
+    setFullGroups({});
+  }, [q, type, status, grouped]);
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    if (grouped) {
+      const groups = data.groups ?? [];
+      return groups.flatMap((g) => fullGroups[g.type_id] ?? g.items);
     }
-  }, [data]);
+    return data.items ?? [];
+  }, [data, grouped, fullGroups]);
+  const total = data?.total ?? 0;
+  const groupTotals = useMemo(
+    () => Object.fromEntries((data?.groups ?? []).map((g) => [g.type_id, g.total])),
+    [data],
+  );
+
+  const showAllGroup = useCallback(
+    async (typeId) => {
+      const grp = (data?.groups ?? []).find((g) => g.type_id === typeId);
+      if (!grp) return;
+      setLoadingGroup(typeId);
+      try {
+        const gf = { type: grp.type_code };
+        if (q) gf.q = q;
+        if (status) gf.status = status;
+        const all = await apiAll('/api/ci', gf, { pageSize: 500, cap: 5000 });
+        setFullGroups((prev) => ({ ...prev, [typeId]: all.items }));
+        if (all.truncated) {
+          message.warning(`Группа показана частично: ${all.items.length} из ${all.total}`);
+        }
+      } catch (e) {
+        message.error(e.message);
+      } finally {
+        setLoadingGroup(null);
+      }
+    },
+    [data, q, status],
+  );
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
+  // R2-5: стабильные ссылки колбэков — иначе GroupedTable пересобирает Map
+  // на каждый рендер страницы.
+  const groupKeyCi = useCallback((r) => r.ci_type_id, []);
+  const groupLabelCi = useCallback((k) => typeName(k), [types]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groupOrderCi = useMemo(() => (typesList.data ?? []).map((t) => t.id), [typesList.data]);
+  const rowClickCi = useCallback(
+    (record) => ({
+      style: { cursor: 'pointer' },
+      onClick: () => navigate(`/ci/${record.id}`),
+    }),
+    [navigate],
+  );
 
-  // P2-4: экспорт CSV — текущие фильтры (q/type/status), все страницы (cap 2000)
+  // R2-4: экспорт CSV — серверный, наследует фильтры И сортировку; полный
+  // отфильтрованный набор без клиентского cap.
   const exportRows = async () => {
     setExporting(true);
     try {
-      const exportFilters = { q, type, status };
-      Object.entries(exportFilters).forEach(([k, v]) => {
-        if (!v) delete exportFilters[k];
-      });
-      const data = await apiAll('/api/ci', exportFilters);
-      const headers = ['ID', 'Имя', 'Тип', 'Статус', 'IP', 'ОС', 'Ответственный', 'Создано'];
-      const rows = data.items.map((r) => [
-        r.id,
-        r.name,
-        typeName(r.ci_type_id),
-        (STATUS_META[r.status] || { label: r.status }).label,
-        r.attributes?.ip ?? '',
-        r.attributes?.os ?? '',
-        r.managed_by ?? '',
-        r.created_at ? fmtDateTime(r.created_at) : '',
-      ]);
-      exportCsv(csvFilename('cmdb_ci'), headers, rows);
-      if (data.truncated) {
-        message.warning(
-          `Экспортированы первые ${data.items.length} из ${data.total} записей`,
-        );
-      }
+      await downloadCsv('/api/ci/export', { q, type, status, sort, order }, 'cmdb_ci');
     } catch (e) {
       message.error(`Не удалось выгрузить CSV: ${e.message}`);
     } finally {
@@ -243,7 +278,7 @@ export default function CIList() {
           icon={<DownloadOutlined />}
           loading={exporting}
           onClick={exportRows}
-          title="Выгрузить текущие фильтры в CSV (до 2000 записей)"
+          title="Выгрузить текущие фильтры и сортировку в CSV (серверно, весь набор)"
         >
           Экспорт CSV
         </Button>
@@ -274,13 +309,13 @@ export default function CIList() {
             .filter((c) => c.dataIndex !== 'ci_type_id')
             .map(({ sorter: _s, sortOrder: _o, ...plain }) => plain)}
           rows={rows}
-          groupKey={(r) => r.ci_type_id}
-          groupLabel={(k) => typeName(k)}
-          groupOrder={types.map((t) => t.id)}
-          onRow={(record) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => navigate(`/ci/${record.id}`),
-          })}
+          groupKey={groupKeyCi}
+          groupLabel={groupLabelCi}
+          groupOrder={groupOrderCi}
+          groupTotals={groupTotals}
+          onLoadGroup={showAllGroup}
+          loadingGroup={loadingGroup}
+          onRow={rowClickCi}
         />
       ) : (
         <DataTable
@@ -296,10 +331,7 @@ export default function CIList() {
             showSizeChanger: true,
             pageSizeOptions: PAGE_SIZE_OPTIONS,
           }}
-          onRow={(record) => ({
-            style: { cursor: 'pointer' },
-            onClick: () => navigate(`/ci/${record.id}`),
-          })}
+          onRow={rowClickCi}
         />
       )}
 

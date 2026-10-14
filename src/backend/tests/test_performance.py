@@ -35,5 +35,15 @@ def test_list_and_graph_within_limits(client, auth, db, ci_type_id):
     started = time.perf_counter()
     graph = client.get("/api/ci/graph", headers=auth()).json()
     graph_ms = (time.perf_counter() - started) * 1000
-    assert len(graph["nodes"]) == SCALE
+    # R2-1: сервер ограничивает граф (защита клиента на 5000 КЕ) и честно
+    # сообщает total/truncated; при этом укладывается в норматив ТЗ 1.5 с.
+    assert len(graph["nodes"]) == 500
+    assert graph["truncated"] is True
+    assert graph["total"] == SCALE
     assert graph_ms < 1500, f"граф: {graph_ms:.0f} мс > 1500 мс"
+
+    # полный ответ по явным узким типам — cap обходится? limit поднимается
+    graph_all = client.get(
+        "/api/ci/graph", params={"limit": 2000}, headers=auth()
+    ).json()
+    assert len(graph_all["nodes"]) == 2000

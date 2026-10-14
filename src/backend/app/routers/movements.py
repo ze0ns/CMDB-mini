@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, or_, select
@@ -32,7 +33,23 @@ def list_movements(
     date_to: date | None = Query(default=None, description="Перемещения по дату"),
     ci_id: int | None = Query(default=None, description="Фильтр по КЕ"),
     with_act_only: bool = Query(default=False, description="Только с номером акта"),
+    sort: str | None = Query(
+        default=None,
+        description="R2-6 сортировка: created_at, act_date, act_number, ci_name, from_name, to_name, moved_by",
+    ),
+    order: Literal["asc", "desc"] | None = Query(
+        default=None, description="Направление; по умолчанию created_at/act_date — desc"
+    ),
 ):
+    sort_map = {
+        "created_at": CIMovement.created_at,
+        "act_date": CIMovement.act_date,
+        "act_number": CIMovement.act_number,
+        "ci_name": CI.name,
+        "from_name": CIMovement.from_name,
+        "to_name": CIMovement.to_name,
+        "moved_by": CIMovement.moved_by,
+    }
     conditions = []
     if q:
         pattern = f"%{q}%"
@@ -59,11 +76,22 @@ def list_movements(
         .where(*conditions)
     ) or 0
 
+    sort_key = sort or "created_at"
+    sort_col = sort_map.get(sort_key) or CIMovement.created_at
+    if order is not None:
+        descending = order == "desc"
+    else:
+        # историческое поведение журнала: новые сверху; явно названным полям
+        # по умолчанию asc (строка в if-else ниже использует descending)
+        descending = sort_key in ("created_at", "act_date")
     rows = db.execute(
         select(CIMovement, CI.name)
         .join(CI, CI.id == CIMovement.ci_id)
         .where(*conditions)
-        .order_by(CIMovement.created_at.desc(), CIMovement.id.desc())
+        .order_by(
+            sort_col.desc() if descending else sort_col.asc(),
+            CIMovement.id.desc(),
+        )
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()

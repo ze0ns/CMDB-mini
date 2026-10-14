@@ -1,10 +1,15 @@
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
-import { Empty, Spin, Tag, Typography } from 'antd';
+import { Button, Empty, Spin, Tag, Typography } from 'antd';
 import { useMemo, useState } from 'react';
 import DataTable from './DataTable';
 
 // Таблица со сворачиваемой группировкой строк по ключу.
 // Используется в режиме «группировать по типу» в реестрах КЕ и ИТ-активов.
+//
+// R2-5: DOM ограничен и на уровне страницы (серверный cap группы), и на
+// уровне тела группы (пагинация таблицы внутри группы). groupTotals —
+// полные числа групп с сервера; если items меньше total — виден явный
+// индикатор обрезки и кнопка «Показать все» (onLoadGroup).
 export default function GroupedTable({
   columns,
   rows,
@@ -15,6 +20,10 @@ export default function GroupedTable({
   loading = false,
   onRow,
   emptyText = 'Нет данных',
+  groupTotals = undefined,
+  onLoadGroup = undefined,
+  loadingGroup = undefined,
+  groupPageSize = 25,
 }) {
   const groups = useMemo(() => {
     const map = new Map();
@@ -56,6 +65,9 @@ export default function GroupedTable({
       {keys.map((key) => {
         const items = groups.get(key);
         const isCollapsed = collapsed.has(key);
+        const total = groupTotals?.[key] ?? items.length;
+        const truncated = total > items.length;
+        const groupLoading = loadingGroup != null && loadingGroup === key;
         return (
           <div
             key={String(key)}
@@ -82,17 +94,38 @@ export default function GroupedTable({
             >
               {isCollapsed ? <RightOutlined /> : <DownOutlined />}
               <Typography.Text strong>{groupLabel(key, items)}</Typography.Text>
-              <Tag color="blue">{items.length}</Tag>
+              <Tag color="blue">{truncated ? `${items.length} / ${total}` : total}</Tag>
             </div>
             {!isCollapsed && (
-              <DataTable
-                size="small"
-                rowKey={rowKey}
-                columns={columns}
-                dataSource={items}
-                pagination={false}
-                onRow={onRow}
-              />
+              <>
+                <DataTable
+                  size="small"
+                  rowKey={rowKey}
+                  columns={columns}
+                  dataSource={items}
+                  pagination={{
+                    pageSize: groupPageSize,
+                    showSizeChanger: false,
+                    hideOnSinglePage: true,
+                  }}
+                  onRow={onRow}
+                />
+                {(truncated || groupLoading) && (
+                  <div
+                    className="grouped-table-more"
+                    style={{ padding: '4px 12px 8px', display: 'flex', gap: 8, alignItems: 'center' }}
+                  >
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {groupLoading ? 'Загрузка группы…' : `Показаны не все: ${items.length} из ${total}`}
+                    </Typography.Text>
+                    {truncated && !groupLoading && onLoadGroup && (
+                      <Button size="small" type="link" onClick={() => onLoadGroup(key)}>
+                        Показать все
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         );
