@@ -150,6 +150,28 @@ class CIMoveIn(BaseModel):
     condition: str | None = Field(default=None, max_length=512)
 
 
+class CIMoveBulkIn(CIMoveIn):
+    """Групповое перемещение: те же реквизиты, но на набор КЕ.
+
+    Реквизиты акта общие для группы (у каждой КЕ — своё перемещение и свой
+    печатный акт); невалидные КЕ не блокируют остальные, а возвращаются в
+    ``failed``.
+    """
+
+    ci_ids: list[int] = Field(min_length=1, max_length=200)
+
+
+class MoveFailedItem(BaseModel):
+    ci_id: int
+    ci_name: str | None = None
+    error: str
+
+
+class CIMoveBulkOut(BaseModel):
+    moved: list["MovementOut"]
+    failed: list[MoveFailedItem]
+
+
 class MovementOut(ORMModel):
     id: int
     from_employee_id: int | None

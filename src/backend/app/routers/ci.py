@@ -56,6 +56,9 @@ from app.schemas import (
     GraphNode,
     GraphOut,
     GraphTypeMeta,
+    CIMoveBulkIn,
+    CIMoveBulkOut,
+    MoveFailedItem,
     MovementActOut,
     MovementOut,
     Page,
@@ -832,21 +835,12 @@ def delete_ci(ci_id: int, db: DbSession, user: CurrentUser):
 # ---------------------------------------------------------------------------
 # Перемещение КЕ между сотрудниками + история (ТЗ: «Перемещение»)
 # ---------------------------------------------------------------------------
-@router.post(
-    "/{ci_id}/move",
-    response_model=MovementOut,
-    status_code=201,
-    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
-    summary="Переместить КЕ на другого сотрудника",
-)
-def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
-    ci = _get_ci(db, ci_id)
-    to_emp = db.get(Employee, payload.to_employee_id)
-    if to_emp is None:
-        raise HTTPException(422, "Сотрудник не найден")
-    if ci.employee_id == to_emp.id:
-        raise HTTPException(422, "КЕ уже закреплена за этим сотрудником")
+def _apply_move(db, ci, to_emp, payload, username: str | None) -> CIMovement:
+    """Переместить одну КЕ и создать запись-акт (без commit).
 
+    Общий код одиночного и группового перемещений: снимок сторон,
+    переназначение ответственного, аудит.
+    """
     from_emp = ci.employee
     from_id = ci.employee_id
     from_name = from_emp.full_name if from_emp else ci.managed_by
@@ -862,7 +856,7 @@ def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
         to_name=to_emp.full_name,
         from_position=from_position,
         to_position=to_emp.position,
-        moved_by=user.username if user else None,
+        moved_by=username,
         comment=payload.comment,
         act_number=payload.act_number,
         act_date=payload.act_date,
@@ -873,13 +867,73 @@ def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
     db.flush()
     log_action(
         db, action=AuditAction.MAPPING, entity_type="ci", entity_id=ci.id,
-        username=user.username if user else None,
+        username=username,
         field_name="employee_id",
         old_value=from_name, new_value=to_emp.full_name,
     )
+    return movement
+
+
+@router.post(
+    "/{ci_id}/move",
+    response_model=MovementOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Переместить КЕ на другого сотрудника",
+)
+def move_ci(ci_id: int, payload: CIMoveIn, db: DbSession, user: CurrentUser):
+    ci = _get_ci(db, ci_id)
+    to_emp = db.get(Employee, payload.to_employee_id)
+    if to_emp is None:
+        raise HTTPException(422, "Сотрудник не найден")
+    if ci.employee_id == to_emp.id:
+        raise HTTPException(422, "КЕ уже закреплена за этим сотрудником")
+
+    movement = _apply_move(db, ci, to_emp, payload, user.username if user else None)
     db.commit()
     db.refresh(movement)
     return MovementOut.model_validate(movement)
+
+
+@router.post(
+    "/move/bulk",
+    response_model=CIMoveBulkOut,
+    summary="Групповое перемещение КЕ на сотрудника",
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+)
+def move_ci_bulk(payload: CIMoveBulkIn, db: DbSession, user: CurrentUser):
+    """Переместить все выбранные КЕ на одного сотрудника одним действием.
+
+    Реквизиты акта общие для группы; на каждую КЕ создаётся своё
+    перемещение (печать акта — по каждой из журнала или карточки).
+    Пропущенные (нет такой КЕ / уже закреплена за этим же сотрудником)
+    не блокируют остальные — возвращаются в ``failed``.
+    """
+    to_emp = db.get(Employee, payload.to_employee_id)
+    if to_emp is None:
+        raise HTTPException(422, "Сотрудник не найден")
+
+    moved: list[MovementOut] = []
+    failed: list[MoveFailedItem] = []
+    seen: set[int] = set()
+    username = user.username if user else None
+    for ci_id in payload.ci_ids:
+        if ci_id in seen:
+            continue  # дубликаты в выборе игнорируем
+        seen.add(ci_id)
+        ci = db.get(CI, ci_id)
+        if ci is None:
+            failed.append(MoveFailedItem(ci_id=ci_id, error="КЕ не найдена"))
+            continue
+        if ci.employee_id == to_emp.id:
+            failed.append(
+                MoveFailedItem(ci_id=ci_id, ci_name=ci.name, error="Уже за этим сотрудником")
+            )
+            continue
+        movement = _apply_move(db, ci, to_emp, payload, username)
+        moved.append(MovementOut.model_validate(movement))
+    db.commit()
+    return CIMoveBulkOut(moved=moved, failed=failed)
 
 
 @router.get(

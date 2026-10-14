@@ -20,6 +20,7 @@ export default function GroupedTable({
   groupOrder,
   loading = false,
   onRow,
+  rowSelection = undefined, // групповой выбор (mulselect извне — единый контроль)
   emptyText = 'Нет данных',
   groupTotals = undefined,
   onLoadGroup = undefined,
@@ -96,6 +97,7 @@ export default function GroupedTable({
                     hideOnSinglePage: true,
                   }}
                   onRow={onRow}
+                  rowSelection={rowSelection}
                 />
                 {(truncated || groupLoading) && (
                   <div

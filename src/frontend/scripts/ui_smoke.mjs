@@ -1141,6 +1141,111 @@ console.log('OK: R4-5 — статусы синхронизации подпис
 
 
 
+// 13h. Групповое перемещение КЕ на сотрудника: мультивыбор в реестре ->
+// модалка (пикер сотрудника + реквизиты акта) -> журнал с общим номером акта.
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const emps = await (
+    await nodeFetch(BASE + '/api/employees?active_only=true&page_size=1', { headers: H })
+  ).json();
+  if (!emps.items?.length) throw new Error('13h: справочник сотрудников пуст (предусловие)');
+  const emp = emps.items[0];
+  const ts = String(Date.now()).slice(-7);
+  const actNo = `SMOKE-ACT-${ts}`;
+  const mk = async (name) => {
+    const r = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ name, ci_type_id: wsType.id, status: 'in_service', attributes: {} }),
+    });
+    if (r.status !== 201) throw new Error(`13h: создание КЕ ${name} — ${r.status}`);
+    return (await r.json()).id;
+  };
+  // чистим следы прерванных предыдущих прогонов (finally мог не отработать)
+  {
+    const stale = await (
+      await nodeFetch(BASE + '/api/ci?q=SMOKE-BULK-&page_size=50', { headers: H })
+    ).json();
+    for (const r0 of stale.items || [])
+      await nodeFetch(`${BASE}/api/ci/${r0.id}`, { method: 'DELETE', headers: H });
+  }
+  const idA = await mk(`SMOKE-BULK-A-${ts}`);
+  const idB = await mk(`SMOKE-BULK-B-${ts}`);
+  try {
+    // заход с другого маршрута: useQueryState читает URL при монтировании
+    // (одностронний, см. хук) — goto тем же /ci с новым q фильтр не применит
+    goto('/employees');
+    await waitFor(() => doc.title.includes('Сотрудники'), 'выход с /ci для 13h');
+    goto('/ci?q=SMOKE-BULK-');
+    await waitFor(() => doc.title.includes('Реестр КЕ'), 'реестр для 13h');
+    await waitFor(() => text().includes('Всего: 2'), 'обе временные КЕ в выборке');
+    // antd v5 рендерит в tbody скрытую measure-строку с ДУБЛЯТОМ чекбокса
+    // «выделить все» — выбираем чекбоксы строго из строк данных.
+    // Выбор по одному: React перерисовывает строки после каждого клика,
+    // потому каждый раз берём СВЕЖИЙ неотмеченный чекбокс.
+    const rowBoxes = () => [...doc.querySelectorAll('tr.ant-table-row .ant-checkbox-input')];
+    if (rowBoxes().length < 2) throw new Error('13h: чекбоксы строк не отрисованы');
+    for (let k = 0; k < 2; k++) {
+      const box = rowBoxes().find((b) => !b.checked);
+      if (!box) throw new Error(`13h: свободный чекбокс не найден (проход ${k})`);
+      box.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => rowBoxes().filter((b) => b.checked).length === k + 1,
+        `13h: чекбокс ${k + 1} не отмечен`,
+      );
+    }
+    const bulkBtn = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Переместить на сотрудника')),
+      '13h: кнопка группового перемещения не появилась',
+    );
+    if (!bulkBtn.textContent.includes('(2)'))
+      throw new Error(`13h: в кнопке не 2 выбраные: «${bulkBtn.textContent.trim()}»`);
+    bulkBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes('Групповое перемещение'), '13h: модалка не открылась');
+    const modal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Групповое перемещение'),
+    );
+    const empItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) =>
+      (fi.textContent || '').includes('Сотрудник'),
+    );
+    const empInput = empItem && empItem.querySelector('input');
+    if (!empInput) throw new Error('13h: нет пикера сотрудника');
+    setInput(empInput, emp.full_name.split(' ')[0]);
+    const pickOption = () =>
+      [...doc.querySelectorAll('.ant-select-item-option')].find(
+        (o) =>
+          o.textContent.includes(emp.full_name) &&
+          !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+      );
+    await waitFor(pickOption, '13h: сотрудник не подсказан пикером');
+    pickOption().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const actItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) =>
+      (fi.textContent || '').includes('Номер акта'),
+    );
+    setInput(actItem.querySelector('input'), actNo);
+    [...modal.querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.includes('Переместить'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => modal.textContent.includes('Перемещено: 2'), '13h: результат не показан');
+    [...modal.querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.includes('Готово'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // журнал: обе КЕ с общим номером акта
+    goto(`/movements?q=${actNo}`);
+    await waitFor(() => doc.title.includes('Журнал приёма-передачи'), 'журнал для 13h');
+    await waitFor(() => text().includes('Всего: 2'), '13h: в журнале не оба перемещения');
+    if (!text().includes('SMOKE-BULK-A') || !text().includes('SMOKE-BULK-B'))
+      throw new Error('13h: журнал не показывает обе КЕ');
+    console.log('OK: 13h — групповое перемещение: выбор 2 КЕ, акт с общими реквизитами в журнале');
+  } finally {
+    for (const id of [idA, idB])
+      await nodeFetch(`${BASE}/api/ci/${id}`, { method: 'DELETE', headers: H });
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

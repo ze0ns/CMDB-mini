@@ -141,6 +141,82 @@ def test_move_to_same_employee_rejected(client, auth, create_ci):
     assert r.status_code == 422
 
 
+# ---------------------------------------------------------------------------
+# Групповое перемещение КЕ на сотрудника (POST /api/ci/move/bulk)
+# ---------------------------------------------------------------------------
+def test_move_bulk_to_employee(client, auth, create_ci):
+    emp = _mk_employee(client, auth, "Групповов Групп")
+    ci1 = create_ci("WS-BULK-1", type_code="workstation")
+    ci2 = create_ci("WS-BULK-2", type_code="workstation")
+    ci3 = create_ci("WS-BULK-3", type_code="workstation")
+    # ci3 уже на emp — попадёт в failed, остальные переместятся
+    assert client.post(
+        f"/api/ci/{ci3['id']}/move", json={"to_employee_id": emp}, headers=auth("engineer")
+    ).status_code == 201
+
+    r = client.post(
+        "/api/ci/move/bulk",
+        json={
+            "ci_ids": [ci1["id"], ci2["id"], ci3["id"], ci1["id"], 999999],
+            "to_employee_id": emp,
+            "act_number": "А-100",
+            "act_date": "2026-10-14",
+            "reason": "приказ базовый",
+        },
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["moved"]) == 2  # дубликат ci1 и несуществующая 999999 — не перемещены
+    errors = {f["error"] for f in body["failed"]}
+    assert errors == {"Уже за этим сотрудником", "КЕ не найдена"}
+
+    for ci in (ci1, ci2):
+        detail = client.get(f"/api/ci/{ci['id']}", headers=auth("viewer")).json()
+        assert detail["employee_id"] == emp
+        assert detail["managed_by"] == "Групповов Групп"
+
+    # журнал: обе записи с общим реквизитом акта
+    journal = client.get("/api/movements", params={"q": "А-100"}, headers=auth("viewer")).json()
+    assert journal["total"] == 2
+    assert {it["ci_name"] for it in journal["items"]} == {"WS-BULK-1", "WS-BULK-2"}
+
+    # аудит по каждой перемещённой КЕ
+    for ci in (ci1, ci2):
+        audit = client.get(
+            "/api/audit",
+            params={"entity_type": "ci", "entity_id": ci["id"]},
+            headers=auth("admin"),
+        ).json()
+        assert any(a["field_name"] == "employee_id" for a in audit["items"])
+
+
+def test_move_bulk_validation_and_roles(client, auth, create_ci):
+    emp = _mk_employee(client, auth, "Проверков Провер")
+    ci = create_ci("WS-BULK-4", type_code="workstation")
+    # пустой набор и >200 — 422 на входе (pydantic)
+    assert client.post(
+        "/api/ci/move/bulk", json={"ci_ids": [], "to_employee_id": emp}, headers=auth("engineer")
+    ).status_code == 422
+    assert client.post(
+        "/api/ci/move/bulk",
+        json={"ci_ids": list(range(1, 202)), "to_employee_id": emp},
+        headers=auth("engineer"),
+    ).status_code == 422
+    # несуществующий сотрудник — 422 и ни одна КЕ не тронута
+    r = client.post(
+        "/api/ci/move/bulk",
+        json={"ci_ids": [ci["id"]], "to_employee_id": 999999},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 422
+    detail = client.get(f"/api/ci/{ci['id']}", headers=auth("viewer")).json()
+    assert detail["employee_id"] is None
+    # viewer — роль не пропускает
+    assert client.post(
+        "/api/ci/move/bulk", json={"ci_ids": [ci["id"]], "to_employee_id": emp}, headers=auth("viewer")
+    ).status_code == 403
+
 def test_move_forbidden_for_viewer(client, auth, create_ci):
     emp = _mk_employee(client, auth, "Роликов Роль")
     ci = create_ci("WS-MOVE-3", type_code="workstation")

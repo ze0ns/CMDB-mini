@@ -1,9 +1,10 @@
-import { DownloadOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Input, Select, Space, Switch, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
+import BulkMoveModal from '../components/BulkMoveModal';
 import CIFormModal from '../components/CIFormModal';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
@@ -26,6 +27,9 @@ export default function CIList() {
   const navigate = useNavigate();
   const { canWrite } = useAuth();
   const [createOpen, setCreateOpen] = useState(false);
+  // групповое перемещение: выбранные КЕ (сохраняется между фильтрами/страницами)
+  const [selectedKeys, setSelectedKeys] = useState([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -150,13 +154,31 @@ export default function CIList() {
   );
   const groupOrderCi = useMemo(() => (typesList.data ?? []).map((t) => t.id), [typesList.data]);
   const rowClickCi = useCallback(
-    (record) => ({
-      style: { cursor: 'pointer' },
-      onClick: () => navigate(`/ci/${record.id}`),
-      // R4-1: строка достижима Tab и открывается Enter/Space (как ссылка)
-      ...activatable(() => navigate(`/ci/${record.id}`), `Открыть КЕ: ${record.name}`, 'link'),
-    }),
+    (record) => {
+      const open = (e) => {
+        // клик по чекбоксу группового выбора не должен вести в карточку
+        if (e?.target?.closest?.('.ant-table-selection-column')) return;
+        navigate(`/ci/${record.id}`);
+      };
+      return {
+        style: { cursor: 'pointer' },
+        onClick: open,
+        // R4-1: строка достижима Tab и открывается Enter/Space (как ссылка)
+        ...activatable(open, `Открыть КЕ: ${record.name}`, 'link'),
+      };
+    },
     [navigate],
+  );
+
+  // antd-конфиг мультивыбора — только с правом записи; preserveSelectedRowKeys
+  // сохраняет выбор при смене фильтров/пагинации (id КЕ валидны всегда)
+  const selectionConfig = useMemo(
+    () => ({
+      selectedRowKeys: selectedKeys,
+      onChange: setSelectedKeys,
+      preserveSelectedRowKeys: true,
+    }),
+    [selectedKeys],
   );
 
   // R2-4: экспорт CSV — серверный, наследует фильтры И сортировку; полный
@@ -295,6 +317,16 @@ export default function CIList() {
             Создать КЕ
           </Button>
         )}
+        {canWrite && selectedKeys.length > 0 && (
+          <Button
+            type="primary"
+            icon={<SwapOutlined />}
+            onClick={() => setBulkOpen(true)}
+            title="Переместить выбранные КЕ на одного сотрудника (акт — по каждой)"
+          >
+            Переместить на сотрудника ({selectedKeys.length})
+          </Button>
+        )}
       </Space>
 
       {error && (
@@ -324,6 +356,7 @@ export default function CIList() {
           onLoadGroup={showAllGroup}
           loadingGroup={loadingGroup}
           onRow={rowClickCi}
+          rowSelection={canWrite ? selectionConfig : undefined}
         />
       ) : (
         <DataTable
@@ -340,8 +373,19 @@ export default function CIList() {
             pageSizeOptions: PAGE_SIZE_OPTIONS,
           }}
           onRow={rowClickCi}
+          rowSelection={canWrite ? selectionConfig : undefined}
         />
       )}
+
+      <BulkMoveModal
+        open={bulkOpen}
+        ciIds={selectedKeys}
+        onClose={() => setBulkOpen(false)}
+        onDone={() => {
+          setSelectedKeys([]);
+          reload();
+        }}
+      />
 
       <CIFormModal
         open={createOpen}
