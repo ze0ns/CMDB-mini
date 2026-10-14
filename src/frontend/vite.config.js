@@ -34,4 +34,10 @@ export default defineConfig({
       },
     },
   },
+  // Unit-тесты (vitest, R1-1/R1-2). jsdom нужен: window/localStorage для api.js
+  // и DOM для прогона useAsyncList через react-dom.
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.test.{js,jsx}'],
+  },
 });

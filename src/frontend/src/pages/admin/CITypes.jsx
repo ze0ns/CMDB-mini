@@ -8,14 +8,15 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Tag,
   message,
 } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api';
+import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
+import useAsyncList from '../../hooks/useAsyncList';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 
 const FIELD_TYPES = [
@@ -28,9 +29,6 @@ const FIELD_TYPES = [
 ];
 
 export default function CITypes() {
-  const [types, setTypes] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [typeModal, setTypeModal] = useState({ open: false, type: null });
   const [attrModal, setAttrModal] = useState({
     open: false,
@@ -38,15 +36,13 @@ export default function CITypes() {
     attr: null,
   });
 
-  const load = useCallback(() => {
-    setLoading(true);
-    api('/api/ci/types')
-      .then(setTypes)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(load, [load]);
+  // R1-2: abort + seq-guard из useAsyncList.
+  const { data, loading, error, reload: load } = useAsyncList(
+    (signal) => api('/api/ci/types', { signal }),
+    [],
+    { initial: [] },
+  );
+  const types = data ?? [];
 
   useDocumentTitle('Типы и атрибуты');
 
@@ -71,8 +67,8 @@ export default function CITypes() {
 
   const saveAttr = async (values) => {
     const payload = { ...values };
-    // значения списка → объект options {values: [...]}
-    if (payload.__options) {
+    // R1-8: значения списка — только у select-типа; иначе options=null
+    if (payload.field_type === 'select' && payload.__options) {
       payload.options = {
         values: payload.__options
           .split(',')
@@ -136,8 +132,7 @@ export default function CITypes() {
         <Button
           size="small"
           icon={<EditOutlined />}
-          onClick={(e) => {
-            e.stopPropagation();
+          onClick={() => {
             const parent = types.find((t) => t.id === row.ci_type_id);
             setAttrModal({ open: true, type: parent, attr: row });
           }}
@@ -201,22 +196,14 @@ export default function CITypes() {
         Создать тип КЕ
       </Button>
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={loading}
+      <DataTable
         columns={typeColumns}
         dataSource={types}
-        pagination={false}
+        loading={loading}
+        pagination={{ pageSize: 50 }}
         expandable={{
           expandedRowRender: (row) => (
-            <Table
-              rowKey="id"
-              size="small"
-              columns={attrColumns}
-              dataSource={row.attribute_defs}
-              pagination={false}
-            />
+            <DataTable columns={attrColumns} dataSource={row.attribute_defs} pagination={false} size="small" />
           ),
         }}
       />
@@ -248,8 +235,9 @@ function TypeModal({ open, type, onClose, onSave }) {
     if (type) form.setFieldsValue({ name: type.name });
   }, [open, type, form]);
 
-  const submit = async () => {
-    const values = await form.validateFields();
+  // R1-7: единый стиль — onOk submit'ит форму, реальные действия в onFinish;
+  // невалидная форма не даёт unhandled rejection (antd сам подсветит ошибки).
+  const onFinish = async (values) => {
     setSaving(true);
     try {
       await onSave(values);
@@ -265,12 +253,12 @@ function TypeModal({ open, type, onClose, onSave }) {
       okText={type ? 'Сохранить' : 'Создать'}
       cancelText="Отмена"
       confirmLoading={saving}
-      onOk={submit}
+      onOk={() => form.submit()}
       onCancel={onClose}
       width={460}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" onFinish={onFinish}>
         {!type && (
           <Form.Item
             name="code"
@@ -320,8 +308,8 @@ function AttrModal({ open, attr, onClose, onSave }) {
 
   const fieldType = Form.useWatch('field_type', form);
 
-  const submit = async () => {
-    const values = await form.validateFields();
+  // R1-7: form.submit() + onFinish (см. TypeModal)
+  const onFinish = async (values) => {
     setSaving(true);
     try {
       await onSave(values);
@@ -337,12 +325,12 @@ function AttrModal({ open, attr, onClose, onSave }) {
       okText={attr ? 'Сохранить' : 'Добавить'}
       cancelText="Отмена"
       confirmLoading={saving}
-      onOk={submit}
+      onOk={() => form.submit()}
       onCancel={onClose}
       width={520}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" onFinish={onFinish}>
         {!attr && (
           <Form.Item
             name="key"
@@ -378,6 +366,10 @@ function AttrModal({ open, attr, onClose, onSave }) {
             name="__options"
             label="Значения списка (через запятую)"
             rules={[{ required: true, message: 'Укажите хотя бы одно значение' }]}
+            // R1-8: при смене типа поля на не-select поле unmount'ится и
+            // вместе с ним уходит значение — иначе «мёртвые» options
+            // перезаписывались бы в payload
+            preserve={false}
           >
             <Input placeholder="высокий, средний, низкий" />
           </Form.Item>

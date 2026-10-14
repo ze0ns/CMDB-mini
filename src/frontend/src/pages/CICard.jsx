@@ -25,7 +25,6 @@ import {
   Select,
   Space,
   Spin,
-  Table,
   Tag,
   Typography,
   message,
@@ -36,8 +35,12 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import IdentityQr from '../components/IdentityQr';
+import useAsyncList from '../hooks/useAsyncList';
+import useTypeaheadSearch from '../hooks/useTypeaheadSearch';
+import { fmtDate, fmtDateTime, fmtDateTimeSec, toISODate } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
@@ -66,6 +69,8 @@ function RelModal({ open, ci, onClose, onSaved }) {
   const [form] = Form.useForm();
   const [options, setOptions] = useState([]);
   const [saving, setSaving] = useState(false);
+  // R1-2: поиск КЕ — с abort и guard'ом устаревания ответа
+  const runSearch = useTypeaheadSearch();
 
   useEffect(() => {
     if (open) {
@@ -81,7 +86,10 @@ function RelModal({ open, ci, onClose, onSaved }) {
       return;
     }
     try {
-      const d = await api(`/api/ci?q=${encodeURIComponent(q)}&page_size=20`);
+      const d = await runSearch((signal) =>
+        api(`/api/ci?q=${encodeURIComponent(q)}&page_size=20`, { signal }),
+      );
+      if (d === undefined) return; // ответ устарел — более новый поиск в полёте
       setOptions(
         d.items
           .filter((i) => i.id !== ci.id)
@@ -168,17 +176,25 @@ function RelModal({ open, ci, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 function InstallSwModal({ open, ci, onClose, onSaved }) {
   const [form] = Form.useForm();
-  const [software, setSoftware] = useState([]);
   const [licenses, setLicenses] = useState([]);
   const [saving, setSaving] = useState(false);
+  const runLicenseSearch = useTypeaheadSearch();
+
+  // R1-2: список ПО грузится через useAsyncList только при открытом окне.
+  const swList = useAsyncList(
+    (signal) =>
+      open
+        ? api('/api/assets/software?page_size=500', { signal })
+        : Promise.resolve({ items: [] }),
+    [open],
+    { initial: { items: [] } },
+  );
+  const software = swList.data?.items ?? [];
 
   useEffect(() => {
     if (open) {
       form.resetFields();
       setLicenses([]);
-      api('/api/assets/software?page_size=500')
-        .then((d) => setSoftware(d.items))
-        .catch(() => setSoftware([]));
     }
   }, [open, form]);
 
@@ -188,7 +204,10 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
       return;
     }
     try {
-      const d = await api(`/api/assets/licenses?software_id=${swId}&page_size=100`);
+      const d = await runLicenseSearch((signal) =>
+        api(`/api/assets/licenses?software_id=${swId}&page_size=100`, { signal }),
+      );
+      if (d === undefined) return; // быстрый A→B: поздний ответ A отброшен
       setLicenses(d.items);
     } catch {
       setLicenses([]);
@@ -258,7 +277,7 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
             options={licenses.map((l) => ({
               value: l.id,
               label: `${l.contract_number || `#${l.id}`} — ${l.purchase_qty} мест${
-                l.expires_at ? `, до ${dayjs(l.expires_at).format('DD.MM.YYYY')}` : ''
+                l.expires_at ? `, до ${fmtDate(l.expires_at)}` : ''
               }`,
             }))}
             placeholder="Привязать конкретную лицензию"
@@ -278,6 +297,8 @@ function MoveModal({ open, ci, onClose, onSaved }) {
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
+  // R1-2: abort + guard устаревших ответов для typeahead и для загрузки реквизитов
+  const runEmployeeSearch = useTypeaheadSearch();
 
   const searchEmployees = useCallback(
     async (query) => {
@@ -285,7 +306,10 @@ function MoveModal({ open, ci, onClose, onSaved }) {
       try {
         const params = new URLSearchParams({ page_size: '50', active_only: 'true' });
         if (query) params.set('q', query);
-        const d = await api(`/api/employees?${params}`);
+        const d = await runEmployeeSearch((signal) =>
+          api(`/api/employees?${params}`, { signal }),
+        );
+        if (d === undefined) return; // более новый поиск уже в полёте
         setOptions(
           d.items
             .filter((e) => e.id !== ci?.employee_id)
@@ -300,21 +324,25 @@ function MoveModal({ open, ci, onClose, onSaved }) {
         setSearching(false);
       }
     },
-    [ci?.employee_id],
+    [ci?.employee_id, runEmployeeSearch],
   );
 
   useEffect(() => {
-    if (open) {
-      form.resetFields();
-      form.setFieldsValue({ act_date: dayjs() });
-      searchEmployees('');
-      // основание по умолчанию — из реквизитов организации
-      api('/api/admin/integrations/org')
-        .then((org) => {
-          if (org?.basis) form.setFieldsValue({ reason: org.basis });
-        })
-        .catch(() => {});
-    }
+    if (!open) return undefined;
+    let cancelled = false;
+    form.resetFields();
+    form.setFieldsValue({ act_date: dayjs() });
+    searchEmployees('');
+    // основание по умолчанию — из реквизитов организации; guard: не писать
+    // в форму после закрытия/перемонтирования модалки
+    api('/api/admin/integrations/org')
+      .then((org) => {
+        if (!cancelled && org?.basis) form.setFieldsValue({ reason: org.basis });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [open, form, searchEmployees]);
 
   const onFinish = async (values) => {
@@ -326,7 +354,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
           to_employee_id: values.to_employee_id,
           comment: values.comment || null,
           act_number: values.act_number || null,
-          act_date: values.act_date ? values.act_date.format('YYYY-MM-DD') : null,
+          act_date: toISODate(values.act_date) ?? null,
           reason: values.reason || null,
           condition: values.condition || null,
         },
@@ -409,26 +437,23 @@ export default function CICard() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { canWrite, isAdmin } = useAuth();
-  const [ci, setCi] = useState(null);
-  const [types, setTypes] = useState([]);
-  const [error, setError] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
   const [relOpen, setRelOpen] = useState(false);
   const [swOpen, setSwOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
 
-  const load = useCallback(() => {
-    api(`/api/ci/${id}`)
-      .then(setCi)
-      .catch((e) => setError(e.message));
-  }, [id]);
-
-  useEffect(() => {
-    setCi(null);
-    setError(null);
-    load();
-    api('/api/ci/types').then(setTypes).catch(() => {});
-  }, [id, load]);
+  // R1-2: abort + seq-guard (при смене ?id= или unmount старый запрос
+  // отменяется; ниже — freshness-проверка, чтобы не показать карточку A под id=B).
+  const ciList = useAsyncList((signal) => api(`/api/ci/${id}`, { signal }), [id], {
+    initial: null,
+  });
+  const { reload: load, error } = ciList;
+  // не показываем устаревшие данные другой КЕ при смене маршрута
+  const ci = ciList.data && String(ciList.data.id) === String(id) ? ciList.data : null;
+  const typesList = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
+    initial: [],
+  });
+  const types = typesList.data ?? [];
 
   const removeCi = async () => {
     try {
@@ -529,7 +554,7 @@ export default function CICard() {
         const color = days <= 0 ? 'red' : days <= 30 ? 'orange' : 'green';
         return (
           <Tag color={color}>
-            до {dayjs(row.license_expires_at).format('DD.MM.YYYY')}
+            до {fmtDate(row.license_expires_at)}
             {days <= 30 && days > 0 ? ` (${days} дн.)` : days <= 0 ? ' (истекла)' : ''}
           </Tag>
         );
@@ -563,7 +588,7 @@ export default function CICard() {
       title: 'Начало',
       dataIndex: 'started_at',
       width: 150,
-      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm'),
+      render: (v) => fmtDateTime(v),
     },
     {
       title: 'Состояние',
@@ -571,7 +596,7 @@ export default function CICard() {
       render: (_, row) =>
         row.state === 'ok' ? (
           <Tag color="green">
-            Разрешена{row.resolved_at ? ` ${dayjs(row.resolved_at).format('DD.MM.YYYY')}` : ''}
+            Разрешена{row.resolved_at ? ` ${fmtDate(row.resolved_at)}` : ''}
           </Tag>
         ) : (
           <Tag color="red">Проблема</Tag>
@@ -584,7 +609,7 @@ export default function CICard() {
       title: 'Время',
       dataIndex: 'created_at',
       width: 160,
-      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss'),
+      render: (v) => fmtDateTimeSec(v),
     },
     { title: 'Пользователь', dataIndex: 'username', width: 140, render: (v) => v || '—' },
     {
@@ -611,7 +636,7 @@ export default function CICard() {
       title: 'Время',
       dataIndex: 'created_at',
       width: 160,
-      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss'),
+      render: (v) => fmtDateTimeSec(v),
     },
     { title: 'От кого', dataIndex: 'from_name', render: (v) => v || '— (не назначен)' },
     { title: 'Кому', dataIndex: 'to_name', render: (v) => v || '—' },
@@ -733,10 +758,10 @@ export default function CICard() {
               </Descriptions.Item>
               <Descriptions.Item label="Zabbix host ID">{ci.zabbix_host_id || '—'}</Descriptions.Item>
               <Descriptions.Item label="Создано">
-                {dayjs(ci.created_at).format('DD.MM.YYYY HH:mm')}
+                {fmtDateTime(ci.created_at)}
               </Descriptions.Item>
               <Descriptions.Item label="Обновлено">
-                {dayjs(ci.updated_at).format('DD.MM.YYYY HH:mm')}
+                {fmtDateTime(ci.updated_at)}
               </Descriptions.Item>
             </Descriptions>
           </Card>
@@ -783,13 +808,13 @@ export default function CICard() {
               )
             }
           >
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               columns={relColumns}
               dataSource={ci.relationships}
               pagination={false}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Связей нет" /> }}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Связей нет" />}
             />
           </Card>
         </Col>
@@ -809,52 +834,52 @@ export default function CICard() {
               )
             }
           >
-            <Table
+            <DataTable
               size="small"
               rowKey="software_id"
               columns={swColumns}
               dataSource={ci.software}
               pagination={false}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ПО не установлено" /> }}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ПО не установлено" />}
             />
           </Card>
         </Col>
 
         <Col xs={24} md={12}>
           <Card title={`Аварии Zabbix (${ci.alarms.length})`}>
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               columns={alarmColumns}
               dataSource={ci.alarms}
               pagination={{ pageSize: 10 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Аварий нет" /> }}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Аварий нет" />}
             />
           </Card>
         </Col>
 
         <Col xs={24} md={12}>
           <Card title={`История изменений (${ci.history.length})`}>
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               columns={historyColumns}
               dataSource={ci.history}
               pagination={{ pageSize: 10 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет записей" /> }}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет записей" />}
             />
           </Card>
         </Col>
 
         <Col xs={24}>
           <Card title={`Перемещения (${(ci.movements || []).length})`}>
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               columns={movementColumns}
               dataSource={ci.movements || []}
               pagination={{ pageSize: 10 }}
-              locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Перемещений нет" /> }}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Перемещений нет" />}
             />
           </Card>
         </Col>

@@ -1,8 +1,7 @@
 import { DownloadOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, Input, Select, Space, Switch, Tag, message } from 'antd';
-import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
@@ -10,8 +9,11 @@ import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
+import { fmtDateTime } from '../lib/format';
 import { STATUS_META } from '../status';
 import { csvFilename, exportCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
@@ -19,28 +21,31 @@ import { highlight } from '../utils/highlight';
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
 export default function CIList() {
-  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { canWrite } = useAuth();
-  const [types, setTypes] = useState([]);
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [refresh, setRefresh] = useState(0);
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   useDocumentTitle('Реестр КЕ');
 
-  const page = Number(searchParams.get('page')) || 1;
-  const pageSize = Number(searchParams.get('page_size')) || 20;
-  const q = searchParams.get('q') || '';
-  const type = searchParams.get('type') || undefined;
-  const status = searchParams.get('status') || undefined;
-  const sort = searchParams.get('sort') || undefined;
-  const order = searchParams.get('order') || 'asc';
+  // R1-3: единый URL-стейт вместо хенд-ролла useSearchParams+updateParams.
+  const [st, setSt] = useQueryState({
+    page: 1,
+    page_size: 20,
+    q: '',
+    type: undefined,
+    status: undefined,
+    sort: undefined,
+    order: 'asc',
+  });
+  const page = st.page;
+  const pageSize = st.page_size;
+  const q = st.q;
+  const type = st.type;
+  const status = st.status;
+  const sort = st.sort;
+  const order = st.order;
 
   // P1-6: debounce-поиск (250 мс) без кнопки «Найти»
   const [qInput, setQInput] = useState(q);
@@ -48,66 +53,46 @@ export default function CIList() {
   useEffect(() => setQInput(q), [q]);
   useEffect(() => {
     if (qDeb !== q) {
-      updateParams({ q: qDeb || undefined, page: 1 });
+      setSt({ q: qDeb || undefined, page: 1 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDeb]);
 
-  const updateParams = (patch) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      Object.entries(patch).forEach(([key, value]) => {
-        if (value === undefined || value === null || value === '') next.delete(key);
-        else next.set(key, String(value));
-      });
-      return next;
-    });
-  };
+  const typesList = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
+    initial: [],
+  });
+  const types = typesList.data ?? [];
 
+  const filters = { q, type, status, sort, order };
+  Object.entries(filters).forEach(([k, v]) => {
+    if (!v) delete filters[k];
+  });
+
+  // R1-2: abort + seq-guard из useAsyncList (вместо самописного cancelled).
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) =>
+      grouped
+        ? apiAll('/api/ci', filters, { signal })
+        : api(
+            `/api/ci?${new URLSearchParams({
+              page: String(page),
+              page_size: String(pageSize),
+              ...filters,
+            })}`,
+            { signal },
+          ),
+    [page, pageSize, q, type, status, sort, order, grouped],
+    { initial: { items: [], total: 0 } },
+  );
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
+
+  // группировка тянет cap (2000) — предупреждаем об обрезке один раз на загрузку
   useEffect(() => {
-    api('/api/ci/types').then(setTypes).catch(() => setTypes([]));
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    const filters = { q, type, status, sort, order };
-    Object.entries(filters).forEach(([k, v]) => {
-      if (!v) delete filters[k];
-    });
-
-    const request = grouped
-      ? apiAll('/api/ci', filters)
-      : api(
-          `/api/ci?${new URLSearchParams({
-            page: String(page),
-            page_size: String(pageSize),
-            ...filters,
-          })}`,
-        );
-
-    request
-      .then((d) => {
-        if (cancelled) return;
-        setRows(d.items);
-        setTotal(d.total);
-        if (d.truncated) {
-          message.warning(`Показаны первые ${d.items.length} из ${d.total} записей`);
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [page, pageSize, q, type, status, sort, order, refresh, grouped]);
+    if (data?.truncated) {
+      message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
+    }
+  }, [data]);
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
 
@@ -115,11 +100,11 @@ export default function CIList() {
   const exportRows = async () => {
     setExporting(true);
     try {
-      const filters = { q, type, status };
-      Object.entries(filters).forEach(([k, v]) => {
-        if (!v) delete filters[k];
+      const exportFilters = { q, type, status };
+      Object.entries(exportFilters).forEach(([k, v]) => {
+        if (!v) delete exportFilters[k];
       });
-      const data = await apiAll('/api/ci', filters);
+      const data = await apiAll('/api/ci', exportFilters);
       const headers = ['ID', 'Имя', 'Тип', 'Статус', 'IP', 'ОС', 'Ответственный', 'Создано'];
       const rows = data.items.map((r) => [
         r.id,
@@ -129,7 +114,7 @@ export default function CIList() {
         r.attributes?.ip ?? '',
         r.attributes?.os ?? '',
         r.managed_by ?? '',
-        r.created_at ? dayjs(r.created_at).format('DD.MM.YYYY HH:mm') : '',
+        r.created_at ? fmtDateTime(r.created_at) : '',
       ]);
       exportCsv(csvFilename('cmdb_ci'), headers, rows);
       if (data.truncated) {
@@ -195,7 +180,7 @@ export default function CIList() {
 
   // P1-4: серверная сортировка — клик по заголовку перезаписывает sort/order в URL
   const onTableChange = (pag, _filters, sorter) => {
-    const patch = { page: String(pag.current), page_size: String(pag.pageSize) };
+    const patch = { page: pag.current, page_size: pag.pageSize };
     if (sorter && sorter.order && sorter.field != null) {
       patch.sort = sorter.field;
       patch.order = sorter.order === 'ascend' ? 'asc' : 'desc';
@@ -203,12 +188,12 @@ export default function CIList() {
       patch.sort = undefined;
       patch.order = undefined;
     }
-    updateParams(patch);
+    setSt(patch);
   };
 
   const resetFilters = () => {
     setQInput('');
-    updateParams({ q: undefined, type: undefined, status: undefined, page: 1 });
+    setSt({ q: undefined, type: undefined, status: undefined, page: 1 });
   };
 
   return (
@@ -232,7 +217,7 @@ export default function CIList() {
           placeholder="Тип КЕ"
           style={{ width: 180 }}
           value={type}
-          onChange={(v) => updateParams({ type: v || undefined, page: 1 })}
+          onChange={(v) => setSt({ type: v || undefined, page: 1 })}
         >
           {types.map((t) => (
             <Select.Option key={t.code} value={t.code}>
@@ -245,7 +230,7 @@ export default function CIList() {
           placeholder="Статус"
           style={{ width: 180 }}
           value={status}
-          onChange={(v) => updateParams({ status: v || undefined, page: 1 })}
+          onChange={(v) => setSt({ status: v || undefined, page: 1 })}
         >
           {Object.entries(STATUS_META).map(([value, meta]) => (
             <Select.Option key={value} value={value}>
@@ -271,13 +256,13 @@ export default function CIList() {
 
       {error && (
         <div style={{ marginBottom: 12 }}>
-          <ErrorState error={error} onRetry={() => setRefresh((r) => r + 1)} />
+          <ErrorState error={error} onRetry={reload} />
         </div>
       )}
 
       <div style={{ marginBottom: 12 }}>
         <Space>
-          <Switch checked={grouped} onChange={setGrouped} />
+          <Switch checked={grouped} aria-label="Группировать по типу" onChange={setGrouped} />
           <span>Группировать по типу</span>
         </Space>
       </div>
@@ -287,7 +272,7 @@ export default function CIList() {
           loading={loading}
           columns={columns
             .filter((c) => c.dataIndex !== 'ci_type_id')
-            .map(({ sorter, sortOrder, ...plain }) => plain)}
+            .map(({ sorter: _s, sortOrder: _o, ...plain }) => plain)}
           rows={rows}
           groupKey={(r) => r.ci_type_id}
           groupLabel={(k) => typeName(k)}
@@ -323,7 +308,7 @@ export default function CIList() {
         ci={null}
         types={types}
         onClose={() => setCreateOpen(false)}
-        onSaved={() => setRefresh((r) => r + 1)}
+        onSaved={reload}
       />
     </>
   );

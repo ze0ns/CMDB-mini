@@ -1,13 +1,14 @@
 import { Button, Input, InputNumber, Select, Space, Tag, Tooltip } from 'antd';
-import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
+import useAsyncList from '../../hooks/useAsyncList';
 import useDebouncedValue from '../../hooks/useDebouncedValue';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import useQueryState from '../../hooks/useQueryState';
+import { fmtDateTimeSec } from '../../lib/format';
 import { ACTION_LABELS } from '../../status';
 
 const ACTION_COLORS = {
@@ -35,11 +36,6 @@ export default function Audit() {
   });
   const { action, username, entity_type, entity_id, page, page_size: pageSize } = query;
 
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-
   useDocumentTitle('Журнал аудита');
 
   // P1-6: текстовые фильтры применяются с debounce 250 мс
@@ -58,29 +54,29 @@ export default function Audit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityDeb]);
 
-  useEffect(() => {
-    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-    const filters = { action, username, entity_type, entity_id };
-    Object.entries(filters).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
-    });
-    setLoading(true);
-    setError(null);
-    api(`/api/audit?${params}`)
-      .then((d) => {
-        setRows(d.items);
-        setTotal(d.total);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [action, username, entity_type, entity_id, page, pageSize]);
+  // R1-2: abort + seq-guard (быстрый набор фильтров отменяет предыдущие
+  // запросы); R1-6 fix: retry — reload(), а не setQuery({page:1}) (no-op на стр.1).
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => {
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+      const filters = { action, username, entity_type, entity_id };
+      Object.entries(filters).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+      });
+      return api(`/api/audit?${params}`, { signal });
+    },
+    [action, username, entity_type, entity_id, page, pageSize],
+    { initial: { items: [], total: 0 } },
+  );
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const columns = [
     {
       title: 'Время',
       dataIndex: 'created_at',
       width: 170,
-      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss'),
+      render: (v) => fmtDateTimeSec(v),
     },
     {
       title: 'Пользователь',
@@ -196,7 +192,7 @@ export default function Audit() {
 
       {error && (
         <div style={{ marginBottom: 12 }}>
-          <ErrorState error={error} onRetry={() => setQuery({ page: 1 })} />
+          <ErrorState error={error} onRetry={reload} />
         </div>
       )}
 

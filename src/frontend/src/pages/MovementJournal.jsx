@@ -1,84 +1,69 @@
 import { PrinterOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, DatePicker, Input, Space, Switch, Table, Typography } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Button, DatePicker, Input, Space, Switch, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
 import { fmtDate, fmtDateTime, isoOrEmpty, parseISODate, toISODate } from '../lib/format';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
 export default function MovementJournal() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [refresh, setRefresh] = useState(0);
 
+  // R1-3: единый URL-стейт вместо хенд-ролла updateParams (дубль Employees).
+  // R0-2 (D2): даты в URL — только ISO (YYYY-MM-DD): бэкенд парсит `date`
+  // строго по ISO (movements.py); мусор/старый формат = пусто (фильтр не применяется).
+  const [st, setSt] = useQueryState({
+    page: 1,
+    page_size: 20,
+    q: '',
+    date_from: '',
+    date_to: '',
+    with_act_only: false,
+  });
   useDocumentTitle('Журнал приёма-передачи');
 
-  const page = Number(searchParams.get('page')) || 1;
-  const pageSize = Number(searchParams.get('page_size')) || 20;
-  const q = searchParams.get('q') || '';
-  // R0-2 (D2): даты в URL — только ISO (YYYY-MM-DD): бэкенд парсит `date`
-  // строго по ISO (movements.py), а «01.10.2026» давал 422 на любой диапазон.
-  // Мусор/старый формат в URL = пусто (фильтр просто не применяется).
-  const dateFrom = isoOrEmpty(searchParams.get('date_from'));
-  const dateTo = isoOrEmpty(searchParams.get('date_to'));
-  const withActOnly = searchParams.get('with_act_only') === '1';
+  const page = st.page;
+  const pageSize = st.page_size;
+  const q = st.q;
+  const dateFrom = isoOrEmpty(st.date_from);
+  const dateTo = isoOrEmpty(st.date_to);
+  const withActOnly = st.with_act_only;
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
   useEffect(() => setQInput(q), [q]);
 
-  const updateParams = useCallback(
-    (patch) => {
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        Object.entries(patch).forEach(([key, value]) => {
-          if (value === undefined || value === null || value === '') next.delete(key);
-          else next.set(key, String(value));
-        });
-        return next;
-      });
-    },
-    [setSearchParams],
-  );
-
   useEffect(() => {
-    if (qDeb !== q) updateParams({ q: qDeb || undefined, page: 1 });
+    if (qDeb !== q) setSt({ q: qDeb || undefined, page: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDeb]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams({
-      page: String(page),
-      page_size: String(pageSize),
-    });
-    if (q) params.set('q', q);
-    if (dateFrom) params.set('date_from', dateFrom);
-    if (dateTo) params.set('date_to', dateTo);
-    if (withActOnly) params.set('with_act_only', 'true');
-    api(`/api/movements?${params}`)
-      .then((d) => {
-        if (cancelled) return;
-        setRows(d.items);
-        setTotal(d.total);
-      })
-      .catch((e) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [page, pageSize, q, dateFrom, dateTo, withActOnly, refresh]);
+  // R1-2: abort + seq-guard из useAsyncList.
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      if (q) params.set('q', q);
+      if (dateFrom) params.set('date_from', dateFrom);
+      if (dateTo) params.set('date_to', dateTo);
+      if (withActOnly) params.set('with_act_only', 'true');
+      return api(`/api/movements?${params}`, { signal });
+    },
+    [page, pageSize, q, dateFrom, dateTo, withActOnly],
+    { initial: { items: [], total: 0 } },
+  );
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   const rangeValue =
     dateFrom || dateTo ? [parseISODate(dateFrom), parseISODate(dateTo)] : null;
@@ -133,6 +118,7 @@ export default function MovementJournal() {
         <Button
           size="small"
           icon={<PrinterOutlined />}
+          title="Распечатать акт"
           onClick={() => navigate(`/ci/${row.ci_id}/act/${row.id}`)}
         >
           Печать
@@ -162,7 +148,7 @@ export default function MovementJournal() {
           placeholder={['Дата с', 'по']}
           value={rangeValue}
           onChange={(dates) =>
-            updateParams({
+            setSt({
               // в URL/на сервер — только ISO (R0-2/D2), показ — DD.MM.YYYY
               date_from: toISODate(dates?.[0]),
               date_to: toISODate(dates?.[1]),
@@ -173,7 +159,8 @@ export default function MovementJournal() {
         <Space size={6}>
           <Switch
             checked={withActOnly}
-            onChange={(v) => updateParams({ with_act_only: v ? '1' : undefined, page: 1 })}
+            aria-label="Только с номером акта"
+            onChange={(v) => setSt({ with_act_only: v, page: 1 })}
           />
           <span>Только с номером акта</span>
         </Space>
@@ -181,27 +168,21 @@ export default function MovementJournal() {
 
       {error && (
         <div style={{ marginBottom: 12 }}>
-          <ErrorState error={error} onRetry={() => setRefresh((r) => r + 1)} />
+          <ErrorState error={error} onRetry={reload} />
         </div>
       )}
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={loading}
+      <DataTable
         columns={columns}
         dataSource={rows}
+        loading={loading}
         scroll={{ x: 1100 }}
-        onChange={(pag) =>
-          updateParams({ page: String(pag.current), page_size: String(pag.pageSize) })
-        }
+        onChange={(pag) => setSt({ page: pag.current, page_size: pag.pageSize })}
         pagination={{
           current: page,
           pageSize,
           total,
-          showSizeChanger: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
-          showTotal: (t) => `Всего: ${t}`,
         }}
       />
     </>

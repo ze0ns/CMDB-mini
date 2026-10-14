@@ -10,9 +10,15 @@ export const ISO_DATE = 'YYYY-MM-DD';
 
 export const fmtDate = (v) => (v ? dayjs(v).format('DD.MM.YYYY') : '—');
 export const fmtDateTime = (v) => (v ? dayjs(v).format('DD.MM.YYYY HH:mm') : '—');
+export const fmtDateTimeSec = (v) => (v ? dayjs(v).format('DD.MM.YYYY HH:mm:ss') : '—');
+export const fmtTime = (v) => (v ? dayjs(v).format('HH:mm:ss') : '');
+// штамп QR (IdentityQr): DD.MM.YYYY HH:mm:ss
+export const fmtStamp = (v) => dayjs(v).format('DD.MM.YYYY HH:mm:ss');
 
 // dayjs -> 'YYYY-MM-DD' для query-параметров; undefined — чтобы удалить параметр.
 export const toISODate = (d) => (d ? dayjs(d).format(ISO_DATE) : undefined);
+// dayjs -> ISO datetime для тела запроса (даты лицензий и т.п.); null — очистить.
+export const toISODateTime = (d) => (d ? d.toISOString() : null);
 
 // Строка из URL: оставляем только корректный ISO-формат, иначе пусто.
 export const isoOrEmpty = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s : '');

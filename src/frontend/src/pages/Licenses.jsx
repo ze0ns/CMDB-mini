@@ -11,7 +11,6 @@ import {
   Popconfirm,
   Select,
   Space,
-  Table,
   Tabs,
   Tag,
   Tooltip,
@@ -19,13 +18,16 @@ import {
   message,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
+import { fmtDate, toISODateTime } from '../lib/format';
 import { LICENSE_TYPE_LABELS, SW_TYPE_LABELS } from '../status';
 
 const TYPE_TAG = { system: 'purple', application: 'blue' };
@@ -56,10 +58,10 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
     try {
       const payload = {
         ...values,
-        purchased_at: values.purchased_at
-          ? values.purchased_at.toISOString()
-          : null,
-        expires_at: values.expires_at ? values.expires_at.toISOString() : null,
+        // §11.1: транспорт дат только через lib/format (семиантику времени
+        // у полуночи поправим в R2-7 — сейчас эквивалентная подмена)
+        purchased_at: toISODateTime(values.purchased_at),
+        expires_at: toISODateTime(values.expires_at),
       };
       if (lic) {
         // R0-1 (D1): не-администратор получает ключ замаскированным ("***") —
@@ -236,51 +238,45 @@ export default function Licenses() {
   // текущей страницы (клиентский onFilter фильтровал только видимые 20 строк)
   const softwareId = query.software_id || '';
 
-  const [software, setSoftware] = useState([]);
-  const [licenses, setLicenses] = useState([]);
-  const [licTotal, setLicTotal] = useState(0);
-  const [alerts, setAlerts] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [licModal, setLicModal] = useState({ open: false, lic: null });
   const [swModal, setSwModal] = useState({ open: false, sw: null });
 
   useDocumentTitle('Лицензии и ПО');
 
-  const loadSoftware = useCallback(() => {
-    api('/api/assets/software?page_size=500')
-      .then((d) => setSoftware(d.items))
-      .catch(() => setSoftware([]));
-  }, []);
+  // R1-2: три загрузчика на useAsyncList (abort + seq-guard вместо самописцев;
+  // у loadLicenses гонки не было вовсе — быстрый клик по вкладкам/фильтрам
+  // мог показать устаревший ответ).
+  const softwareList = useAsyncList(
+    (signal) => api('/api/assets/software?page_size=500', { signal }),
+    [],
+    { initial: { items: [] } },
+  );
+  const software = softwareList.data?.items ?? [];
+  const loadSoftware = softwareList.reload;
 
-  const loadLicenses = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-    if (onlyExpiring) params.set('expiring_days', '30');
-    if (softwareId) params.set('software_id', softwareId);
-    api(`/api/assets/licenses?${params}`)
-      .then((d) => {
-        setLicenses(d.items);
-        setLicTotal(d.total);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [page, pageSize, onlyExpiring, softwareId]);
+  const licensesList = useAsyncList(
+    (signal) => {
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+      if (onlyExpiring) params.set('expiring_days', '30');
+      if (softwareId) params.set('software_id', softwareId);
+      return api(`/api/assets/licenses?${params}`, { signal });
+    },
+    [page, pageSize, onlyExpiring, softwareId],
+    { initial: { items: [], total: 0 } },
+  );
+  const licenses = licensesList.data?.items ?? [];
+  const licTotal = licensesList.data?.total ?? 0;
+  const loading = licensesList.loading;
+  const error = licensesList.error;
+  const loadLicenses = licensesList.reload;
 
-  const loadAlerts = useCallback(() => {
-    api('/api/assets/licenses/alerts').then(setAlerts).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    loadSoftware();
-  }, [loadSoftware]);
-  useEffect(() => {
-    loadLicenses();
-  }, [loadLicenses]);
-  useEffect(() => {
-    loadAlerts();
-  }, [loadAlerts]);
+  const alertsList = useAsyncList(
+    (signal) => api('/api/assets/licenses/alerts', { signal }),
+    [],
+    { initial: null },
+  );
+  const alerts = alertsList.data;
+  const loadAlerts = alertsList.reload;
 
   const swName = (id) => software.find((s) => s.id === id)?.name || `#${id}`;
 
@@ -341,7 +337,7 @@ export default function Licenses() {
       dataIndex: 'available',
       width: 110,
       align: 'right',
-      render: (v, row) => (
+      render: (v) => (
         <Tooltip title="Доступно = куплено (по ПО) − назначено">
           <Tag color={v <= 0 ? 'red' : 'green'}>{v}</Tag>
         </Tooltip>
@@ -357,7 +353,7 @@ export default function Licenses() {
         const color = days <= 0 ? 'red' : days <= 30 ? 'orange' : 'green';
         return (
           <Tag color={color}>
-            {dayjs(v).format('DD.MM.YYYY')}
+            {fmtDate(v)}
             {days <= 30 ? ` (${days > 0 ? days : 'истекла'}${days > 0 ? ' дн.' : ''})` : ''}
           </Tag>
         );
@@ -446,7 +442,7 @@ export default function Licenses() {
                 key={`e${e.license_id}`}
                 type="warning"
                 showIcon
-                message={`Истекает: ${e.software} — ${dayjs(e.expires_at).format('DD.MM.YYYY')} (осталось ${e.days_left} дн.)`}
+                message={`Истекает: ${e.software} — ${fmtDate(e.expires_at)} (осталось ${e.days_left} дн.)`}
               />
             ))}
           </Space>
@@ -477,7 +473,7 @@ export default function Licenses() {
                   </Space>
                 }
               >
-                <Table
+                <DataTable
                   size="small"
                   rowKey="id"
                   loading={loading}
@@ -540,7 +536,7 @@ export default function Licenses() {
                   )
                 }
               >
-                <Table
+                <DataTable
                   size="small"
                   rowKey="id"
                   columns={swColumns}

@@ -1,6 +1,7 @@
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
-import { Empty, Spin, Table, Tag, Typography } from 'antd';
+import { Empty, Spin, Tag, Typography } from 'antd';
 import { useMemo, useState } from 'react';
+import DataTable from './DataTable';
 
 // Таблица со сворачиваемой группировкой строк по ключу.
 // Используется в режиме «группировать по типу» в реестрах КЕ и ИТ-активов.
@@ -84,7 +85,7 @@ export default function GroupedTable({
               <Tag color="blue">{items.length}</Tag>
             </div>
             {!isCollapsed && (
-              <Table
+              <DataTable
                 size="small"
                 rowKey={rowKey}
                 columns={columns}

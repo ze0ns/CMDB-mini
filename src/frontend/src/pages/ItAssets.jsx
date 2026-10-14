@@ -13,13 +13,12 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Tag,
   Typography,
   message,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import DataTable from '../components/DataTable';
@@ -27,9 +26,11 @@ import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import IdentityQr from '../components/IdentityQr';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
+import { toISODate } from '../lib/format';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
 import { csvFilename, exportCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
@@ -69,9 +70,8 @@ function AssetModal({ open, asset, onClose, onSaved }) {
     try {
       const payload = {
         ...values,
-        purchase_date: values.purchase_date
-          ? values.purchase_date.format('YYYY-MM-DD')
-          : null,
+        // §11.1: транспорт дат — только через lib/format (ISO для бэкенда)
+        purchase_date: toISODate(values.purchase_date) ?? null,
       };
       if (asset) {
         await api(`/api/it-assets/${asset.id}`, { method: 'PATCH', body: payload });
@@ -179,11 +179,31 @@ function AttachSelect({ options, placeholder, onAdd, canWrite }) {
 }
 
 function AssetsDrawer({ assetId, onClose, canWrite }) {
-  const [detail, setDetail] = useState(null);
-  const [cis, setCis] = useState([]);
-  const [software, setSoftware] = useState([]);
-  const [types, setTypes] = useState([]);
-  const [loading, setLoading] = useState(false);
+  // R1-2: один fetcher на 4 параллельных запроса с общим signal;
+  // смена assetId/unmount отменяет предыдущий (нет гонок при быстром A→B).
+  const { data: view, loading, reload: load } = useAsyncList(
+    (signal) => {
+      if (!assetId) return Promise.resolve(null);
+      return Promise.all([
+        api(`/api/it-assets/${assetId}`, { signal }),
+        api('/api/ci?page_size=200', { signal }),
+        api('/api/assets/software?page_size=200', { signal }),
+        api('/api/ci/types', { signal }),
+      ]).then(([d, ciPage, swPage, typeList]) => ({
+        detail: d,
+        cis: ciPage.items,
+        software: swPage.items,
+        types: typeList,
+      }));
+    },
+    [assetId],
+    { initial: null, onError: (e) => message.error(e.message) },
+  );
+  const detail = assetId ? view?.detail ?? null : null;
+  const cis = view?.cis ?? [];
+  const software = view?.software ?? [];
+  // стабильная ссылка на types между рендерами одного view (memo-зависимости)
+  const types = useMemo(() => view?.types ?? [], [view]);
 
   const typeByCode = useMemo(
     () => Object.fromEntries(types.map((t) => [t.code, t.name])),
@@ -193,31 +213,6 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
     () => Object.fromEntries(types.map((t) => [t.id, t.name])),
     [types],
   );
-
-  const load = useCallback(async () => {
-    if (!assetId) return;
-    setLoading(true);
-    try {
-      const [d, ciPage, swPage, typeList] = await Promise.all([
-        api(`/api/it-assets/${assetId}`),
-        api('/api/ci?page_size=200'),
-        api('/api/assets/software?page_size=200'),
-        api('/api/ci/types'),
-      ]);
-      setDetail(d);
-      setCis(ciPage.items);
-      setSoftware(swPage.items);
-      setTypes(typeList);
-    } catch (e) {
-      message.error(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [assetId]);
-
-  useEffect(() => {
-    load();
-  }, [load, assetId]);
 
   const ownCiIds = useMemo(
     () => new Set((detail?.cis || []).map((c) => c.id)),
@@ -311,7 +306,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           {detail.cis.length === 0 ? (
             <Empty description="В состав не включено ни одной КЕ" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : (
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               pagination={false}
@@ -380,7 +375,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
           {detail.software.length === 0 ? (
             <Empty description="В состав не включено ни одной позиции ПО" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           ) : (
-            <Table
+            <DataTable
               size="small"
               rowKey="id"
               pagination={false}
@@ -441,11 +436,6 @@ export default function ItAssets() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDeb]);
 
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [drawerId, setDrawerId] = useState(null);
@@ -497,45 +487,39 @@ export default function ItAssets() {
     }
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
+  // R1-2: abort + seq-guard из useAsyncList (раньше гонка: быстрый A→B
+  // показывал A, потому что guard'а не было вовсе).
+  const { data, loading, error, reload: load } = useAsyncList(
+    (signal) => {
       const filters = {};
       if (q) filters.q = q;
       if (status) filters.status = status;
       if (category) filters.category = category;
 
       if (grouped) {
-        const data = await apiAll('/api/it-assets', filters);
-        setRows(data.items);
-        setTotal(data.total);
-        if (data.truncated) {
-          message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
-        }
-      } else {
-        // P1-4: серверная сортировка sort/order передаются в URL
-        const params = new URLSearchParams({
-          page,
-          page_size: pageSize,
-          ...filters,
-          ...(sort ? { sort } : {}),
-          ...(order ? { order } : {}),
-        });
-        const data = await api(`/api/it-assets?${params}`);
-        setRows(data.items);
-        setTotal(data.total);
+        return apiAll('/api/it-assets', filters, { signal });
       }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, pageSize, q, status, category, sort, order, grouped]);
+      // P1-4: серверная сортировка sort/order передаются в URL
+      const params = new URLSearchParams({
+        page,
+        page_size: pageSize,
+        ...filters,
+        ...(sort ? { sort } : {}),
+        ...(order ? { order } : {}),
+      });
+      return api(`/api/it-assets?${params}`, { signal });
+    },
+    [page, pageSize, q, status, category, sort, order, grouped],
+    { initial: { items: [], total: 0 } },
+  );
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (data?.truncated) {
+      message.warning(`Показаны первые ${data.items.length} из ${data.total} записей`);
+    }
+  }, [data]);
 
   const remove = async (id) => {
     try {
@@ -640,6 +624,7 @@ export default function ItAssets() {
   return (
     <>
       <PageHeader
+        title="ИТ-Активы"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'ИТ-Активы' }]}
       />
       <Card
@@ -709,7 +694,7 @@ export default function ItAssets() {
           loading={loading}
           columns={columns
             .filter((c) => c.dataIndex !== 'category')
-            .map(({ sorter, sortOrder, ...plain }) => plain)}
+            .map(({ sorter: _s, sortOrder: _o, ...plain }) => plain)}
           rows={rows}
           groupKey={(r) => r.category}
           groupLabel={(k) => CATEGORY_LABELS[k] || k || 'Без категории'}

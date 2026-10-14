@@ -1,17 +1,16 @@
 import { ArrowLeftOutlined, PrinterOutlined } from '@ant-design/icons';
 import { Button, Space, Spin, Typography } from 'antd';
-import dayjs from 'dayjs';
-import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import ErrorState from '../components/ErrorState';
+import useAsyncList from '../hooks/useAsyncList';
+import { fmtDate as fmtDateLib, fmtDateTime } from '../lib/format';
 
 // Печатная форма акта приёма-передачи оборудования по записи перемещения КЕ.
 // Страница вынесена из AppLayout: печатается только сам бланк (см. CSS
 // .movement-act-* и @media print в index.css).
-function fmtDate(v) {
-  return v ? dayjs(v).format('DD.MM.YYYY') : '«___» __________ 20___ г.';
-}
+// §11.1: форматирование — только из lib/format; при отсутствии даты — пропуск бланка.
+const fmtDate = (v) => (v ? fmtDateLib(v) : '«___» __________ 20___ г.');
 
 function PersonBlock({ title, person }) {
   return (
@@ -44,22 +43,18 @@ function PersonBlock({ title, person }) {
 export default function MovementAct() {
   const { id, movementId } = useParams();
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
 
-  const load = () => {
-    setError(null);
-    api(`/api/ci/${id}/movements/${movementId}/act`)
-      .then(setData)
-      .catch((e) => setError(e.message));
-  };
-
-  useEffect(load, [id, movementId]);
+  // R1-2: abort + seq-guard; reload — кнопка «Повторить» в ErrorState.
+  const { data, error, reload } = useAsyncList(
+    (signal) => api(`/api/ci/${id}/movements/${movementId}/act`, { signal }),
+    [id, movementId],
+    { initial: null },
+  );
 
   if (error) {
     return (
       <div style={{ padding: 24 }}>
-        <ErrorState title="Не удалось загрузить акт" error={error} onRetry={load} />
+        <ErrorState title="Не удалось загрузить акт" error={error} onRetry={reload} />
       </div>
     );
   }
@@ -144,7 +139,7 @@ export default function MovementAct() {
 
         <p className="act-paragraph act-muted">
           Оборудование передал представитель ИТ: {data.moved_by || '—'}. Оформлено{' '}
-          {dayjs(data.created_at).format('DD.MM.YYYY HH:mm')}.
+          {fmtDateTime(data.created_at)}.
         </p>
 
         <div className="act-signatures">

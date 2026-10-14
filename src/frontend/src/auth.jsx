@@ -2,26 +2,33 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useState,
 } from 'react';
 import { api, clearToken, getToken, setToken } from './api';
+import useAsyncList from './hooks/useAsyncList';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(!!getToken());
-
-  // восстановление сессии по сохранённому токену
-  useEffect(() => {
-    if (!getToken()) return;
-    api('/api/auth/me', { redirectOn401: false })
-      .then(setUser)
-      .catch(() => clearToken())
-      .finally(() => setLoading(false));
-  }, []);
+  // R1-2: восстановление сессии через useAsyncList — abort + guard вместо
+  // «ногого» .then (setUser после unmount/повтора больше невозможен).
+  const { data: restored, loading: restoring } = useAsyncList(
+    (signal) =>
+      getToken()
+        ? api('/api/auth/me', { redirectOn401: false, signal }).catch(() => {
+            clearToken();
+            return null;
+          })
+        : Promise.resolve(null),
+    [],
+    { initial: null },
+  );
+  // результат ручного login/logout приоритетнее восстановленной сессии
+  const [manualUser, setManualUser] = useState(undefined);
+  const user = manualUser !== undefined ? manualUser : restored;
+  // как и раньше: без токена восстановление не «грузит» (нет мигания Spin)
+  const loading = restoring && Boolean(getToken());
 
   const login = useCallback(async (username, password) => {
     const data = await api('/api/auth/login', {
@@ -31,13 +38,13 @@ export function AuthProvider({ children }) {
       redirectOn401: false,
     });
     setToken(data.access_token);
-    setUser(data.user);
+    setManualUser(data.user);
     return data.user;
   }, []);
 
   const logout = useCallback(() => {
     clearToken();
-    setUser(null);
+    setManualUser(null);
   }, []);
 
   const value = useMemo(() => {

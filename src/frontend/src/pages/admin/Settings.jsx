@@ -11,50 +11,33 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Typography,
   message,
 } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
+import useAsyncList from '../../hooks/useAsyncList';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 
 // ---------------------------------------------------------------------------
 // Загрузка одной карточки настроек (R0-3, D3): GET с повтором и запрет PUT,
 // пока значения не загружены — иначе сбой GET + «Сохранить» затирал бы
-// реальную конфигурацию пустой формой.
+// реальную конфигурацию пустой формой. Реализована поверх useAsyncList (R1-2).
 // ---------------------------------------------------------------------------
 function useSettingsLoader(url, form) {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [loaded, setLoaded] = useState(false);
-  const [nonce, setNonce] = useState(0);
-
+  const { data, loading, error, reload: retry } = useAsyncList(
+    (signal) => api(url, { signal }),
+    [url],
+    { initial: null },
+  );
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api(url)
-      .then((d) => {
-        if (cancelled) return;
-        form.setFieldsValue(d);
-        setLoaded(true);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [url, form, nonce]);
-
-  return { loading, error, loaded, retry: () => setNonce((n) => n + 1) };
+    if (data) form.setFieldsValue(data);
+  }, [data, form]);
+  return { loading, error, loaded: data !== null, retry };
 }
 
 // ---------------------------------------------------------------------------
@@ -135,34 +118,23 @@ function ZabbixCard() {
 // ---------------------------------------------------------------------------
 function ZabbixMappingCard() {
   const { isAdmin } = useAuth();
-  const [rules, setRules] = useState([]);
-  const [assets, setAssets] = useState([]);
   const [pattern, setPattern] = useState('');
   const [assetId, setAssetId] = useState(undefined);
   const [comment, setComment] = useState('');
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [m, a] = await Promise.all([
-        api('/api/admin/integrations/zabbix/mappings'),
-        api('/api/it-assets?page_size=200'),
-      ]);
-      setRules(m);
-      setAssets(a.items || []);
-      setError(null);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  // R1-2: два запроса одним fetcher'ом с общим signal + seq-guard.
+  const { data: view, loading, error, reload: load } = useAsyncList(
+    (signal) =>
+      Promise.all([
+        api('/api/admin/integrations/zabbix/mappings', { signal }),
+        api('/api/it-assets?page_size=200', { signal }),
+      ]).then(([m, a]) => ({ rules: m, assets: a.items || [] })),
+    [],
+    { initial: { rules: [], assets: [] } },
+  );
+  const rules = view?.rules ?? [];
+  const assets = view?.assets ?? [];
 
   const addRule = async () => {
     if (!pattern.trim() || !assetId) {
@@ -274,13 +246,13 @@ function ZabbixMappingCard() {
       {error ? (
         <ErrorState error={error} onRetry={load} />
       ) : (
-        <Table
+        <DataTable
           size="small"
           rowKey="id"
           dataSource={rules}
           pagination={false}
           columns={columns}
-          locale={{ emptyText: 'Правила не заданы' }}
+          emptyText="Правила не заданы"
         />
       )}
     </Card>

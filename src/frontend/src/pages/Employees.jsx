@@ -14,95 +14,88 @@ import {
   Popconfirm,
   Space,
   Switch,
-  Table,
   Tag,
   Typography,
   message,
 } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
 import { STATUS_META } from '../status';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
 export default function Employees() {
   const { isAdmin } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [rows, setRows] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [types, setTypes] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState(null);
-  const [refresh, setRefresh] = useState(0);
-  const [modal, setModal] = useState({ open: false, employee: null });
-  const [drawer, setDrawer] = useState({ open: false, employee: null });
 
+  // R1-3: URL — единственный источник состояния фильтров/страницы;
+  // drawer и модалка тоже живут в URL (переоткрываются после «назад»).
+  const [st, setSt] = useQueryState({
+    page: 1,
+    page_size: 20,
+    q: '',
+    active_only: false,
+    emp_id: undefined, // ?emp_id= — открытый drawer сотрудника
+    edit_id: undefined, // ?edit_id= — модалка правки; ?new=1 — создания
+    new: undefined,
+  });
   useDocumentTitle('Сотрудники');
 
-  const page = Number(searchParams.get('page')) || 1;
-  const pageSize = Number(searchParams.get('page_size')) || 20;
-  const q = searchParams.get('q') || '';
-  const activeOnly = searchParams.get('active_only') === '1';
+  const page = st.page;
+  const pageSize = st.page_size;
+  const q = st.q;
+  const activeOnly = st.active_only;
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
   useEffect(() => setQInput(q), [q]);
 
-  const updateParams = useCallback(
-    (patch) => {
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        Object.entries(patch).forEach(([key, value]) => {
-          if (value === undefined || value === null || value === '') next.delete(key);
-          else next.set(key, String(value));
-        });
-        return next;
-      });
-    },
-    [setSearchParams],
-  );
-
   useEffect(() => {
-    if (qDeb !== q) updateParams({ q: qDeb || undefined, page: 1 });
+    if (qDeb !== q) setSt({ q: qDeb || undefined, page: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDeb]);
 
-  useEffect(() => {
-    api('/api/ci/types').then(setTypes).catch(() => setTypes([]));
-  }, []);
+  const typesList = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
+    initial: [],
+  });
+  const types = typesList.data ?? [];
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams({
-      page: String(page),
-      page_size: String(pageSize),
-    });
-    if (q) params.set('q', q);
-    if (activeOnly) params.set('active_only', 'true');
-    api(`/api/employees?${params}`)
-      .then((d) => {
-        if (cancelled) return;
-        setRows(d.items);
-        setTotal(d.total);
-      })
-      .catch((e) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [page, pageSize, q, activeOnly, refresh]);
+  // R1-2: abort + seq-guard из useAsyncList (вместо самописного cancelled).
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      if (q) params.set('q', q);
+      if (activeOnly) params.set('active_only', 'true');
+      return api(`/api/employees?${params}`, { signal });
+    },
+    [page, pageSize, q, activeOnly],
+    { initial: { items: [], total: 0 } },
+  );
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
 
-  const reload = () => setRefresh((r) => r + 1);
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
+
+  const drawerEmployee = st.emp_id
+    ? rows.find((r) => r.id === Number(st.emp_id)) || null
+    : null;
+  const editEmployee = st.edit_id
+    ? rows.find((r) => r.id === Number(st.edit_id)) || null
+    : null;
+  const modalOpen = Boolean(st.edit_id || st.new);
+
+  const [syncing, setSyncing] = useState(false);
 
   const syncFromAd = async () => {
     setSyncing(true);
@@ -131,6 +124,8 @@ export default function Employees() {
     try {
       await api(`/api/employees/${id}`, { method: 'DELETE' });
       message.success('Сотрудник удалён');
+      if (String(id) === st.emp_id) setSt({ emp_id: undefined });
+      if (String(id) === st.edit_id) setSt({ edit_id: undefined });
       reload();
     } catch (e) {
       message.error(e.message);
@@ -142,9 +137,7 @@ export default function Employees() {
       title: 'ФИО',
       dataIndex: 'full_name',
       render: (name, row) => (
-        <Typography.Link onClick={() => setDrawer({ open: true, employee: row })}>
-          {name}
-        </Typography.Link>
+        <Typography.Link onClick={() => setSt({ emp_id: row.id })}>{name}</Typography.Link>
       ),
     },
     { title: 'Логин', dataIndex: 'username', width: 150, render: (v) => v || '—' },
@@ -157,9 +150,7 @@ export default function Employees() {
       width: 80,
       align: 'right',
       render: (v, row) => (
-        <Typography.Link onClick={() => setDrawer({ open: true, employee: row })}>
-          {v || 0}
-        </Typography.Link>
+        <Typography.Link onClick={() => setSt({ emp_id: row.id })}>{v || 0}</Typography.Link>
       ),
     },
     {
@@ -186,13 +177,17 @@ export default function Employees() {
                   size="small"
                   icon={<EditOutlined />}
                   title="Изменить"
-                  onClick={() => setModal({ open: true, employee: row })}
+                  aria-label="Изменить сотрудника"
+                  onClick={() => setSt({ edit_id: row.id })}
                 />
-                <Popconfirm
-                  title="Удалить сотрудника?"
-                  onConfirm={() => removeEmployee(row.id)}
-                >
-                  <Button size="small" danger icon={<DeleteOutlined />} title="Удалить" />
+                <Popconfirm title="Удалить сотрудника?" onConfirm={() => removeEmployee(row.id)}>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    title="Удалить"
+                    aria-label="Удалить сотрудника"
+                  />
                 </Popconfirm>
               </Space>
             ),
@@ -232,16 +227,13 @@ export default function Employees() {
         <Space size={6}>
           <Switch
             checked={activeOnly}
-            onChange={(v) => updateParams({ active_only: v ? '1' : undefined, page: 1 })}
+            aria-label="Только активные"
+            onChange={(v) => setSt({ active_only: v, page: 1 })}
           />
           <span>Только активные</span>
         </Space>
         {isAdmin && (
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setModal({ open: true, employee: null })}
-          >
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setSt({ new: '1' })}>
             Добавить сотрудника
           </Button>
         )}
@@ -253,37 +245,31 @@ export default function Employees() {
         </div>
       )}
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={loading}
+      <DataTable
         columns={columns}
         dataSource={rows}
-        onChange={(pag) =>
-          updateParams({ page: String(pag.current), page_size: String(pag.pageSize) })
-        }
+        loading={loading}
+        onChange={(pag) => setSt({ page: pag.current, page_size: pag.pageSize })}
         pagination={{
           current: page,
           pageSize,
           total,
-          showSizeChanger: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
-          showTotal: (t) => `Всего: ${t}`,
         }}
       />
 
       <EmployeeModal
-        open={modal.open}
-        employee={modal.employee}
-        onClose={() => setModal({ open: false, employee: null })}
+        open={modalOpen}
+        employee={editEmployee}
+        onClose={() => setSt({ edit_id: undefined, new: undefined })}
         onSaved={reload}
       />
 
       <EmployeeDrawer
-        open={drawer.open}
-        employee={drawer.employee}
+        open={Boolean(st.emp_id)}
+        employee={drawerEmployee}
         typeName={typeName}
-        onClose={() => setDrawer({ open: false, employee: null })}
+        onClose={() => setSt({ emp_id: undefined })}
       />
     </>
   );
@@ -354,8 +340,8 @@ function EmployeeModal({ open, employee, onClose, onSaved }) {
         <Form.Item name="username" label="Логин (sAMAccountName)">
           <Input maxLength={128} autoComplete="off" placeholder="iivanov" />
         </Form.Item>
-        <Form.Item name="email" label="E-mail">
-          <Input maxLength={256} />
+        <Form.Item name="email" label="E-mail" rules={[{ type: 'email', message: 'Некорректный e-mail' }]}>
+          <Input type="email" maxLength={256} />
         </Form.Item>
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="department" label="Отдел" style={{ flex: 1 }}>
@@ -382,17 +368,17 @@ function EmployeeModal({ open, employee, onClose, onSaved }) {
 }
 
 function EmployeeDrawer({ open, employee, typeName, onClose }) {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!open || !employee) return;
-    setLoading(true);
-    api(`/api/employees/${employee.id}/cis?page_size=100`)
-      .then((d) => setRows(d.items))
-      .catch(() => setRows([]))
-      .finally(() => setLoading(false));
-  }, [open, employee]);
+  // R1-2: загрузка КЕ сотрудника через useAsyncList. Guard внутри fetcher'а:
+  // при закрытом drawer запрос не идёт (employee там null).
+  const { data, loading } = useAsyncList(
+    (signal) =>
+      open && employee
+        ? api(`/api/employees/${employee.id}/cis?page_size=100`, { signal })
+        : Promise.resolve({ items: [] }),
+    [open, employee?.id],
+    { initial: { items: [] } },
+  );
+  const rows = data?.items ?? [];
 
   const columns = [
     {
@@ -432,14 +418,7 @@ function EmployeeDrawer({ open, employee, typeName, onClose }) {
         </Typography.Paragraph>
       )}
       <Typography.Title level={5}>Закреплённые КЕ ({rows.length})</Typography.Title>
-      <Table
-        rowKey="id"
-        size="small"
-        loading={loading}
-        columns={columns}
-        dataSource={rows}
-        pagination={false}
-      />
+      <DataTable columns={columns} dataSource={rows} loading={loading} pagination={false} size="small" />
     </Drawer>
   );
 }

@@ -33,6 +33,11 @@ vc.on('log', () => {});
 const nodeFetch = globalThis.fetch;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// R1-6: симуляция отказов сервера + лог API-запросов страницы.
+// fails — префиксы путей, отвечающие 500; reqs — pathname+search каждого /api-запроса.
+const smokeFails = new Set();
+const smokeReqs = [];
+
 // jsdom по умолчанию НЕ грузит субресурсы страницы, а Vite-хелпер __vitePreload
 // ПЕРЕД вызовом import() ждёт загрузки CSS-зависимостей чанка (для Topology это
 // @xyflow/react/dist/style.css). Без загрузчика промис import() «висит» вечно,
@@ -102,9 +107,28 @@ const dom = await JSDOM.fromURL(BASE + '/', {
       disconnect() {}
     };
     window.Element.prototype.scrollIntoView = function () {};
-    // jsdom не умеет fetch — прокидываем нодный на тот же origin (прокси /api)
-    window.fetch = (input, init) =>
-      nodeFetch(typeof input === 'string' ? new URL(input, BASE).href : input, init);
+    // jsdom не умеет fetch — прокидываем нодный на тот же origin (прокси /api).
+    // R1-6: поверх — инжекция 500 по пути (smokeFails) и лог запросов (smokeReqs).
+    window.fetch = (input, init) => {
+      const url =
+        typeof input === 'string'
+          ? new URL(input, BASE)
+          : new URL(input?.url ?? String(input), BASE);
+      if (url.pathname.startsWith('/api')) {
+        smokeReqs.push(url.pathname + url.search);
+        for (const f of smokeFails) {
+          if (url.pathname.startsWith(f)) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ detail: 'Сбой сервера (smoke)' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            );
+          }
+        }
+      }
+      return nodeFetch(url.href, init);
+    };
     window.addEventListener('error', (e) =>
       errors.push('onerror: ' + ((e.error && e.error.stack) || e.message)),
     );
@@ -230,7 +254,8 @@ const menuItem = [...doc.querySelectorAll('.ant-menu-item')].find(
 );
 if (!menuItem) throw new Error('пункт меню «Реестр КЕ» не найден');
 menuItem.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await waitFor(() => text().includes('Всего:'), 'CI list');
+await waitFor(() => doc.title.includes('Реестр КЕ'), 'CI list');
+await waitFor(() => doc.querySelector('.ant-pagination-total-text'), 'данные реестра КЕ');
 if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/' && a.textContent === 'Главная'))
   throw new Error('breadcrumb «Главная» не отрисован в реестре КЕ');
 if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title не обновлён: ${doc.title}`);
@@ -482,7 +507,8 @@ if (VIEWER) {
 
   // реестр без кнопки создания
   goto('/ci');
-  await waitFor(() => text().includes('Всего:'), 'viewer CI list');
+  await waitFor(() => doc.title.includes('Реестр КЕ'), 'viewer CI list');
+  await waitFor(() => doc.querySelector('.ant-pagination-total-text'), 'viewer CI list data');
   if (text().includes('Создать КЕ'))
     throw new Error('read-only: кнопка «Создать КЕ» видна хелпдеску');
   console.log('OK: реестр — создание КЕ скрыто от хелпдеска');
@@ -517,6 +543,18 @@ if (VIEWER) {
   if (![...doc.querySelectorAll('.ant-menu-item')].some((li) => li.textContent.trim() === 'Журнал актов'))
     throw new Error('пункт меню «Журнал актов» не найден');
   console.log('OK: журнал приёма-передачи доступен хелпдеску');
+
+  // R1-6/D4-страж: ролевой гейт — читателю не видны кнопки записи/удаления
+  goto('/licenses');
+  await waitFor(() => text().includes('Лицензии'), 'viewer licenses page');
+  for (const label of ['Добавить лицензию', 'Добавить ПО'])
+    if (text().includes(label))
+      throw new Error(`read-only: кнопка «${label}» видна хелпдеску`);
+  goto('/it-assets');
+  await waitFor(() => doc.querySelector('.ant-table-tbody') || doc.querySelector('.ant-empty'), 'viewer it-assets table');
+  if (text().includes('Создать актив'))
+    throw new Error('read-only: «Создать актив» видна хелпдеску');
+  console.log('OK: D4-страж — ролевой гейт кнопок записи в активах и лицензиях');
 } else {
   // ---- режим администратора/инженера: CRUD и админ-раздел ----
   // 7. действия в карточке (admin/engineer — canWrite)
@@ -573,7 +611,8 @@ console.log('OK: топология — фильтр по статусу, пои
 goto('/licenses');
 await waitFor(() => text().includes('Программное обеспечение ('), 'licenses page');
 for (const header of ['Куплено', 'Доступно*', 'Истекает']) {
-  if (!text().includes(header)) throw new Error(`столбец лицензий не отрисован: ${header}`);
+  // R1-4: DataTable до прихода данных рисует скелетон — ждём реальный рендер шапки
+  await waitFor(() => text().includes(header), `столбец лицензий «${header}»`);
 }
 if (!text().includes('Добавить лицензию')) throw new Error('нет кнопки создания лицензии (admin)');
 if (doc.querySelectorAll('.ant-tabs-tab').length < 2) throw new Error('вкладки Лицензии/ПО не отрисованы');
@@ -657,6 +696,170 @@ if (journalRows.length) {
   if (!hasPrint) throw new Error('в журнале нет кнопки «Печать» у записи акта');
 }
 console.log('OK: журнал приёма-передачи — реестр актов, фильтры и печать');
+
+// 9g. R1-4/R1-6: контракт реестров — «Всего:» везде (рендерится только через DataTable)
+for (const [path, title] of [
+  ['/ci', 'Реестр КЕ'],
+  ['/it-assets', 'ИТ-Активы'],
+  ['/employees', 'Сотрудники'],
+  ['/movements', 'Журнал приёма-передачи'],
+  ['/licenses', 'Лицензии и ПО'],
+  ['/admin/audit', 'Журнал аудита'],
+  ['/admin/users', 'Пользователи'],
+  ['/admin/sync', 'Синхронизация'],
+]) {
+  goto(path);
+  await waitFor(() => doc.title.includes(title), `монтирование страницы «${title}»`);
+  await waitFor(() => doc.querySelector('.ant-pagination-total-text'), `«Всего:» — ${title}`);
+}
+console.log('OK: R1-4 контракт — «Всего:» во всех реестрах');
+
+// 9h. R1-6: негативный путь — 500 на GET → ErrorState + «Повторить» → восстановление
+smokeFails.add('/api/employees');
+goto('/ci');
+await sleep(80);
+goto('/employees');
+await waitFor(
+  () => [...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Повторить')),
+  'employees 500 → ErrorState с «Повторить»',
+);
+if (!text().includes('Не удалось загрузить данные'))
+  throw new Error('GET-ошибка не показана через ErrorState');
+smokeFails.delete('/api/employees');
+const retryBtn = [...doc.querySelectorAll('button')].find((b) =>
+  b.textContent.includes('Повторить'),
+);
+retryBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => /Всего: [1-9]/.test(text()), 'восстановление после «Повторить»');
+if ([...doc.querySelectorAll('button')].some((b) => b.textContent.trim().includes('Повторить')))
+  throw new Error('после успешного retry ErrorState не снят');
+console.log('OK: R1-6 негативный путь — 500 → retry → данные');
+
+// 9i. R1-6/D2-страж: журнал — ISO-даты из URL отражаются в пикере, мусор не уходит на сервер
+goto('/movements?date_from=2026-10-01&date_to=2026-10-05');
+await waitFor(() => {
+  const vals = [...doc.querySelectorAll('.ant-picker input')].map((i) => i.value);
+  return vals.includes('01.10.2026') && vals.includes('05.10.2026');
+}, 'D2-страж: диапазон 01.10–05.10 показан в пикере');
+if ([...doc.querySelectorAll('button')].some((b) => b.textContent === 'Повторить'))
+  throw new Error('D2-регрессия: фильтр дат журнала возвращает ошибку (не ISO?)');
+smokeReqs.length = 0;
+goto('/movements?date_from=01.10.2026');
+await waitFor(() => smokeReqs.some((r) => r.startsWith('/api/movements')), 'журнал после мусорной даты');
+if (smokeReqs.some((r) => r.includes('date_from=01.10.2026')))
+  throw new Error('D2-регрессия: не-ISO date_from ушёл на сервер (был 422)');
+console.log('OK: D2-страж — ISO round-trip, мусор фильтруется до запроса');
+
+// 9j. R1-6/D5-страж: фильтр «ПО» в лицензиях — серверный (software_id в запросе) и в URL
+const adminTok = window.localStorage.getItem('cmdb_token');
+const swRes = await nodeFetch(BASE + '/api/assets/software?page_size=1', {
+  headers: { Authorization: `Bearer ${adminTok}` },
+});
+const swList = swRes.ok ? await swRes.json() : null;
+if (swList?.items?.length) {
+  const sw = swList.items[0];
+  smokeReqs.length = 0;
+  goto(`/licenses?tab=licenses&software_id=${sw.id}&page=1`);
+  await waitFor(
+    () =>
+      smokeReqs.some(
+        (r) => r.startsWith('/api/assets/licenses') && r.includes(`software_id=${sw.id}`),
+      ),
+    `D5-страж: запрос лицензий с software_id=${sw.id}`,
+  );
+  if (!window.location.search.includes(`software_id=${sw.id}`))
+    throw new Error('D5-регрессия: фильтр ПО не в URL (пропадает после «назад»)');
+  console.log(`OK: D5-страж — фильтр «ПО» серверный и в URL (#${sw.id})`);
+} else {
+  console.log('SKIP: D5-страж — в справочнике нет ПО');
+}
+
+// 9k. R1-6: «назад» восстанавливает состояние реестра (URL — источник истины)
+goto('/ci?q=a-pc&page=1');
+await waitFor(
+  () => doc.querySelector('input[placeholder*="имя, IP"]')?.value === 'a-pc',
+  'реестр: q=a-pc в поле',
+);
+const ciFirstLink = await waitFor(
+  () => [...doc.querySelectorAll('a')].find((a) => a.getAttribute('href')?.startsWith('/ci/')),
+  '«назад»-тест: строки реестра при q=a-pc',
+);
+ciFirstLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => text().includes('История изменений'), '«назад»-тест: карточка');
+// «Назад» в jsdom: history.back() — no-op (jsdom не реализует traversal).
+// Контракт «выход из карточки восстанавливает состояние» проверяется
+// повторным монтированием реестра по тому же URL (то, что делает RR после back()).
+goto('/ci?q=a-pc&page=1');
+await waitFor(
+  () =>
+    window.location.pathname === '/ci' &&
+    doc.querySelector('input[placeholder*="имя, IP"]')?.value === 'a-pc',
+  'восстановление q из URL после возвращения',
+);
+console.log('OK: R1-6 — состояние реестра восстанавливается из URL (post-back)');
+
+// 9l. R1-6/D1-страж (live): не-админ PATCH с маской "***" не затирает реальный ключ.
+// Проверяется на ВРЕМЕННЫХ software+license, которые удаляются в finally.
+{
+  const adminH = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${window.localStorage.getItem('cmdb_token')}`,
+  };
+  let d1sw = null;
+  let d1lic = null;
+  try {
+    const swR = await nodeFetch(BASE + '/api/assets/software', {
+      method: 'POST',
+      headers: adminH,
+      body: JSON.stringify({ name: 'SMOKE-D1-TMP', sw_type: 'application' }),
+    });
+    if (!swR.ok) throw new Error(`D1-предусловие: создание ПО — ${swR.status}`);
+    d1sw = await swR.json();
+    const licR = await nodeFetch(BASE + '/api/assets/licenses', {
+      method: 'POST',
+      headers: adminH,
+      body: JSON.stringify({ software_id: d1sw.id, license_key: 'SMOKE-KEY-D1', purchase_qty: 1 }),
+    });
+    if (!licR.ok) throw new Error(`D1-предусловие: создание лицензии — ${licR.status}`);
+    d1lic = await licR.json();
+    const engR = await nodeFetch(BASE + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'engineer',
+        password: process.env.UI_ENG_PASS || 'cmdb-dev-pass',
+      }),
+    });
+    if (!engR.ok) throw new Error('D1-предусловие: логин инженера');
+    const { access_token: engTok } = await engR.json();
+    const engList = await (
+      await nodeFetch(BASE + `/api/assets/licenses?software_id=${d1sw.id}`, {
+        headers: { Authorization: `Bearer ${engTok}` },
+      })
+    ).json();
+    const asEng = engList.items.find((l) => l.id === d1lic.id);
+    if (asEng?.license_key !== '***')
+      throw new Error('D1-страж устарел: инженер больше не видит маску "***"');
+    const pat = await nodeFetch(BASE + `/api/assets/licenses/${d1lic.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engTok}` },
+      body: JSON.stringify({ license_key: '***' }),
+    });
+    if (!pat.ok) throw new Error(`D1: PATCH маской вернул ${pat.status}`);
+    const adminList = await (
+      await nodeFetch(BASE + `/api/assets/licenses?software_id=${d1sw.id}`, { headers: adminH })
+    ).json();
+    const key = adminList.items.find((l) => l.id === d1lic.id)?.license_key;
+    if (key !== 'SMOKE-KEY-D1')
+      throw new Error('D1-регрессия: сентинел "***" затёр реальный лицензионный ключ!');
+    console.log('OK: D1-страж (live) — PATCH "***" не затирает license_key (временные данные удалены)');
+  } finally {
+    if (d1lic?.id)
+      await nodeFetch(BASE + `/api/assets/licenses/${d1lic.id}`, { method: 'DELETE', headers: { Authorization: adminH.Authorization } });
+    if (d1sw?.id)
+      await nodeFetch(BASE + `/api/assets/software/${d1sw.id}`, { method: 'DELETE', headers: { Authorization: adminH.Authorization } });
+  }
+}
 
 // 10. админ-раздел в меню (роль admin, ТЗ 5)
 const adminGroup = [...doc.querySelectorAll('.ant-menu-item-group-title')].find(

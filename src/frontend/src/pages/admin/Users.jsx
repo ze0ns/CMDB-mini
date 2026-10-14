@@ -7,16 +7,17 @@ import {
   Select,
   Space,
   Switch,
-  Table,
   Tag,
   message,
 } from 'antd';
-import dayjs from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../api';
+import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
+import useAsyncList from '../../hooks/useAsyncList';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
+import { fmtDateTime } from '../../lib/format';
 import { ROLE_COLORS, ROLE_LABELS } from '../../status';
 
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({
@@ -25,20 +26,15 @@ const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({
 }));
 
 export default function Users() {
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(false);
   const [modal, setModal] = useState({ open: false, user: null });
-  const [error, setError] = useState(null);
 
-  const load = useCallback(() => {
-    setLoading(true);
-    api('/api/admin/users')
-      .then(setUsers)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(load, [load]);
+  // R1-2: abort + seq-guard из useAsyncList.
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => api('/api/admin/users', { signal }),
+    [],
+    { initial: null },
+  );
+  const users = data ?? [];
 
   useDocumentTitle('Пользователи');
 
@@ -69,7 +65,7 @@ export default function Users() {
       title: 'Последний вход',
       dataIndex: 'last_login_at',
       width: 160,
-      render: (v) => (v ? dayjs(v).format('DD.MM.YYYY HH:mm') : '—'),
+      render: (v) => fmtDateTime(v),
     },
     {
       title: '',
@@ -96,7 +92,7 @@ export default function Users() {
         ]}
       />
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {error && <ErrorState error={error} onRetry={load} />}
+        {error && <ErrorState error={error} onRetry={reload} />}
         <Space>
         <Button
           type="primary"
@@ -107,21 +103,19 @@ export default function Users() {
         </Button>
       </Space>
 
-      <Table
-        rowKey="id"
-        size="middle"
-        loading={loading}
+      <DataTable
         columns={columns}
         dataSource={users}
-        pagination={false}
+        loading={loading}
+        pagination={{ pageSize: 50 }}
       />
 
       <UserModal
         open={modal.open}
         user={modal.user}
         onClose={() => setModal({ open: false, user: null })}
-        onSaved={load}
-        onError={setError}
+        onSaved={reload}
+        onError={() => reload()}
       />
       </Space>
     </>

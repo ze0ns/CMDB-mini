@@ -10,17 +10,18 @@ import {
   Spin,
   Statistic,
   Switch,
-  Table,
   Tag,
   Typography,
 } from 'antd';
-import dayjs from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
+import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import { fmtDate, fmtDateTime, fmtTime } from '../lib/format';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, SEVERITY_META } from '../status';
 
 function daysTag(days) {
@@ -32,24 +33,22 @@ function daysTag(days) {
 const AUTO_REFRESH_MS = 60_000;
 
 export default function Dashboard() {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [updatedAt, setUpdatedAt] = useState(null);
   const [auto, setAuto] = useState(true);
 
   useDocumentTitle('Дашборд');
 
-  const load = useCallback(() => {
-    setError(null);
-    api('/api/dashboard')
-      .then((d) => {
-        setData(d);
-        setUpdatedAt(dayjs());
-      })
-      .catch((e) => setError(e.message));
-  }, []);
-
-  useEffect(load, [load]);
+  // R1-2: useAsyncList — seq-guard гасит наложения интервала авто-обновления
+  // с ручным «Обновить» (раньше поздний ответ мог перезаписать более новый).
+  const { data, error, reload: load } = useAsyncList(
+    async (signal) => {
+      const d = await api('/api/dashboard', { signal });
+      // метка «Обновлено в» проставляется тем же апдейтом, что и данные
+      // (один render, без second-state эффекта)
+      return { ...d, fetchedAt: new Date() };
+    },
+    [],
+    { initial: null },
+  );
 
   // P2-2: интервал авто-обновления; останавливается при переходе со страницы
   useEffect(() => {
@@ -77,11 +76,9 @@ export default function Dashboard() {
         title="Дашборд"
         extra={
           <Space size="middle" wrap>
-            {updatedAt && (
-              <Typography.Text type="secondary">
-                Обновлено в {updatedAt.format('HH:mm:ss')}
-              </Typography.Text>
-            )}
+            <Typography.Text type="secondary">
+              Обновлено в {fmtTime(data.fetchedAt)}
+            </Typography.Text>
             <Switch
               checked={auto}
               checkedChildren="авто"
@@ -157,27 +154,27 @@ export default function Dashboard() {
       <Col xs={24} md={12}>
         <Card title={`Проблемы с лицензиями (горизонт ${data.license_alerts.warning_days} дн.)`}>
           <Typography.Text strong>Истекающие</Typography.Text>
-          <Table
+          <DataTable
             size="small"
             rowKey="license_id"
             style={{ marginTop: 8, marginBottom: 16 }}
             dataSource={data.license_alerts.expiring}
             pagination={false}
-            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет истекающих" /> }}
+            emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет истекающих" />}
             columns={[
               { title: 'ПО', dataIndex: 'software' },
-              { title: 'Истекает', dataIndex: 'expires_at', render: (v) => dayjs(v).format('DD.MM.YYYY') },
+              { title: 'Истекает', dataIndex: 'expires_at', render: (v) => fmtDate(v) },
               { title: 'Осталось', dataIndex: 'days_left', render: daysTag },
             ]}
           />
           <Typography.Text strong>Дефицит (превышена утилизация)</Typography.Text>
-          <Table
+          <DataTable
             size="small"
             rowKey="license_id"
             style={{ marginTop: 8 }}
             dataSource={data.license_alerts.deficit}
             pagination={false}
-            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Дефицита нет" /> }}
+            emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Дефицита нет" />}
             columns={[
               { title: 'ПО', dataIndex: 'software' },
               { title: 'Куплено', dataIndex: 'purchased', width: 90 },
@@ -190,12 +187,12 @@ export default function Dashboard() {
 
       <Col xs={24} md={12}>
         <Card title="Zabbix: критичные алармы">
-          <Table
+          <DataTable
             size="small"
             rowKey="id"
             dataSource={data.critical_alarms}
             pagination={false}
-            locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Критичных алармов нет" /> }}
+            emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Критичных алармов нет" />}
             columns={[
               {
                 title: 'Уровень',
@@ -218,7 +215,7 @@ export default function Dashboard() {
                 title: 'Начало',
                 dataIndex: 'started_at',
                 width: 150,
-                render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm'),
+                render: (v) => fmtDateTime(v),
               },
             ]}
           />

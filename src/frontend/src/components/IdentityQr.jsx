@@ -1,10 +1,9 @@
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Space, Tooltip, Typography, message } from 'antd';
-import dayjs from 'dayjs';
+import { fmtStamp } from '../lib/format';
 import { useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
-const STAMP_FORMAT = 'DD.MM.YYYY HH:mm:ss';
 
 // Скачивание SVG из DOM-узла (без canvas — работает и в jsdom).
 function saveSvg(node, filename) {
@@ -34,7 +33,7 @@ function saveSvg(node, filename) {
  *   file   — имя файла при скачивании (по умолчанию qr.svg).
  */
 export default function IdentityQr({ items = [], size = 180, file = 'qr.svg' }) {
-  const [stamp, setStamp] = useState(() => dayjs().format(STAMP_FORMAT));
+  const [stamp, setStamp] = useState(() => fmtStamp(new Date()));
   const svgRef = useRef(null);
 
   const payload = useMemo(() => {
@@ -46,7 +45,7 @@ export default function IdentityQr({ items = [], size = 180, file = 'qr.svg' }) 
   }, [items, stamp]);
 
   const regenerate = () => {
-    setStamp(dayjs().format(STAMP_FORMAT));
+    setStamp(fmtStamp(new Date()));
     message.success('QR-код перегенерирован');
   };
 

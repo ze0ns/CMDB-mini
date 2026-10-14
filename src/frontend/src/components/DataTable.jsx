@@ -46,6 +46,10 @@ export default function DataTable({
       showTotal: (t) => `Всего: ${t}`,
       ...pagination,
     };
+  } else {
+    // R1-4: pagination={false} (детейловые/вложенные таблицы) — без пагинации
+    // и без «Всего:» (всё помещается); undefined не используется — явное false.
+    paginationProps = false;
   }
 
   return (
@@ -59,7 +63,7 @@ export default function DataTable({
       onChange={onChange}
       onRow={onRow}
       pagination={paginationProps}
-      locale={pagination !== false ? { emptyText } : undefined}
+      locale={{ emptyText }}
       {...rest}
     />
   );

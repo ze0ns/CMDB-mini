@@ -29,12 +29,14 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useQueryState from '../hooks/useQueryState';
 import {
   EDGE_TYPE_META,
   GRAPH_TYPE_META,
@@ -140,55 +142,45 @@ function AutoFit({ nodes, edges, qNorm }) {
 
 function TopologyInner() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [graph, setGraph] = useState(null);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const boxRef = useRef(null);
 
   useDocumentTitle('Топология');
 
-  // P2-5: фильтры в URL — types/status (CSV) и q (клиентский поиск узла)
-  const types = searchParams.get('types') || '';
-  const status = searchParams.get('status') || '';
-  const q = searchParams.get('q') || '';
-  const typesCsv = types.split(',').filter(Boolean).join(',');
-  const statusCsv = status.split(',').filter(Boolean).join(',');
+  // P2-5: фильтры в URL — types/status (CSV) и q (клиентский поиск узла).
+  // R1-3: единый useQueryState вместо хенд-ролла updateParams; CSV-массивы
+  // (?types=server,software) понимает расширенный хук (§11.1).
+  const [st, setSt] = useQueryState({ types: [], status: [], q: '' });
+  const typesCsv = st.types.join(',');
+  const statusCsv = st.status.join(',');
+  const q = st.q;
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
   useEffect(() => setQInput(q), [q]);
   useEffect(() => {
-    if (qDeb !== q) updateParams({ q: qDeb || undefined });
+    if (qDeb !== q) setSt({ q: qDeb || undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDeb]);
 
-  const updateParams = (patch) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      Object.entries(patch).forEach(([key, value]) => {
-        if (value === undefined || value === null || value === '') next.delete(key);
-        else next.set(key, String(value));
-      });
-      return next;
-    });
-  };
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams();
-    if (typesCsv) params.set('types', typesCsv);
-    if (statusCsv) params.set('status', statusCsv);
-    const qs = params.toString();
-    api(`/api/ci/graph${qs ? `?${qs}` : ''}`)
-      .then(setGraph)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [typesCsv, statusCsv]);
-
-  useEffect(load, [load]);
+  // R1-2: abort + seq-guard — смена фильтров отменяет предыдущий запрос графа
+  // (раньше поздний ответ мог перезаписать новый).
+  const {
+    data: graph,
+    loading,
+    error,
+    reload: load,
+  } = useAsyncList(
+    (signal) => {
+      const params = new URLSearchParams();
+      if (typesCsv) params.set('types', typesCsv);
+      if (statusCsv) params.set('status', statusCsv);
+      const qs = params.toString();
+      return api(`/api/ci/graph${qs ? `?${qs}` : ''}`, { signal });
+    },
+    [typesCsv, statusCsv],
+    { initial: null },
+  );
 
   // P2-5: полный экран карточки графа (кнопка в шапке)
   useEffect(() => {
@@ -243,12 +235,13 @@ function TopologyInner() {
   if (!graph) return <Spin size="large" />;
 
   const slow = graph.build_ms > 1500;
-  const typesValue = typesCsv ? typesCsv.split(',') : [];
-  const statusValue = statusCsv ? statusCsv.split(',') : [];
+  const typesValue = st.types;
+  const statusValue = st.status;
 
   return (
     <>
       <PageHeader
+        title="Топология"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Топология' }]}
       />
       <Space wrap style={{ marginBottom: 12 }}>
@@ -266,7 +259,7 @@ function TopologyInner() {
           placeholder="Типы (критическая цепочка)"
           style={{ minWidth: 220 }}
           value={typesValue}
-          onChange={(v) => updateParams({ types: v.length ? v.join(',') : undefined })}
+          onChange={(v) => setSt({ types: v })}
           options={Object.entries(GRAPH_TYPE_META).map(([code, meta]) => ({
             value: code,
             label: meta.label,
@@ -278,7 +271,7 @@ function TopologyInner() {
           placeholder="Статусы"
           style={{ minWidth: 180 }}
           value={statusValue}
-          onChange={(v) => updateParams({ status: v.length ? v.join(',') : undefined })}
+          onChange={(v) => setSt({ status: v })}
           options={Object.entries(STATUS_META).map(([code, meta]) => ({
             value: code,
             label: meta.label,

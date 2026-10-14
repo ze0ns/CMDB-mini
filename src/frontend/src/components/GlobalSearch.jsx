@@ -3,6 +3,7 @@ import { Empty, Input, Modal, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import {
   ASSET_CATEGORY_LABELS,
@@ -63,8 +64,6 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
   const navigate = useNavigate();
   const [qInput, setQInput] = useState('');
   const qDeb = useDebouncedValue(qInput, 250);
-  const [results, setResults] = useState({ ci: [], asset: [], software: [] });
-  const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
 
@@ -92,39 +91,38 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
   useEffect(() => {
     if (open) {
       setQInput('');
-      setResults({ ci: [], asset: [], software: [] });
       setActive(0);
       // фокус после появления модалки (портaл монтируется в конце кадра)
       setTimeout(() => inputRef.current?.focus(), 50);
     }
   }, [open]);
 
-  const fetchResults = useCallback(async () => {
-    if (!qDeb) {
-      setResults({ ci: [], asset: [], software: [] });
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const params = (entity) =>
-      `/api/${entity}?${new URLSearchParams({ q: qDeb, page_size: String(PAGE_SIZE) })}`;
-    const [ciPage, assetPage, swPage] = await Promise.allSettled([
-      api(params('ci')),
-      api(params('it-assets')),
-      api(params('assets/software')),
-    ]);
-    setResults({
-      ci: ciPage.status === 'fulfilled' ? ciPage.value.items : [],
-      asset: assetPage.status === 'fulfilled' ? assetPage.value.items : [],
-      software: swPage.status === 'fulfilled' ? swPage.value.items : [],
-    });
-    setActive(0);
-    setLoading(false);
-  }, [qDeb]);
+  // R1-2: abort + seq-guard из useAsyncList — раньше был только debounce, и
+  // ответы, пришедшие не по порядку, могли перезаписать более новый поиск.
+  const { data: results, loading } = useAsyncList(
+    async (signal) => {
+      const empty = { ci: [], asset: [], software: [] };
+      if (!open || !qDeb) return empty;
+      const params = (entity) =>
+        `/api/${entity}?${new URLSearchParams({ q: qDeb, page_size: String(PAGE_SIZE) })}`;
+      const [ciPage, assetPage, swPage] = await Promise.allSettled([
+        api(params('ci'), { signal }),
+        api(params('it-assets'), { signal }),
+        api(params('assets/software'), { signal }),
+      ]);
+      return {
+        ci: ciPage.status === 'fulfilled' ? ciPage.value.items : [],
+        asset: assetPage.status === 'fulfilled' ? assetPage.value.items : [],
+        software: swPage.status === 'fulfilled' ? swPage.value.items : [],
+      };
+    },
+    [qDeb, open],
+    { initial: { ci: [], asset: [], software: [] } },
+  );
 
   useEffect(() => {
-    if (open) fetchResults();
-  }, [fetchResults, open]);
+    setActive(0);
+  }, [results]);
 
   const flat = useMemo(() => {
     const items = [];

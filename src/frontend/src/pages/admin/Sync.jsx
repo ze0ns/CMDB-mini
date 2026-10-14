@@ -12,15 +12,16 @@ import {
   List,
   Select,
   Space,
-  Table,
   Tag,
   Typography,
   Upload,
   message,
 } from 'antd';
-import dayjs from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api';
+import DataTable from '../../components/DataTable';
+import useAsyncList from '../../hooks/useAsyncList';
+import { fmtDateTime, fmtDateTimeSec } from '../../lib/format';
 import PageHeader from '../../components/PageHeader';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import { SYNC_STATUS_COLORS } from '../../status';
@@ -40,36 +41,31 @@ const IMPORT_KINDS = [
 ];
 
 export default function Sync() {
-  const [runs, setRuns] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [loadingRuns, setLoadingRuns] = useState(false);
   const [running, setRunning] = useState(null);
   const [lastResult, setLastResult] = useState(null);
+
+  // R1-2: abort + seq-guard из useAsyncList.
+  const runsList = useAsyncList(
+    (signal) => api('/api/admin/sync-runs?page_size=50', { signal }),
+    [],
+    { initial: { items: [] }, onError: (e) => message.error(e.message) },
+  );
+  const runs = runsList.data?.items ?? [];
+  const loadRuns = runsList.reload;
+
+  const notifList = useAsyncList(
+    (signal) => api('/api/admin/notifications', { signal }),
+    [],
+    { initial: [] },
+  );
+  const notifications = notifList.data ?? [];
+  const loadNotifications = notifList.reload;
 
   // импорт
   const [importKind, setImportKind] = useState('ci');
   const [importFile, setImportFile] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
-
-  const loadRuns = useCallback(() => {
-    setLoadingRuns(true);
-    api('/api/admin/sync-runs?page_size=50')
-      .then((d) => setRuns(d.items))
-      .catch((e) => message.error(e.message))
-      .finally(() => setLoadingRuns(false));
-  }, []);
-
-  const loadNotifications = useCallback(() => {
-    api('/api/admin/notifications')
-      .then(setNotifications)
-      .catch(() => setNotifications([]));
-  }, []);
-
-  useEffect(() => {
-    loadRuns();
-    loadNotifications();
-  }, [loadRuns, loadNotifications]);
 
   useDocumentTitle('Синхронизация');
 
@@ -143,13 +139,13 @@ export default function Sync() {
       title: 'Начало',
       dataIndex: 'started_at',
       width: 160,
-      render: (v) => (v ? dayjs(v).format('DD.MM.YYYY HH:mm:ss') : '—'),
+      render: (v) => fmtDateTimeSec(v),
     },
     {
       title: 'Завершение',
       dataIndex: 'finished_at',
       width: 160,
-      render: (v) => (v ? dayjs(v).format('DD.MM.YYYY HH:mm:ss') : '—'),
+      render: (v) => fmtDateTimeSec(v),
     },
     {
       title: 'Обработано',
@@ -311,7 +307,7 @@ export default function Sync() {
                   </Button>
                 ),
                 <Typography.Text key="t" type="secondary">
-                  {dayjs(n.created_at).format('DD.MM.YYYY HH:mm')}
+                  {fmtDateTime(n.created_at)}
                 </Typography.Text>,
               ].filter(Boolean)}
             >
@@ -331,13 +327,13 @@ export default function Sync() {
       </Card>
 
       <Card title="Журнал синхронизаций">
-        <Table
+        <DataTable
           size="small"
           rowKey="id"
-          loading={loadingRuns}
+          loading={runsList.loading}
           columns={runColumns}
           dataSource={runs}
-          pagination={{ pageSize: 20, showTotal: (t) => `Всего: ${t}` }}
+          pagination={{ pageSize: 20 }}
         />
       </Card>
       </Space>
