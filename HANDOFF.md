@@ -11,6 +11,136 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026‑10‑14: повторный аудит (C‑1…C‑4) — **ЗАКОММИЧЕНО (`95876ef`)**
+
+> **Точка входа для нового агента.** Находки C‑1/C‑2/C‑3b/C‑4 закоммичены (`95876ef`,
+> 23 файла); домен `cmdb.ptgs.ru` — отдельным коммитом (`8d8fdd8`); UI R0 — `9a18181`;
+> этот HANDOFF и UI-план — docs-коммитом. Рабочее дерево чистое.
+> Полные детали по каждой находке — разделы «Повторный аудит: находка C‑N» ниже.
+
+**Goal.** Закрыть находки повторного аудита CMDB (C‑1 — dev-секреты в проде;
+C‑2 — лимитер входа за прокси и неограниченное состояние; C‑3 — кардинальность
+метрик; C‑3b — рост логов контейнеров; C‑4 — dev-пароль сид‑учёток), отразить
+их в документации и закоммитить/запушить.
+
+**Current Progress.** Все перечисленные находки реализованы, проверены вживую
+(docker) и закоммичены.
+
+- **C‑1** — `app/security.py` (отклонение dev/CI-заглушек по списку и маркерам,
+  `is_production()` понимает `prod`), комментарии в `docker-compose.yml`/`.env.example`,
+  тесты в `tests/test_auth.py`.
+- **C‑2** — новый `app/clientip.py` (`resolve_client`: XFF/X‑Real‑IP только от
+  `TRUSTED_PROXIES`), `app/ratelimit.py` (`max_keys` + уборка + `sizes()`),
+  `app/routers/auth.py`, гейдж `cmdb_login_limiter_keys` в `app/metrics.py`,
+  `docker-compose.yml` (порт `127.0.0.1:8010`, `TRUSTED_PROXIES`,
+  `LOGIN_LIMITER_MAX_KEYS`), `.env.example`, `README.md`, `infra/nginx/cmdb.conf`;
+  новые `tests/test_clientip.py`, `tests/test_ratelimit.py`, +4 в `test_auth.py`.
+- **C‑3** — **уже закоммичен** (`7a9b202`): белый список меток в `app/metrics.py`,
+  `tests/test_metrics_cardinality.py`, устойчивость `scripts/ui_smoke.mjs`.
+- **C‑3b** — якорь `x-logging` (`LOG_MAX_SIZE`/`LOG_MAX_FILES`) во всех четырёх
+  compose-файлах + `.env.example`, `README.md`, `infra/README.md`.
+- **C‑4** — `app/seed.py` (`resolve_seed_password`), `app/security.py`
+  (`is_weak_password`, `assert_no_known_dev_passwords`), `app/main.py`,
+  `app/routers/admin.py` (422 на dev-пароль), `alembic/env.py`
+  (`disable_existing_loggers=False`); новый `tests/test_seed_password.py`.
+- **Документация обновлена в дереве:** `HANDOFF.md`, `POST_AUDIT_IMPROVEMENT_PLAN.md`
+  (журнал выполнения), `README.md`, `infra/README.md`, `.env.example`, `Makefile`,
+  `.gitignore` (добавлен `cert/`).
+- **Проверено 2026‑10‑14:** `make test` → **212 passed** (вместе с UI R0, см. следующий
+  раздел; до R0 было 211). Стек поднят, backend/db/nginx/frontend healthy.
+
+**Коммиты (рабочее дерево чистое):** `95876ef` — безопасность C‑1/C‑2/C‑3b/C‑4
+(23 файла); `8d8fdd8` — домен `cmdb.ptgs.ru` (server_name + CORS + `cert/` в
+gitignore — сами сертификаты в git не попадают); `9a18181` — UI R0; docs — этим
+коммитом.
+
+**What Worked.**
+- Единый источник dev-секретов/пароля в `app/security.py`, от которого зависят
+  и прод-валидация старта, и сид, и админ-API — нет расхождений «закрыли сид,
+  оставили API».
+- Проверка «вход клиента → ресурс» (метки, логи, ключи лимитера) как единый класс
+  находок — C‑3 и C‑3b нашлись при разборе C‑2.
+- Тесты: юнит-тесты для `clientip`/`ratelimit` + интеграционные через `TestClient`;
+  разбор `/metrics` официальным `prometheus_client.parser`.
+- `docker compose config -q` для всех четырёх вариантов + `docker inspect … LogConfig`.
+
+**What Didn’t Work / грабли.**
+- `alembic/env.py` с дефолтным `disable_existing_loggers=True` гасил логгер
+  `cmdb.seed` в процессе pytest → `caplog` «не видел» предупреждений. Уже
+  исправлено (`disable_existing_loggers=False`).
+- `LOG_MAX_FILES` в compose-якоре требует строки (`"${…}"`), иначе YAML ломается.
+- Frontend-сборка: по-прежнему нужен glibc-образ (`node:20-bookworm-slim`), не alpine.
+
+**Next Steps (по порядку).**
+1. `git diff` глазами → закоммитить (можно одним коммитом «Security: повторный
+   аудит C‑1/C‑2/C‑3b/C‑4» или раздельно C‑1, C‑2, C‑3b, C‑4) и `git push origin main`.
+2. **Требует решения владельца:** в незакоммиченном diff есть непрокомментированные
+   правки деплой-домена — `docker-compose.yml` (`CORS_ORIGINS` c `https://cmdb.ptgs.ru`)
+   и `infra/nginx/cmdb.conf` (`server_name cmdb.ptgs.ru`, было `localhost _`). Рядом
+   в корне лежит игнорируемый `cert/` (`cert1.pem`, `privkey1.pem` — похоже на
+   Let's Encrypt), не смонтированный в compose. Подтвердить: это осознанная
+   прод-настройка (тогда задокументировать и вынести отдельным коммитом) или
+   случайный артефакт (тогда убрать).
+3. Прогнать UI smoke (`cd src/frontend && npm i --no-save jsdom && node scripts/ui_smoke.mjs`,
+   и `UI_VIEWER=1 UI_USER=helpdesk …`) — не запускался в этой сессии.
+4. Открытые пункты аудита — см. п. 20 в «Next Steps (in order)» ниже (N+1 в `get_ci`/CSV,
+   `require_role(ADMIN)` на admin-GET, plaintext-секреты в `integration_setting`,
+   порт-периметр frontend/9090/3001, алерт на свободное место в `/var`).
+5. **UI:** готов план Раунда 2 — `UI_IMPROVEMENT_PLAN.md` §9–§16 (анализ 2026‑10‑14).
+   Этап **R0 выполнен** (см. следующий раздел). Далее **R1** (единый слой +
+   ESLint/smoke-стражи). Не смешивать с коммитом безопасности (п. 1).
+
+---
+
+## Session Handoff — 2026‑10‑14 (продолжение): UI Раунд 2, этап R0 — ВЫПОЛНЕН И ЗАКОММИЧЕН (`9a18181`)
+
+**Goal.** Этап R0 «Остановка потери данных» из `UI_IMPROVEMENT_PLAN.md` §12 — все 6 задач
+(D1…D8) закрыты, проверены и закоммичены **раздельно** с потоком безопасности:
+безопасность — `95876ef`, домен `cmdb.ptgs.ru` — `8d8fdd8`, UI R0 — `9a18181` (код),
+docs — коммит с этим HANDOFF и `UI_IMPROVEMENT_PLAN.md`.
+
+**Что сделано (файлы):**
+- **R0‑1 / D1 (Critical):** затирание `license_key` маской `***`. Бэкенд:
+  `app/routers/assets.py::update_license` — сентинель `license_key == "***"` исключается
+  из `model_dump` (паттерн `admin.py::api_token`); тест
+  `test_security_block2.py::test_license_key_sentinel_patch_keeps_real_key`. Фронт:
+  `pages/Licenses.jsx` — PATCH не отправляет `***`, подпись поля «(*** — не изменять…)».
+- **R0‑2 / D2 (Critical):** фильтр дат журнала перемещений всегда давал 422
+  (`DD.MM.YYYY` вместо ISO). Новый `src/lib/format.js` (`toISODate`/`isoOrEmpty`/
+  `parseISODate`, контракт §11.1); `pages/MovementJournal.jsx` — транспорт только ISO,
+  мусор в URL = пусто, показ дат через `fmtDate/fmtDateTime`; `main.jsx` — плагин
+  `dayjs/plugin/customParseFormat`.
+- **R0‑3 / D3 (High):** сбой GET настроек + «Сохранить» затирал бы конфигурацию пустой
+  формой. `pages/admin/Settings.jsx` — новый `useSettingsLoader` (GET + cancel‑guard +
+  retry): при ошибке вместо формы `ErrorState` с «Повторить», кнопка «Сохранить»
+  `disabled={!loaded}` (4 карточки); карточка правил Zabbix — `ErrorState` вместо
+  `message.error`.
+- **R0‑4 / D4 (High):** инженеру показывалась кнопка «Удалить» актива, всегда дающая 403.
+  `pages/ItAssets.jsx` — удаление только `isAdmin` (в `Licenses` уже было; расхождение
+  было только тут).
+- **R0‑5 / D5 (High):** фильтр колонки «ПО» в лицензиях фильтровал только текущую
+  страницу. `pages/Licenses.jsx` — серверный фильтр `software_id` через `useQueryState`
+  (в URL, живёт после «назад»), `Select` в панели, клиентские `filters/onFilter` и
+  `slice(0,50)` удалены.
+- **R0‑6 / D6, D7, D8 (Medium/Low):** `PageHeader title` у лицензий; `MovementAct.jsx`
+  кладёт `e.message` вместо объекта (`ErrorState` дополнительно коэрсит строку);
+  `destroyOnClose` → `destroyOnHidden` во **всех 11 вхождениях/8 файлах** (antd 5.29.3
+  в lockfile — проп доступен с 5.25), включая не попавшие в план `CICard` ×3, `ItAssets`,
+  `CIFormModal`.
+
+**Проверено:** `npx vite build` — зелёная (входной чанк 746 КБ / 245 КБ gzip); `make test` —
+**212 passed** (+1); `ui_smoke` admin и `UI_VIEWER=1` — **ALL PASSED** (запуск:
+`NODE_OPTIONS=--experimental-vm-modules node scripts/ui_smoke.mjs` — Node 20 требует флаг);
+живьём через API: ISO-диапазон `/api/movements` → 200, старый формат → 422; PATCH лицензии
+инженером с `***` → реальный ключ сохранён, `purchase_qty` обновлён, ответ инженеру замаскирован;
+DELETE актива инженером → 403 (кнопка скрыта). Тестовые лицензия и ПО из живой проверки удалены.
+
+**Не сделано (осознанно):** отрицательные smoke-сценарии (500/422) и стражи контрактов —
+это **R1‑5/R1‑6** (без них D1/D2 снова пройдут smoke зелёными); `page_size=500` в списке ПО —
+замена на `SearchSelect` в **R2‑2**; полночный `toISOString()` в датах лицензий — **R2‑7**.
+
+---
+
 ## UI P2 (2026‑10‑12) — информационная архитектура и фичи (Cmd+K, KPI, CSV, топология)
 
 > **СЕССИЯ ЗАВЕРШЕНА И ЗАПУШЕНА.** Коммит `c61ca1e` (UI P2) — локально и на
@@ -660,6 +790,57 @@ Iterative enhancements to the CMDB after the security blocks, driven by user req
 - **5.5** `infra/README.md` — секция hardening + CI-раздел; этот HANDOFF и план — финальные.
 - Итог: **114 passed**, покрытие 88%, `pip-audit`/`npm audit --omit=dev` — 0 уязвимостей, все сервисы healthy.
 
+### Повторный аудит: находка C-1 закрыта (2026‑10‑13)
+- Проблема: `validate_security_config()` проверял только длину (≥ 32 байт), поэтому **публично известные заглушки из репозитория** (`dev-secret-change-me-…` из `docker-compose.yml`, `ci-secret-…` из CI) проходили прод-валидацию → подделка JWT любой роли (включая admin) тем, кто видел репозиторий.
+- `app/security.py`: `_KNOWN_INSECURE_SECRETS` (dev/CI/test-заглушки) + `_INSECURE_SECRET_MARKERS` (`change-me`, `change_me`, `changeme`, `placeholder`, `example`, регистр не важен) + общий `_reject_weak_secret(name)` для `AUTH_SECRET` и `DATA_ENCRYPTION_KEY` (сообщение об ошибке не печатает само значение). `is_production()` теперь принимает и `APP_ENV=prod` — опечатка больше не отключает прод-проверки (был fail-open).
+- `docker-compose.yml`, `.env.example`: комментарии обновлены — дефолты только для dev и в продакшене отвергаются; перечислены обязательные переменные.
+- Тесты: `test_auth.py::test_validate_security_config_rejects_known_dev_secrets`, `::test_validate_security_config_treats_prod_alias_as_production`. Полный прогон — **141 passed** (+2).
+- Проверено вживую в контейнере: `APP_ENV=production` + dev-заглушка → `RuntimeError` при старте (lifespan в `main.py`); `APP_ENV=prod` + заглушка → тот же отказ; уникальные секреты (32+ байта) → старт ok.
+
+### Повторный аудит: находка C-2 закрыта (2026‑10‑13)
+- Проблема: лимитер входа ключевался по `request.client.host` — за nginx это IP nginx-контейнера, **общий для всех**. 10 неудачных попыток от кого угодно блокировали вход всему порталу (глобальный лок-аут); словари `_failures`/`_locked_until` росли без ограничений (перебор случайных логинов = рост памяти процесса).
+- `app/clientip.py` (новый) — `resolve_client(request) -> (ip, source)`: `X-Forwarded-For`/`X-Real-IP` учитываются только если прямой peer в `TRUSTED_PROXIES` (IP/CIDR через запятую; по умолчанию пусто = не доверяем никому). Из XFF берётся первый **недоверенный** адрес при обходе справа налево (nginx дописывает реального клиента в конец, подделанное начало цепочки не используется). Нормализует `::ffff:<v4>`, `ip:port`, `[v6]:port`, игнорирует мусор, режет цепочку до 16 прыжков. Если реального клиента нет (все прыжки доверенные) → `ip=None`: IP-ключ не применяется (лучше без ключа, чем общая блокировка).
+- `app/ratelimit.py` — `max_keys` (`LOGIN_LIMITER_MAX_KEYS`, 10 000) + амортизированная уборка (`sweep_every` операций: просроченные ключи/блокировки удаляются) + `_enforce_capacity()` после записи: инвариант `len <= max_keys` соблюдается в любой момент; вытесняются самые «несвежие» ключи и блокировки с ближайшим сроком. Добавлен `sizes()` для метрик.
+- `app/routers/auth.py` — ключи из `resolve_client()`; при неопределённом клиенте пишется предупреждение и лимитер учитывает только логин.
+- `app/metrics.py` — гейдж `cmdb_login_limiter_keys{kind="failures"|"locked"}` (видно атаку на состояние).
+- `docker-compose.yml` — `TRUSTED_PROXIES=172.16.0.0/12` (приватные сети Docker, где живёт nginx) + `LOGIN_LIMITER_MAX_KEYS`; порт backend **`127.0.0.1:8010:8000`** (loopback): иначе XFF можно подделать, достучавшись до backend напрямую, и `8010` обходил TLS-шлюз (перекликается с C1 в `POST_AUDIT_IMPROVEMENT_PLAN.md`, Этап A). `.env.example`, `README.md` (матрица портов), `infra/nginx/cmdb.conf` (комментарий о связке) — обновлены.
+- Тесты: `tests/test_clientip.py` (11 юнитов), `tests/test_ratelimit.py` (7 юнитов: окно, истечение, границы памяти, вытеснение), `test_auth.py` +4 интеграционных (лок-аут per-client, подделка XFF слева/с недоверенного peer, ограничение памяти). Полный прогон — **162 passed** (+21).
+- Проверено вживую (docker): backend `127.0.0.1:8010` — loopback отвечает `200`, внешний интерфейс `10.100.80.50:8010` — отказ; `https://localhost/healthz` — `200`; клиент A (XFF `203.0.113.10`): 10×401 → 429; клиент B (`203.0.113.20`) через тот же прокси: `200` (до фикса был бы 429); `cmdb_login_limiter_keys` публикуется.
+- Не сделано: разделяемое состояние лимитера между репликами (плана M2 — Redis/БД).
+
+### Повторный аудит: находка C-3 закрыта (2026‑10‑13)
+- Проблема: `metrics_middleware` при несовпавшем маршруте (404) брал метку пути из `request.url.path` — произвольного и полностью управляемого клиентом. Перебор путей (`/ghost1`, `/ghost2`, …) создавал неограниченное число серий: рост памяти backend и TSDB Prometheus (метка `cmdb_http_requests_total{path=...}`). Тот же класс проблемы — метка `method`: uvicorn принимает произвольный токен (`PROPFIND`, `FOO`, …), а метод уходил в метку как есть.
+- `app/metrics.py` — метки только из белого списка: `path_label()` берёт шаблон маршрута (`/api/ci/{ci_id}`), а для несовпавших путей — `/api/*` (по известному префиксу) либо единый бакет `<unmatched>`; `method_label()` пропускает стандартные HTTP-методы, остальное → `OTHER`. Собственный `/metrics` из счётчиков по-прежнему исключён. Экспортированы `UNMATCHED_LABEL`/`OTHER_METHOD`, тесты не зависят от внутренностей.
+- Тесты: новый `tests/test_metrics_cardinality.py` (17 тестов: юниты метки пути/метода + интеграционные — 40 уникальных 404-путей не дают сырых меток, число серий не растёт линейно, шаблон маршрута используется вместо id, `PROPFIND` → `OTHER`, `/metrics` не считает себя). Разбор экспозиции — официальным `prometheus_client.parser`, не регуляркой (значение метки содержит `{}`).
+- Проверено вживую: 1 серия → после 50 запросов к уникальным путям (прямо и через `https://localhost`) **3 серии** (`/api/*`, `<unmatched>`, `/healthz`); строки с `ghost` в экспозиции отсутствуют; `curl -X PROPFIND /healthz` → `405`, в метках `method="OTHER"`.
+- Влияние на дашборд: панель `sum(rate(cmdb_http_requests_total[5m])) by (path)` теперь показывает агрегированные бакеты вместо сырых путей (серий у панели становится меньше, смысл сохраняется).
+
+### Повторный аудит: находка C-3b закрыта (2026‑10‑13)
+- Проблема (найдена при проверке C-3, тот же класс «вход клиента → ресурс»): ни в одном compose-файле не было секции `logging:` → драйвер `json-file` без `max-size`/`max-file`. Содержимое логов частично управляется клиентом: nginx пишет в access-log URI запроса (в контейнере `access.log` — симлинк на `/dev/stdout`, т.е. идёт в драйвер), uvicorn — путь и трейсбеки. Перебор путей/мусорные URI = управляемая запись на диск. На этом хосте `/var` уже доходил до 100% (`containerd` 6.9 ГБ + build cache), из-за чего PostgreSQL уходил в цикл `PANIC: could not write to file "pg_logical/replorigin_checkpoint.tmp": No space left on device`. Логи контейнеров при этом никто не ограничивал: `nginx` 5 МБ, `db` 23 МБ и без потолка.
+- `docker-compose.yml` — якорь `x-logging: &default-logging` (`json-file`, `max-size: ${LOG_MAX_SIZE:-10m}`, `max-file: ${LOG_MAX_FILES:-3}`) и `logging: *default-logging` у `backend`, `nginx`, `frontend`, `db`. Аналогично — `tests` (`docker-compose.test.yml`), `prometheus`/`grafana`/`postgres-exporter` (`docker-compose.monitoring.yml`), `backup` (`docker-compose.backup.yml`). Итог: до 30 МБ на контейнер, лимит настраивается без правки compose.
+- `.env.example` — новые `LOG_MAX_SIZE=10m`, `LOG_MAX_FILES=3` с пояснением, зачем (заполнение диска через URI); заодно в `README.md` добавлены в таблицу «Конфигурация» `TRUSTED_PROXIES`, `LOGIN_LIMITER_MAX_KEYS`, `LOG_MAX_*` + подраздел «Логи контейнеров»; в `infra/README.md` — раздел «Логи контейнеров» и пункт в «Hardening».
+- **Исправлена дыра в собственной правке C-2**: в `.env.example` `TRUSTED_PROXIES` был пуст, а README предлагает `cp .env.example .env` как штатный dev-путь — то есть документированный сценарий возвращал исходный дефект C-2 (клиент у всех один = адрес nginx, серия неудачных входов блокирует вход всему порталу). Теперь в `.env.example` стоит `172.16.0.0/12` (как в compose), явно помечено «ПРОД: сузить до IP прокси». Плюс `security._warn_if_client_ip_unresolvable()` — в продакшене при пустом `TRUSTED_PROXIES` пишем WARNING с последствием (отказ старта не годится: прямой доступ без прокси — валидная схема); вне прода — no-op, поэтому dev не шумит. Тест: `test_validate_security_config_warns_when_trusted_proxies_empty` (warning есть при пустом, нет при заданном, нет вне прода). Проверено вживую в контейнере — текст предупреждения печатается.
+- Проверка конфигурации: `docker compose config -q` для всех четырёх вариантов (базовый, test, monitoring, backup) — OK; `docker compose config` показывает `logging={'driver': 'json-file', 'options': {'max-file': '3', 'max-size': '10m'}}` у всех сервисов, интерполяция внутри якоря работает.
+- Проверено вживую: все 7 работающих контейнеров пересозданы, `docker inspect … {{.HostConfig.LogConfig}}` → `json-file map[max-file:3 max-size:10m]` у каждого; после записи ~19 МБ в stdout PID 1 nginx-контейнера в каталоге логов появились `-json.log` + `-json.log.1` + `-json.log.2` (по 10 МБ) вместо одного растущего файла; тестовый мусор удалён пересозданием nginx, итоговый каталог логов 4 КБ. Сервисы после пересоздания: backend/db/nginx/frontend healthy, Grafana и Prometheus `200`, `https://localhost/healthz` и `127.0.0.1:8010/healthz` — `200`. Полный прогон: **179 passed**.
+- Остаточный риск: одна запись больше лимита пишется целиком (json-file не режет запись), но реальный URI ограничен `large_client_header_buffers` nginx (несколько КБ), а общий объём всё равно ограничен ротацией. Не сделано: алерт на свободное место в `/var` (Prometheus/node_exporter отсутствует — БД уже падала при 100%); ротация логов на хосте (`/var/log`) вне Docker-скоупа.
+
+### Повторный аудит: находка C-4 закрыта (2026‑10‑13)
+- Проблема: `app/seed.py` брал пароль из `SEED_USER_PASSWORD` с дефолтом `cmdb-dev-pass` независимо от `APP_ENV`. `make seed` в продакшене создавал `admin`/`engineer`/`helpdesk` с **публично известным** паролем из репозитория (роль `admin` — полный доступ, включая управление пользователями) — открытый админ-доступ для любого, кто читал исходники.
+- `app/seed.py` — новая `resolve_seed_password()` вызывается **до** первой записи в БД (fail fast, без частично засеянного состояния): dev — `SEED_USER_PASSWORD` или `cmdb-dev-pass`; prod — только явный пароль ≥ 12 символов и не заглушка (иначе `RuntimeError`, ничего не коммитится), а без переменной учётки создаются **без** локального пароля (`password_hash = NULL`) → вход только через AD/LDAP, с предупреждением в лог. Уже существующие хеши по-прежнему не перезаписываются (идемпотентность).
+- `app/security.py` — `DEV_SEED_PASSWORD`/`KNOWN_DEV_PASSWORDS` (единый источник dev-пароля), `is_weak_password()` (длина + заглушки: `_looks_like_placeholder` + список dev-паролей), `_looks_like_placeholder()` вынесена из `_reject_weak_secret()` вместо дублирования, `assert_no_known_dev_passwords()` — прод-проверка при старте: если у пользователя с локальным паролем хеш совпадает с dev-паролем, приложение **не стартует** и печатает готовый SQL (`UPDATE "user" SET password_hash = NULL WHERE username = 'admin';`). Проверок не больше 10 (каждая ~0.25 c pbkdf2). Вне прода — no-op, поэтому dev/тесты не замедляются.
+- `app/main.py` — вызов `assert_no_known_dev_passwords()` в lifespan сразу после `validate_security_config()`.
+- Тесты: `tests/test_seed_password.py` (15 тестов) — prod отклоняет `cmdb-dev-pass`/`short`/`Change-Me-2026!!`/`placeholder-*` и не пишет в БД; prod без пароля создаёт учётки без локального входа (и вход по dev-паролю через API → 401); prod с сильным паролем пускает только его; dev работает из коробки и предупреждает о слабом env-пароле; старт блокируется при dev-пароле в БД, разрешён после смены, no-op в dev, потолок проверок логируется.
+- Того же класса дыра на **записи**, а не только в сиде: `POST/PATCH /api/admin/users` принимали любой пароль ≥ 8 символов, включая `cmdb-dev-pass` (то есть админ мог завести учётку, после которой прод не стартует). Оба эндпоинта теперь отклоняют публично известный dev-пароль (`422` + понятное сообщение, `is_known_dev_password()`); политику длины (`min_length=8`) не менял, чтобы не ломать контракт API. Проверено вживую: создание с dev-паролем → `422` (пользователь не создан), смена пароля существующего пользователя на dev-пароль → `422`, смена на обычный пароль → `200` и вход работает. Побочный эффект демонстрации: вернуть `helpdesk` прежний dev-пароль через API больше нельзя (это и есть защита) — штатное состояние dev-БД восстановлено прямым UPDATE.
+- Побочно найден и исправлен дефект обвязки тестов: `alembic/env.py` вызывал `fileConfig(...)` с дефолтным `disable_existing_loggers=True`, что **гасило логгеры, созданные до миграций** — в pytest (миграции идут в процессе) отключался `cmdb.seed`, и `caplog` молча не видел предупреждений приложения (на этом мои же тесты сначала «падали» при корректном коде). Теперь `disable_existing_loggers=False`; прод не затронут (в контейнере миграции — отдельный процесс).
+- Проверено вживую: против рабочей БД, засеянной dev-паролем, прод-старт (`APP_ENV=production` + валидные секреты) → `RuntimeError` с текстом про `'admin'` и SQL для исправления; в dev та же проверка — no-op; `alembic upgrade head` → exit 0; `python -m app.seed` в dev → `[seed] готово`, пароли не тронуты; backend после рестарта healthy (`/healthz` 200, `https://localhost/healthz` 200). Полный прогон: **193 passed**.
+- Остаточное: если БД засеяна в dev и переведена в прод, приложение не стартует до смены пароля — это осознанный fail-closed (сообщение содержит готовую команду). Пароль `engineer`/`helpdesk` проверяется так же, как `admin`. Автовосстановление не делал: сид не переписывает существующие хеши. Порядок выхода из состояния (нужен ручной шаг, т.к. портал не стартует и API недоступен):
+  1. `docker compose exec -T db psql -U cmdb_user -d cmdb_db -c 'UPDATE "user" SET password_hash = NULL WHERE username = $$admin$$;'` (для каждой учётки из ошибки);
+  2. задать `SEED_USER_PASSWORD` (≥ 12 символов, не заглушка) и выполнить `make seed` — пароль установится только у учёток без локального хеша;
+  3. проверить вход и убрать `SEED_USER_PASSWORD` из окружения, если прод-вход должен идти через AD/LDAP.
+- Остаточное (честно): проверка — чёрный список, а не политика паролей. Ловится только `cmdb-dev-pass`; скопированный из форка/документации `admin123` пройдёт. В админ-API политика по-прежнему `min_length=8` без сложности — сознательно не менял контракт; структурное решение (длина/энтропия + блок-лист частых паролей) — отдельная задача.
+- Остаточное: при >10 пользователей с локальным паролем проверка при старте усекается (warning в лог) — неограниченный pbkdf2 по всем учёткам замедлил бы старт (~0.25 c на пользователя). В проде локальные хеши есть только у сид-учёток, поэтому на практике потолок не достигается.
+- Остаточное: в проде проверка выполняется до старта планировщика и требует доступной БД — если БД недоступна, backend не поднимется (crash-loop вместо «healthy-но db: down»). Считаю это приемлемым: без БД портал всё равно не работает, а healthcheck и `restart: unless-stopped` восстановят его после подъёма БД. В dev/тестах проверки БД нет вообще (ранний `return` до открытия сессии).
+
 ### Не сделано (остаток продукта)
 - Все 8 этапов плана завершены; backend, UI, автотесты (Этап 7) и эксплуатационная обвязка (Этап 8) готовы.
 - **Исправления по аудиту** (`SECURITY_REMEDIATION_PLAN.md`): все 5 блоков выполнены. Вне scope (рекомендации, задокументированы): 4.6 httpOnly-cookie для JWT; CVE `pip` в CI-окружении (не наши зависимости); push ветки на удалёнку.
@@ -689,6 +870,14 @@ Iterative enhancements to the CMDB after the security blocks, driven by user req
 12. ~~**Security Block 4 (аудит)**~~ — DONE (commit `651fa97`): non-root backend, `npm ci` на glibc, healthcheck/restart/лимиты, nginx headers+limits+timeouts, `/metrics` для приватных сетей, креды через env. См. раздел «Блок 4 аудита».
 13. ~~**Security Block 5 (аудит)**~~ — DONE (commit `30bfd79` + доки план/HANDOFF/infra-README): RBAC-матрица (12 тестов, покрытие 88%), `pip-audit` + `npm audit --omit=dev` в CI, x5-нагрузочный чек (5000 КЕ) зелёный, UI smoke admin/viewer «ALL PASSED», react-router-dom 6→7 (2 CVE закрыты). План: `SECURITY_REMEDIATION_PLAN.md`.
 14. **Опционально (вне аудита)**: httpOnly-cookie для JWT (вместо localStorage); push ветки `main` на удалёнку; при апгрейдах зависимостей следить за `npm audit`/`pip-audit` в CI.
+15. ~~**Повторный аудит, C-1**~~ — DONE (2026‑10‑13): прод отклоняет секреты-заглушки (dev/CI) помимо проверки длины; `APP_ENV=prod` тоже считается продакшеном. См. раздел «Повторный аудит: находка C-1».
+16. ~~**Повторный аудит, C-2**~~ — DONE (2026‑10‑13): лимитер входа ключуется по реальному клиенту (`TRUSTED_PROXIES` + `app/clientip.py`), состояние ограничено `LOGIN_LIMITER_MAX_KEYS`, backend-порт привязан к loopback. См. раздел «Повторный аудит: находка C-2».
+17. ~~**Повторный аудит, C-3**~~ — DONE (2026‑10‑13): метки HTTP-метрик из белого списка (шаблон маршрута / `<unmatched>` / `/api/*`, метод → `OTHER`), перебор путей и методов не создаёт серий. См. раздел «Повторный аудит: находка C-3».
+18. ~~**Повторный аудит, C-3b**~~ — DONE (2026‑10‑13): ротация логов контейнеров `json-file` (`LOG_MAX_SIZE=10m`/`LOG_MAX_FILES=3`, якорь `x-logging` во всех compose-файлах) — клиентский URI в access-log nginx больше не может бесконечно забивать `/var`, где лежит и `cmdb_pgdata`. См. раздел «Повторный аудит: находка C-3b».
+19. ~~**Повторный аудит, C-4**~~ — DONE (2026‑10‑13): `make seed` в проде больше не создаёт учётки с публично известным `cmdb-dev-pass` (пароль только из явного `SEED_USER_PASSWORD`, иначе локальный вход не включается), а при старте в проде приложение отказывается работать, если такой пароль уже лежит в БД. См. раздел «Повторный аудит: находка C-4».
+20. **Открыто после повторного аудита** (не реализовано): средние — N+1 в `get_ci`/CSV-импорте, отсутствие `require_role(ADMIN)` на admin-GET, plaintext-секреты в `integration_setting`; порт-периметр из `POST_AUDIT_IMPROVEMENT_PLAN.md` (frontend `3000`, Prometheus `9090`, Grafana `3001`, дефолт `GRAFANA_PASSWORD`); алерт на свободное место в `/var` (нет node_exporter; БД уже падала в recovery-цикл при 100%, а `/var/lib/containerd` занимает 6.4 ГБ).
+21. ~~**Закоммитить и запушить закрытые находки C‑1/C‑2/C‑3b/C‑4**~~ — DONE (2026‑10‑14): коммит `95876ef` (23 файла; полный прогон с R0 — 212 passed). Правки домена `cmdb.ptgs.ru` (`docker-compose.yml` `CORS_ORIGINS`, `infra/nginx/cmdb.conf` `server_name`, `.gitignore` `cert/`) вынесены **отдельным коммитом** `8d8fdd8`; сам каталог `cert/` с сертификатами в git не попадает (gitignore). См. раздел «Session Handoff — 2026‑10‑14» в начале документа.
+22. **UI, Раунд 2 (2026‑10‑14): анализ и план готовы** — `UI_IMPROVEMENT_PLAN.md` §9–§16. Два **Critical с потерей данных/неработающим сценарием**, подтверждённые чтением кода: D1 — инженер при редактировании лицензии затирает `license_key` маскирующей заглушкой `***` (`Licenses.jsx:44-70` + `assets.py:273-286`); D2 — фильтр по датам в журнале перемещений всегда отдаёт 422, т.к. фронт шлёт `DD.MM.YYYY`, а бэкенд ждёт ISO (`MovementJournal.jsx:159-169` vs `movements.py:31-32`), плюс без `customParseFormat` диапазон после «назад» превращается в 10 января. Первопричина регресса: новые экраны (Employees/MovementJournal/MovementAct/IdentityQr) обошли слой контрактов P0–P2 — `DataTable` используют 3 из 14 реестров, `useQueryState` — 1 из 9, при этом `Employees.jsx:58-75` ≡ `MovementJournal.jsx:36-53` (побайтовая копия). Отсюда порядок: R0 → R1 (в т.ч. ESLint-стражи + негативные smoke-сценарии), затем R2 (масштаб 5000 КЕ: неограниченный граф, пикеры с `page_size=200/500`, экспорт через `apiAll`), R3 (gzip/кэш, redirect-back после логина), R4 (a11y/тема/формы = старый P3). Раунд 2 накладывать **поверх** коммита безопасности из п. 21. **Статус: этап R0 выполнен и закоммичен** (`9a18181`; все 6 задач, 212 passed, smoke зелёный, живые проверки — см. раздел «Session Handoff — 2026‑10‑14 (продолжение)»). Следующий — **R1** (единый слой + стражи: без ESLint/negative-smoke из R1‑5/R1‑6 дефекты уровня D1/D2 снова пройдут smoke зелёными).
 
 ## How to run & verify (для следующего агента)
 ```bash
@@ -734,7 +923,11 @@ curl -H "Authorization: Bearer $TOK" http://localhost:8010/api/auth/me
 RBAC в dev: основной путь — Bearer-токен. Заголовок `X-Username` **выключен по умолчанию**;
 включается только вне прода при одновременном `AUTH_ALLOW_DEV_HEADER=true` (env) **и**
 `allow_dev_header=true` (настройка через `PUT /api/admin/integrations/auth`). В `APP_ENV=production`
-заголовок запрещён всегда, а старт требует `AUTH_SECRET` ≥ 32 байт (`validate_security_config`).
+заголовок запрещён всегда, а старт требует `AUTH_SECRET` ≥ 32 байт **и** не равный известным
+заглушкам из репозитория (`validate_security_config`, находка C-1 повторного аудита).
+Лимитер входа ключуется по логину и по **реальному** IP клиента: X-Forwarded-For/X-Real-IP
+учитываются только от доверенных прокси (`TRUSTED_PROXIES`, в compose `172.16.0.0/12`),
+иначе берётся адрес сокета (подробности — `app/clientip.py`, находка C-2).
 Без токена/заголовка API возвращает 401. Вход дополнительно защищён лимитером (429 + `Retry-After`).
 
 CSV-импорт (Этап 6, только admin; UI: Администрирование → Синхронизация):
