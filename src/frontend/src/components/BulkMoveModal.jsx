@@ -12,6 +12,7 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { api } from '../api';
+import EmployeeCisSummary from './EmployeeCisSummary';
 import SearchSelect from './SearchSelect';
 import useDirtyClose from '../hooks/useDirtyClose';
 import { toISODate } from '../lib/format';
@@ -27,6 +28,8 @@ export default function BulkMoveModal({ open, ciIds, onClose, onDone }) {
   const requestClose = useDirtyClose(form); // R4-4
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState(null);
+  // выбранный сотрудник — показываем, что на нём уже числится
+  const toEmpId = Form.useWatch('to_employee_id', form);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -119,12 +122,18 @@ export default function BulkMoveModal({ open, ciIds, onClose, onDone }) {
           >
             <SearchSelect
               url="/api/employees"
-              label={(e) => (e.department ? `${e.full_name} — ${e.department}` : e.full_name)}
+              // в подсказках сразу видим загрузку: «ФИО — отдел · N КЕ»
+              label={(e) =>
+                `${e.full_name}${e.department ? ` — ${e.department}` : ''}${
+                  e.cis_count != null ? ` · ${e.cis_count} КЕ` : ''
+                }`
+              }
               extraParams={{ active_only: 'true', page_size: 30 }}
               placeholder="Начните вводить ФИО…"
               aria-label="Сотрудник для перемещения"
             />
           </Form.Item>
+          {toEmpId ? <EmployeeCisSummary employeeId={toEmpId} /> : null}
 
           <Divider plain style={{ margin: '8px 0 16px' }}>
             Акт приёма-передачи (общие реквизиты, необязательно)

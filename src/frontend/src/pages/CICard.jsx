@@ -37,6 +37,7 @@ import { useAuth } from '../auth';
 import CIFormModal from '../components/CIFormModal';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
+import EmployeeCisSummary from '../components/EmployeeCisSummary';
 import IdentityQr from '../components/IdentityQr';
 import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
@@ -264,6 +265,8 @@ function MoveModal({ open, ci, onClose, onSaved }) {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
+  // выбранный сотрудник — показываем, что на нём уже числится
+  const toEmpId = Form.useWatch('to_employee_id', form);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -333,13 +336,19 @@ function MoveModal({ open, ci, onClose, onSaved }) {
         >
           <SearchSelect
             url="/api/employees"
-            label={(e) => (e.department ? `${e.full_name} — ${e.department}` : e.full_name)}
+            // в подсказках сразу видна загрузка: «ФИО — отдел · N КЕ»
+            label={(e) =>
+              `${e.full_name}${e.department ? ` — ${e.department}` : ''}${
+                e.cis_count != null ? ` · ${e.cis_count} КЕ` : ''
+              }`
+            }
             excludeValues={ci?.employee_id ? [ci.employee_id] : undefined}
             extraParams={{ active_only: 'true', page_size: 30 }}
             placeholder="Начните вводить ФИО…"
             aria-label="Новый сотрудник"
           />
         </Form.Item>
+        {toEmpId ? <EmployeeCisSummary employeeId={toEmpId} /> : null}
 
         <Divider plain style={{ margin: '8px 0 16px' }}>
           Акт приёма-передачи (необязательно)

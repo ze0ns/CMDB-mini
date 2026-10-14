@@ -585,6 +585,25 @@ for (const btn of ['Редактировать', 'Связь', 'Установи
 console.log('OK: карточка КЕ — кнопки действий (редактирование, связи, ПО) на месте');
 
 // 7b. R2-2/R2-3: пикер «Связь» ищет на сервере (bounded page_size, debounce)
+// Восстановим «скрытый якорь» проверок закрытия: переход на страницу акта
+// размонтирует AppLayout вместе с невидимым wrap глобального поиска (шаг 3c),
+// а leave-анимация ant-zoom в jsdom не завершается — проверки «закрыта ли
+// модалка» опираются на ПЕРВЫЙ wrap в DOM (скрытый). Откроем/закроем поиск
+// заново (transitionName='' — мгновенно), ДО того как модалка связи создаст
+// свой wrap: тогда её обёртка будет второй, а условие «первая скрыта» снова
+// заработает детерминированно.
+window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+await waitFor(() => doc.querySelector('input.global-search-input'), 'gs anchor reopen');
+{
+  const gsModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+    (m.textContent || '').includes('Глобальный поиск'),
+  );
+  gsModal?.querySelector('.ant-modal-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(
+    () => [...doc.querySelectorAll('.ant-modal-wrap')].some((w) => (w.getAttribute('style') || '').includes('none')),
+    'gs anchor hidden',
+  );
+}
 const relBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Связь');
 if (relBtn) {
   relBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -1222,6 +1241,12 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       );
     await waitFor(pickOption, '13h: сотрудник не подсказан пикером');
     pickOption().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // «что на нём числится»: сводка закреплённых КЕ под пикером
+    // (формулировка детерминирована в обеих ветках — «числится» есть всегда)
+    await waitFor(
+      () => (modal.textContent || '').includes('числится'),
+      '13h: сводка закреплений сотрудника не появилась',
+    );
     const actItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) =>
       (fi.textContent || '').includes('Номер акта'),
     );
