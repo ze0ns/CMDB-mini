@@ -182,9 +182,16 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
         value={qInput}
         onChange={(e) => setQInput(e.target.value)}
         onKeyDown={onKeyDown}
+        // R4-1: комбобокс с aria-активным вариантом (скринридер читает фокус)
+        aria-label="Глобальный поиск"
+        role="combobox"
+        aria-expanded={total > 0}
+        aria-controls="global-search-listbox"
+        aria-activedescendant={total ? `gs-opt-${active}` : undefined}
+        autoComplete="off"
       />
       {qDeb && (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }} role="status" aria-live="polite">
           {loading
             ? 'Поиск…'
             : total
@@ -192,7 +199,12 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
               : 'Ничего не найдено.'}
         </Typography.Text>
       )}
-      <div style={{ marginTop: qDeb ? 8 : 0, minHeight: 120, maxHeight: 420, overflow: 'auto' }}>
+      <div
+        id="global-search-listbox"
+        role="listbox"
+        aria-label="Результаты поиска"
+        style={{ marginTop: qDeb ? 8 : 0, minHeight: 120, maxHeight: 420, overflow: 'auto' }}
+      >
         {empty ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -219,18 +231,12 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
                   <div
                     key={item.key}
                     data-search-kind={kind}
-                    className="global-search-item"
+                    id={`gs-opt-${flatIdx}`}
+                    role="option"
+                    aria-selected={isActive}
+                    className={`global-search-item${isActive ? ' is-active' : ''}`}
                     onClick={() => openItem(item)}
                     onMouseEnter={() => setActive(flatIdx)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      cursor: 'pointer',
-                      borderRadius: 6,
-                      padding: '6px 12px',
-                      background: isActive ? '#e6f4ff' : undefined,
-                    }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <Typography.Text strong>

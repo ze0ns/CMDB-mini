@@ -96,6 +96,7 @@ export default function Dashboard() {
               unCheckedChildren="вручную"
               onChange={setAuto}
               title="Авто-обновление каждые 60 секунд"
+              aria-label="Авто-обновление каждые 60 секунд"
             />
             <Button size="small" icon={<ReloadOutlined />} onClick={load}>
               Обновить

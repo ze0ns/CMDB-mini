@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { App as AntdApp, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { App as AntdApp, DatePicker, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import { api } from '../api';
+import SearchSelect from './SearchSelect';
+import useDirtyClose from '../hooks/useDirtyClose';
+import { parseISODate, toISODate } from '../lib/format';
 import { STATUS_META } from '../status';
 
 // Форма КЕ: создание и редактирование (ТЗ 4.1/6.3).
@@ -8,6 +11,7 @@ import { STATUS_META } from '../status';
 export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
   const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4: guard незакрытой заполненной формы
   const [saving, setSaving] = useState(false);
   const [typeId, setTypeId] = useState(null);
 
@@ -20,13 +24,24 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
     if (!open) return;
     if (ci) {
       setTypeId(ci.ci_type_id);
+      // R4-4: date-атрибуты — в dayjs для DatePicker, json — в текст для
+      // JSON-редактора (обратно сериализуем в onFinish)
+      const cTypes = types.find((t) => t.id === ci.ci_type_id);
+      const cDefs = cTypes ? [...cTypes.attribute_defs] : [];
+      const attrs = { ...(ci.attributes || {}) };
+      for (const d of cDefs) {
+        const v = attrs[d.key];
+        if (v == null) continue;
+        if (d.field_type === 'date' && typeof v === 'string') attrs[d.key] = parseISODate(v);
+        if (d.field_type === 'json' && typeof v === 'object') attrs[d.key] = JSON.stringify(v, null, 2);
+      }
       form.setFieldsValue({
         name: ci.name,
         ci_type_id: ci.ci_type_id,
         status: ci.status,
         description: ci.description,
         managed_by: ci.managed_by,
-        attributes: ci.attributes || {},
+        attributes: attrs,
       });
     } else {
       const first = types[0]?.id ?? null;
@@ -44,7 +59,18 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
   const onFinish = async (values) => {
     setSaving(true);
     try {
-      const payload = { ...values, attributes: values.attributes || {} };
+      // R4-4: сериализация date (dayjs→ISO) и json (текст→объект)
+    const attrs = { ...(values.attributes || {}) };
+    for (const d of defs) {
+      const v = attrs[d.key];
+      if (v === undefined) continue;
+      if (d.field_type === 'date') attrs[d.key] = toISODate(v) ?? (typeof v === 'string' ? v : null);
+      if (d.field_type === 'json') {
+        if (typeof v === 'string' && v.trim()) attrs[d.key] = JSON.parse(v);
+        else if (typeof v !== 'object') delete attrs[d.key];
+      }
+    }
+    const payload = { ...values, attributes: attrs };
       if (ci) {
         await api(`/api/ci/${ci.id}`, { method: 'PATCH', body: payload });
         message.success('КЕ обновлена');
@@ -84,6 +110,41 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
         </Form.Item>
       );
     }
+    if (d.field_type === 'date') {
+      // R4-4: валидная дата вместо свободного текста (бэк требует YYYY-MM-DD)
+      return (
+        <Form.Item key={d.key} name={['attributes', d.key]} label={d.label} rules={rules}>
+          <DatePicker style={{ width: '100%' }} format="DD.MM.YYYY" />
+        </Form.Item>
+      );
+    }
+    if (d.field_type === 'json') {
+      return (
+        <Form.Item
+          key={d.key}
+          name={['attributes', d.key]}
+          label={d.label}
+          rules={[
+            ...rules,
+            {
+              validator: (_r, v) => {
+                if (!v || !String(v).trim()) return Promise.resolve();
+                try {
+                  const parsed = JSON.parse(v);
+                  if (typeof parsed !== 'object' || parsed === null)
+                    return Promise.reject(new Error('Ожидается JSON-объект или массив'));
+                  return Promise.resolve();
+                } catch {
+                  return Promise.reject(new Error('Некорректный JSON'));
+                }
+              },
+            },
+          ]}
+        >
+          <Input.TextArea rows={3} placeholder='{"ключ": "значение"}' />
+        </Form.Item>
+      );
+    }
     if (d.field_type === 'select') {
       return (
         <Form.Item key={d.key} name={['attributes', d.key]} label={d.label} rules={rules}>
@@ -112,7 +173,7 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={640}
       destroyOnHidden
     >
@@ -149,8 +210,18 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
         <Form.Item name="description" label="Описание">
           <Input.TextArea rows={2} />
         </Form.Item>
+        {/* R4-4: ФИО подсказывается справочником сотрудников (бэк привязывает
+            КЕ по точному совпадению), но ручной ввод остаётся возможен */}
         <Form.Item name="managed_by" label="Ответственный">
-          <Input maxLength={256} />
+          <SearchSelect
+            free
+            url="/api/employees"
+            extraParams={{ active_only: 'true' }}
+            label={(e) => (e.department ? `${e.full_name} — ${e.department}` : e.full_name)}
+            valueKey={(e) => e.full_name}
+            placeholder="ФИО — поиск по справочнику"
+            aria-label="Ответственный"
+          />
         </Form.Item>
         {defs.length > 0 && (
           <>

@@ -444,6 +444,32 @@ class GraphEdge(BaseModel):
     rel_type: str
 
 
+# ---------------------------------------------------------------------------
+# UI-метаданные (R4-8): единый источник словарей легенды/фильтров/полей
+# ---------------------------------------------------------------------------
+class GraphTypeMeta(BaseModel):
+    code: str
+    name: str  # из CIType.name (БД) — переименование типа сразу видно фронту
+    color: str
+
+
+class EdgeTypeMeta(BaseModel):
+    key: str
+    label: str
+    color: str
+
+
+class FieldTypeMeta(BaseModel):
+    value: str
+    label: str
+
+
+class UIMetaOut(BaseModel):
+    graph_types: list[GraphTypeMeta]
+    edge_types: list[EdgeTypeMeta]
+    field_types: list[FieldTypeMeta]
+
+
 class GraphOut(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]

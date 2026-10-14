@@ -1,4 +1,4 @@
-import { Select } from 'antd';
+import { AutoComplete, Select } from 'antd';
 import { useMemo, useState } from 'react';
 import { api } from '../api';
 import useAsyncList from '../hooks/useAsyncList';
@@ -29,6 +29,7 @@ export default function SearchSelect({
   style,
   excludeValues = undefined,
   pinned = undefined,
+  free = false, // R4-4: свободный ввод (managed_by: ФИО из справочника, но не только оно)
   'aria-label': ariaLabel,
 }) {
   const [query, setQuery] = useState('');
@@ -53,12 +54,13 @@ export default function SearchSelect({
     { initial: { items: [] } },
   );
 
+  const valueOf = typeof valueKey === 'function' ? valueKey : (r) => r[valueKey];
   const options = useMemo(() => {
     const items = data?.items ?? [];
     const excl = excludeValues ? new Set(excludeValues) : null;
     const opts = items
-      .filter((r) => !excl || !excl.has(r[valueKey]))
-      .map((r) => ({ value: r[valueKey], label: label(r) }));
+      .filter((r) => !excl || !excl.has(valueOf(r)))
+      .map((r) => ({ value: valueOf(r), label: label(r) }));
     for (const p of pinned ?? []) {
       if (!opts.some((o) => o.value === p.value)) opts.unshift(p);
     }
@@ -67,6 +69,23 @@ export default function SearchSelect({
     // обеспечивает вызывающий; в deps намеренно только data.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
+
+  if (free) {
+    // AutoComplete: значение — строка из ввода; варианты подсказываются сервером
+    return (
+      <AutoComplete
+        value={value}
+        onChange={onChange}
+        onSearch={setQuery}
+        options={options}
+        placeholder={placeholder}
+        disabled={disabled}
+        style={style}
+        allowClear={allowClear}
+        aria-label={ariaLabel ?? placeholder ?? 'Поиск в справочнике'}
+      />
+    );
+  }
 
   return (
     <Select

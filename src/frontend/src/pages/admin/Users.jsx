@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import DataTable from '../../components/DataTable';
+import useDirtyClose from '../../hooks/useDirtyClose';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useAsyncList from '../../hooks/useAsyncList';
@@ -75,6 +76,8 @@ export default function Users() {
         <Button
           size="small"
           icon={<EditOutlined />}
+          title="Изменить пользователя"
+          aria-label={`Изменить пользователя ${row.username}`}
           onClick={() => setModal({ open: true, user: row })}
         />
       ),
@@ -125,6 +128,7 @@ export default function Users() {
 function UserModal({ open, user, onClose, onSaved, onError }) {
   const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -172,7 +176,7 @@ function UserModal({ open, user, onClose, onSaved, onError }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={520}
       destroyOnHidden
     >
@@ -192,8 +196,12 @@ function UserModal({ open, user, onClose, onSaved, onError }) {
         <Form.Item name="full_name" label="ФИО">
           <Input maxLength={256} />
         </Form.Item>
-        <Form.Item name="email" label="E-mail">
-          <Input maxLength={256} />
+        <Form.Item
+          name="email"
+          label="E-mail"
+          rules={[{ type: 'email', message: 'Некорректный e-mail' }]}
+        >
+          <Input type="email" maxLength={256} />
         </Form.Item>
         <Form.Item name="role" label="Роль" rules={[{ required: true }]}>
           <Select options={ROLE_OPTIONS} />

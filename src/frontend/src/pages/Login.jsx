@@ -29,7 +29,7 @@ export default function Login() {
 
   return (
     <div className="login-wrap">
-      <Card style={{ width: 380 }}>
+      <Card className="login-card">
         <Typography.Title level={3} style={{ textAlign: 'center', marginTop: 0 }}>
           CMDB Портал
         </Typography.Title>

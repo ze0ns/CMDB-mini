@@ -1,6 +1,7 @@
 """Реестр КЕ: список с фильтрацией, карточка, CRUD, граф топологии."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Literal
 
@@ -49,14 +50,18 @@ from app.schemas import (
     CITypeUpdate,
     CIUpdate,
     CISoftwareItem,
+    EdgeTypeMeta,
+    FieldTypeMeta,
     GraphEdge,
     GraphNode,
     GraphOut,
+    GraphTypeMeta,
     MovementActOut,
     MovementOut,
     Page,
     RelationshipCreate,
     RelationshipOut,
+    UIMetaOut,
 )
 
 router = APIRouter(prefix="/api/ci", tags=["ci"])
@@ -64,6 +69,37 @@ router = APIRouter(prefix="/api/ci", tags=["ci"])
 # Типы КЕ, участвующие в графе топологии (ТЗ 4.6):
 # Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство
 GRAPH_TYPE_CODES = ("business_service", "software", "server", "network_device")
+
+# R4-8: единый источник UI-справочников (легенда/фильтр топологии, типы полей).
+# Фронт читает GET /api/ci/meta; локальные словари в status.js — только
+# фолбак до первого ответа. Метки типов берутся из CIType.name (БД), цвета —
+# отсюда.
+GRAPH_TYPE_COLORS = {
+    "business_service": "#722ed1",
+    "software": "#1677ff",
+    "server": "#13c2c2",
+    "network_device": "#52c41a",
+}
+
+EDGE_TYPE_META = {
+    "runs_on": {"label": "работает на", "color": "#1677ff"},
+    "uses": {"label": "использует", "color": "#722ed1"},
+    "connected_to": {"label": "соединён с", "color": "#13c2c2"},
+    "depends_on": {"label": "зависит от", "color": "#faad14"},
+    "includes": {"label": "включает", "color": "#52c41a"},
+    "hosts": {"label": "размещён на", "color": "#eb2f96"},
+    "part_of": {"label": "часть", "color": "#8c8c8c"},
+}
+
+# Порядок = порядок в форме конструктора атрибутов.
+FIELD_TYPE_LABELS: dict[str, str] = {
+    "string": "Строка",
+    "integer": "Число",
+    "boolean": "Да/нет",
+    "date": "Дата",
+    "select": "Выбор из списка",
+    "json": "JSON",
+}
 
 # ---------------------------------------------------------------------------
 # Общие фильтры/сортировка (Р2-4/R2-5): список, экспорт, группировка
@@ -155,6 +191,18 @@ def _validate_attributes(db: DbSession, ci_type_id: int, attributes: dict) -> No
             allowed = (d.options or {}).get("values", [])
             if allowed and value not in allowed:
                 raise HTTPException(422, f"Атрибут '{key}': допустимы {allowed}")
+        # R4-4: date/json рисуют на фронте DatePicker/JSON-редактор — бэк
+        # требует валидный ISO-день и разобранный JSON соответственно.
+        if d.field_type == "date" and not (
+            isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)
+        ):
+            raise HTTPException(
+                422, f"Атрибут '{key}': дата в формате YYYY-MM-DD"
+            )
+        if d.field_type == "json" and not isinstance(value, (dict, list)):
+            raise HTTPException(
+                422, f"Атрибут '{key}': ожидается JSON-объект или массив"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +284,7 @@ def create_attribute_def(
 ):
     if db.get(CIType, type_id) is None:
         raise HTTPException(404, "Тип не найден")
-    if payload.field_type not in ("string", "integer", "boolean", "date", "select", "json"):
+    if payload.field_type not in FIELD_TYPE_LABELS:
         raise HTTPException(422, "Недопустимый field_type")
     from app.models import AttributeDef
 
@@ -517,6 +565,34 @@ def list_cis_grouped(
         per_group=per_group,
         total=sum(counts.values()),
         groups=groups,
+    )
+
+
+@router.get("/meta", response_model=UIMetaOut, summary="UI-справочники (R4-8)")
+def get_ui_meta(db: DbSession):
+    """Легенда/фильтр топологии и типы полей: фронт берёт отсюда, а не дублирует.
+
+    Имена типов — из CIType.name: переименование/добавление типа на бэкенде
+    сразу попадает в легенду без правки фронтенда.
+    """
+    types = db.scalars(
+        select(CIType).where(CIType.code.in_(GRAPH_TYPE_CODES))
+    ).all()
+    by_code = {t.code: t for t in types}
+    graph_types = [
+        GraphTypeMeta(
+            code=code,
+            name=by_code[code].name if code in by_code else code,
+            color=GRAPH_TYPE_COLORS.get(code, "#8c8c8c"),
+        )
+        for code in GRAPH_TYPE_CODES
+    ]
+    return UIMetaOut(
+        graph_types=graph_types,
+        edge_types=[EdgeTypeMeta(key=k, **v) for k, v in EDGE_TYPE_META.items()],
+        field_types=[
+            FieldTypeMeta(value=v, label=l) for v, l in FIELD_TYPE_LABELS.items()
+        ],
     )
 
 

@@ -320,3 +320,55 @@ def test_deficit_unique_per_software(client, auth):
     assert rows[0]["purchased"] == 3
     assert rows[0]["assigned"] == 6
     assert rows[0]["shortage"] == 3
+
+
+# ---------------------------------------------------------------------------
+# R4-8: UI-справочники — единый источник (метаэндпоинт)
+# ---------------------------------------------------------------------------
+def test_ui_meta_single_source(client, auth):
+    meta = client.get("/api/ci/meta", headers=auth()).json()
+    codes = [t["code"] for t in meta["graph_types"]]
+    assert codes == ["business_service", "software", "server", "network_device"]
+    assert all(t["name"] and t["color"].startswith("#") for t in meta["graph_types"])
+    assert meta["edge_types"] and all(e["label"] for e in meta["edge_types"])
+    vals = [f["value"] for f in meta["field_types"]]
+    assert {"string", "integer", "boolean", "date", "select", "json"} <= set(vals)
+
+    # переименование типа в БД мгновенно видно легенде — фронт не правим
+    server = next(t for t in client.get("/api/ci/types", headers=auth()).json()
+                  if t["code"] == "server")
+    r = client.patch(
+        f"/api/ci/types/{server['id']}", json={"name": "Серверы V2"}, headers=auth("admin")
+    )
+    assert r.status_code == 200, r.text
+    meta2 = client.get("/api/ci/meta", headers=auth()).json()
+    assert next(t for t in meta2["graph_types"] if t["code"] == "server")["name"] == "Серверы V2"
+
+
+def test_attr_date_json_validation(client, auth, ci_type_id):
+    tid = ci_type_id("server")
+    for key, ft in (("warranty_date", "date"), ("topology_cfg", "json")):
+        r = client.post(
+            f"/api/ci/types/{tid}/attributes",
+            json={"key": key, "label": key, "field_type": ft},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 201, r.text
+    base = {
+        "name": "attrs-date-json",
+        "ci_type_id": tid,
+        "status": "in_service",
+        "attributes": {},
+    }
+    bad_date = client.post("/api/ci", json={**base, "attributes": {"warranty_date": "01.2026"}},
+                           headers=auth("engineer"))
+    assert bad_date.status_code == 422 and "warranty_date" in bad_date.text
+    ok_date = client.post("/api/ci", json={**base, "attributes": {"warranty_date": "2026-10-01"}},
+                          headers=auth("engineer"))
+    assert ok_date.status_code == 201, ok_date.text
+    bad_json = client.post("/api/ci", json={**base, "attributes": {"topology_cfg": "не json"}},
+                            headers=auth("engineer"))
+    assert bad_json.status_code == 422 and "topology_cfg" in bad_json.text
+    ok_json = client.post("/api/ci", json={**base, "attributes": {"topology_cfg": {"uplinks": []}}},
+                           headers=auth("engineer"))
+    assert ok_json.status_code == 201, ok_json.text

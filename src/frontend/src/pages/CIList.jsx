@@ -15,6 +15,7 @@ import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
 import { STATUS_META } from '../status';
 import { downloadCsv } from '../utils/csv';
+import { activatable } from '../utils/a11y';
 import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -143,12 +144,17 @@ export default function CIList() {
   // R2-5: стабильные ссылки колбэков — иначе GroupedTable пересобирает Map
   // на каждый рендер страницы.
   const groupKeyCi = useCallback((r) => r.ci_type_id, []);
-  const groupLabelCi = useCallback((k) => typeName(k), [types]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groupLabelCi = useCallback(
+    (k) => (typesList.data ?? []).find((t) => t.id === k)?.name || `#${k}`,
+    [typesList.data],
+  );
   const groupOrderCi = useMemo(() => (typesList.data ?? []).map((t) => t.id), [typesList.data]);
   const rowClickCi = useCallback(
     (record) => ({
       style: { cursor: 'pointer' },
       onClick: () => navigate(`/ci/${record.id}`),
+      // R4-1: строка достижима Tab и открывается Enter/Space (как ссылка)
+      ...activatable(() => navigate(`/ci/${record.id}`), `Открыть КЕ: ${record.name}`, 'link'),
     }),
     [navigate],
   );

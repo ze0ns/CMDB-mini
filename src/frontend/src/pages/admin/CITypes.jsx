@@ -17,9 +17,12 @@ import DataTable from '../../components/DataTable';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useAsyncList from '../../hooks/useAsyncList';
+import useDirtyClose from '../../hooks/useDirtyClose';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 
-const FIELD_TYPES = [
+// R4-8: справочник типов полей — из GET /api/ci/meta (единый источник с
+// валидацией бэкенда); локальный список — фолбак до ответа сервера.
+const FIELD_TYPES_LOCAL = [
   { value: 'string', label: 'Строка' },
   { value: 'integer', label: 'Число' },
   { value: 'boolean', label: 'Да/нет' },
@@ -44,6 +47,11 @@ export default function CITypes() {
     { initial: [] },
   );
   const types = data ?? [];
+  // R4-8: типы полей — с сервера (meta), фолбак — локальный список
+  const { data: uiMeta } = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], {
+    initial: null,
+  });
+  const fieldTypes = uiMeta?.field_types?.length ? uiMeta.field_types : FIELD_TYPES_LOCAL;
 
   useDocumentTitle('Типы и атрибуты');
 
@@ -109,7 +117,7 @@ export default function CITypes() {
       dataIndex: 'field_type',
       width: 140,
       render: (v) => {
-        const ft = FIELD_TYPES.find((f) => f.value === v);
+        const ft = fieldTypes.find((f) => f.value === v);
         return <Tag>{ft ? ft.label : v}</Tag>;
       },
     },
@@ -133,6 +141,8 @@ export default function CITypes() {
         <Button
           size="small"
           icon={<EditOutlined />}
+          title="Изменить атрибут"
+          aria-label="Изменить атрибут"
           onClick={() => {
             const parent = types.find((t) => t.id === row.ci_type_id);
             setAttrModal({ open: true, type: parent, attr: row });
@@ -218,6 +228,7 @@ export default function CITypes() {
       <AttrModal
         open={attrModal.open}
         attr={attrModal.attr}
+        fieldTypes={fieldTypes}
         onClose={() => setAttrModal({ open: false, type: null, attr: null })}
         onSave={saveAttr}
       />
@@ -229,6 +240,7 @@ export default function CITypes() {
 function TypeModal({ open, type, onClose, onSave }) {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const requestClose = useDirtyClose(form); // R4-4: закрыто с подтверждением, если есть ввод
 
   useEffect(() => {
     if (!open) return;
@@ -255,7 +267,7 @@ function TypeModal({ open, type, onClose, onSave }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={460}
       destroyOnHidden
     >
@@ -287,9 +299,10 @@ function TypeModal({ open, type, onClose, onSave }) {
   );
 }
 
-function AttrModal({ open, attr, onClose, onSave }) {
+function AttrModal({ open, attr, onClose, onSave, fieldTypes }) {
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  const requestClose = useDirtyClose(form); // R4-4
 
   useEffect(() => {
     if (!open) return;
@@ -327,7 +340,7 @@ function AttrModal({ open, attr, onClose, onSave }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={520}
       destroyOnHidden
     >
@@ -356,7 +369,7 @@ function AttrModal({ open, attr, onClose, onSave }) {
         </Form.Item>
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="field_type" label="Тип поля" style={{ flex: 1 }}>
-            <Select options={FIELD_TYPES} />
+            <Select options={fieldTypes} />
           </Form.Item>
           <Form.Item name="sort_order" label="Порядок" style={{ flex: 1 }}>
             <InputNumber min={0} style={{ width: '100%' }} />

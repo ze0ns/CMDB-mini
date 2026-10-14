@@ -1,6 +1,7 @@
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { Button, Empty, Spin, Tag, Typography } from 'antd';
 import { useMemo, useState } from 'react';
+import { activatable } from '../utils/a11y';
 import DataTable from './DataTable';
 
 // Таблица со сворачиваемой группировкой строк по ключу.
@@ -69,28 +70,14 @@ export default function GroupedTable({
         const truncated = total > items.length;
         const groupLoading = loadingGroup != null && loadingGroup === key;
         return (
-          <div
-            key={String(key)}
-            className="grouped-table-group"
-            style={{
-              marginBottom: 12,
-              border: '1px solid #f0f0f0',
-              borderRadius: 8,
-              overflow: 'hidden',
-            }}
-          >
+          <div key={String(key)} className="grouped-table-group">
             <div
               onClick={() => toggle(key)}
               className="grouped-table-header"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 12px',
-                background: '#fafafa',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px' }}
+              // R4-1: заголовок группы — доступная кнопка (Enter/Space сворачивают)
+              aria-expanded={!isCollapsed}
+              {...activatable(() => toggle(key), `Группа: ${groupLabel(key, items)}`)}
             >
               {isCollapsed ? <RightOutlined /> : <DownOutlined />}
               <Typography.Text strong>{groupLabel(key, items)}</Typography.Text>

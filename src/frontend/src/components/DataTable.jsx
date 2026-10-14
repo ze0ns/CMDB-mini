@@ -25,15 +25,7 @@ export default function DataTable({
   // antd показывает штатный оверлей, таблица не «прыгает».
   if (loading && !hasRows) {
     return (
-      <div
-        className="data-table-skeleton"
-        style={{
-          border: '1px solid #f0f0f0',
-          borderRadius: 8,
-          padding: 16,
-          background: '#fff',
-        }}
-      >
+      <div className="data-table-skeleton">
         <Skeleton active title={{ width: '100%' }} paragraph={{ rows: skeletonRows, width: '100%' }} />
       </div>
     );

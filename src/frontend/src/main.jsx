@@ -1,7 +1,5 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider } from 'antd';
-import ruRU from 'antd/locale/ru_RU';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import 'dayjs/locale/ru';
@@ -15,8 +13,6 @@ dayjs.extend(customParseFormat);
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <ConfigProvider locale={ruRU}>
-      <App />
-    </ConfigProvider>
+    <App />
   </React.StrictMode>,
 );

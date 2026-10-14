@@ -1,8 +1,10 @@
-import { App as AntdApp, Skeleton, Spin } from 'antd';
-import { lazy, Suspense } from 'react';
+import { App as AntdApp, ConfigProvider, Skeleton, Spin, theme as antdTheme } from 'antd';
+import ruRU from 'antd/locale/ru_RU';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth';
 import AsyncBoundary from './components/AsyncBoundary';
+import { ThemeContext } from './theme';
 
 // R3-5: обёртка-макет (Layout/Menu/Dropdown + ленивый GlobalSearch) тоже
 // асинхронная — страница /login не тянет её код и antd-зависимости шапки.
@@ -38,18 +40,11 @@ function Spinner() {
 // пустого экрана/спиннера страница «проявляется» своей формой: заголовок и
 // блок таблицы. CLS → 0 (фиксированная высота блока).
 function PageSkeleton() {
+  // R4-3: палитра — из CSS-токенов (index.css), не inline-hex
   return (
-    <div style={{ maxWidth: 1200, margin: '0 auto', padding: 24 }}>
+    <div className="page-skeleton">
       <Skeleton active title paragraph={false} />
-      <div style={{ height: 24 }} />
-      <div
-        style={{
-          border: '1px solid #f0f0f0',
-          borderRadius: 8,
-          padding: 16,
-          background: '#fff',
-        }}
-      >
+      <div className="page-skeleton-block">
         <Skeleton active title={{ width: '100%' }} paragraph={{ rows: 8, width: '100%' }} />
       </div>
     </div>
@@ -76,13 +71,37 @@ function AdminRoute({ children }) {
 }
 
 export default function App() {
+  // R4-3: тема — единое состояние; antd algorithm + data-theme для CSS-переменных
+  // (index.css). Выбор переживает перезагрузку (localStorage).
+  const [mode, setMode] = useState(() =>
+    localStorage.getItem('cmdb_theme') === 'dark' ? 'dark' : 'light',
+  );
+  useEffect(() => {
+    document.documentElement.dataset.theme = mode;
+    try {
+      localStorage.setItem('cmdb_theme', mode);
+    } catch {
+      /* приватный режим без localStorage */
+    }
+  }, [mode]);
+  const toggleTheme = useCallback(() => setMode((m) => (m === 'dark' ? 'light' : 'dark')), []);
+  const themeValue = useMemo(() => ({ mode, toggle: toggleTheme }), [mode, toggleTheme]);
+
   return (
     // R3-3: boundary НАД роутером — краш любой страницы, включая /login и
     // печать акта (/ci/:id/act/...), даёт экран восстановления, а не белый лист.
     // Внутренний AsyncBoundary в AppLayout остаётся: он сбрасывает ошибку
     // при смене маршрута (resetKey=pathname), внешний — страховка всего дерева.
     // R3-4: AntdApp — контекст message (App.useApp()) для всего дерева
+    <ConfigProvider
+      locale={ruRU}
+      theme={{
+        token: { colorPrimary: '#1677ff' },
+        algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+      }}
+    >
     <AntdApp>
+      <ThemeContext.Provider value={themeValue}>
       <AsyncBoundary>
         <AuthProvider>
         <BrowserRouter>
@@ -159,6 +178,8 @@ export default function App() {
         </BrowserRouter>
         </AuthProvider>
       </AsyncBoundary>
+      </ThemeContext.Provider>
     </AntdApp>
+    </ConfigProvider>
   );
 }

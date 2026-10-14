@@ -1,8 +1,40 @@
+/* R4-3: палитра — в одном месте (CSS custom properties). antd-токены задаются
+   в App.jsx (ConfigProvider theme); здесь — поверхности/тексты кастомных
+   блоков (узлы графа, легенда, QR, подсветка поиска). Тёмная тема — data-theme
+   на <html> (синхронизирован с алгоритмом antd). */
+:root {
+  --cmdb-page-bg: #f5f5f5;
+  --cmdb-panel: #fff;
+  --cmdb-panel-2: #fafafa;
+  --cmdb-border: #f0f0f0;
+  --cmdb-border-strong: #d9d9d9;
+  --cmdb-text: #1f1f1f;
+  --cmdb-text-secondary: #8c8c8c;
+  --cmdb-active-bg: #e6f4ff;
+  --cmdb-hit-bg: #fff1b8;
+  --cmdb-focus: #1677ff;
+  --cmdb-graph-h: calc(100vh - 190px);
+}
+
+[data-theme='dark'] {
+  --cmdb-page-bg: #141414;
+  --cmdb-panel: #1f1f1f;
+  --cmdb-panel-2: #1f1f1f;
+  --cmdb-border: #303030;
+  --cmdb-border-strong: #424242;
+  --cmdb-text: rgba(255, 255, 255, 0.88);
+  --cmdb-text-secondary: rgba(255, 255, 255, 0.55);
+  --cmdb-active-bg: #111d2c;
+  --cmdb-hit-bg: #614700;
+  --cmdb-focus: #1668dc;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
-  background: #f5f5f5;
+  background: var(--cmdb-page-bg);
+  color: var(--cmdb-text);
 }
 
 .logo {
@@ -19,7 +51,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f0f2f5;
+  background: var(--cmdb-page-bg);
+}
+
+.login-card {
+  width: min(380px, calc(100vw - 24px));
 }
 
 .center-block {
@@ -28,15 +64,79 @@ body {
   padding-top: 80px;
 }
 
+/* R4-7: оболочка — шапка/контент с адаптивными отступами (вместо inline) */
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 24px;
+  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+}
+
+.app-content {
+  margin: 24px;
+}
+
+.kbd-hint {
+  margin-left: 8px;
+  border: 1px solid var(--cmdb-border-strong);
+  border-radius: 4px;
+  background: var(--cmdb-panel-2);
+  color: var(--cmdb-text-secondary);
+}
+
+/* R4-3/R1-3: скелетоны реестров — поверхность из токенов */
+.page-skeleton-block,
+.data-table-skeleton {
+  border: 1px solid var(--cmdb-border);
+  border-radius: 8px;
+  padding: 16px;
+  background: var(--cmdb-panel);
+}
+
+/* R4-1: семантическая строка результата глобального поиска */
+.global-search-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 6px 12px;
+}
+
+.global-search-item.is-active {
+  background: var(--cmdb-active-bg);
+}
+
+/* R4-1: шапка группы сворачивается как кнопка */
+.grouped-table-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--cmdb-panel-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.grouped-table-group {
+  margin-bottom: 12px;
+  border: 1px solid var(--cmdb-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
 /* --- Узел графа топологии (ТЗ 4.6) --- */
 .ci-node {
   width: 210px;
   min-height: 76px;
-  background: #fff;
-  border: 2px solid #d9d9d9;
+  background: var(--cmdb-panel);
+  border: 2px solid var(--cmdb-border-strong);
   border-radius: 8px;
   padding: 8px 12px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  color: var(--cmdb-text);
   font-size: 13px;
   cursor: pointer;
   transition: box-shadow 0.15s ease, opacity 0.15s ease;
@@ -53,6 +153,11 @@ body {
 
 .ci-node:hover {
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+}
+
+.ci-node:focus-visible {
+  outline: 2px solid var(--cmdb-focus);
+  outline-offset: 2px;
 }
 
 .ci-node-type {
@@ -74,7 +179,7 @@ body {
 .ci-node-status {
   margin-top: 4px;
   font-size: 12px;
-  color: #8c8c8c;
+  color: var(--cmdb-text-secondary);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -92,15 +197,15 @@ body {
   left: 12px;
   bottom: 12px;
   max-width: calc(100% - 24px);
-  background: #fff;
-  border: 1px solid #f0f0f0;
+  background: var(--cmdb-panel);
+  border: 1px solid var(--cmdb-border);
   border-radius: 6px;
   padding: 8px 12px;
   display: flex;
   gap: 14px;
   align-items: center;
   flex-wrap: wrap;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--cmdb-shadow);
   z-index: 5;
 }
 
@@ -129,13 +234,13 @@ body {
 .legend-sep {
   width: 1px;
   height: 16px;
-  background: #f0f0f0;
+  background: var(--cmdb-border);
   display: inline-block;
 }
 
 /* P1-6: подсветка совпадений поиска */
 mark.search-hit {
-  background: #fff1b8;
+  background: var(--cmdb-hit-bg);
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;
@@ -145,8 +250,8 @@ mark.search-hit {
 .identity-qr {
   display: inline-flex;
   padding: 8px;
-  background: #fff;
-  border: 1px solid #f0f0f0;
+  background: #fff; /* печать/скан QR — всегда белая подложка */
+  border: 1px solid var(--cmdb-border);
   border-radius: 8px;
 }
 
@@ -200,7 +305,7 @@ mark.search-hit {
 }
 
 .movement-act .act-muted {
-  color: #8c8c8c;
+  color: var(--cmdb-text-secondary);
   font-size: 12px;
 }
 
@@ -292,5 +397,51 @@ mark.search-hit {
 
   @page {
     margin: 18mm 16mm;
+  }
+}
+
+
+/* R4-6 (U13): видимый фокус для клавиатурной навигации; reduced-motion */
+:where(a, button, [role='button'], [tabindex='0'], input, select, textarea, .ant-tabs-tab):focus-visible {
+  outline: 2px solid var(--cmdb-focus);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ci-node,
+  .react-flow__node,
+  .react-flow__edge,
+  .ant-modal,
+  .ant-drawer-content {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* R4-7: мобильная оболочка (360px без горизонтального скролла) */
+@media (max-width: 576px) {
+  :root {
+    --cmdb-graph-h: calc(100vh - 150px);
+  }
+
+  .app-content {
+    margin: 8px;
+  }
+
+  .app-header {
+    padding-inline: 8px;
+  }
+
+  .logo {
+    padding: 14px 12px;
+  }
+
+  .movement-act {
+    padding: 20px 14px;
   }
 }

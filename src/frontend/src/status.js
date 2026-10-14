@@ -8,12 +8,13 @@ export const STATUS_META = {
   archive: { label: 'Архив', color: 'default', hex: '#bfbfbf' },
 };
 
+// R4-5: русские метки severity (Zabbix-уровни)
 export const SEVERITY_META = {
-  disaster: { label: 'Disaster', color: 'red' },
-  high: { label: 'High', color: 'volcano' },
-  average: { label: 'Average', color: 'gold' },
-  warning: { label: 'Warning', color: 'yellow' },
-  info: { label: 'Info', color: 'blue' },
+  disaster: { label: 'Катастрофа', color: 'red' },
+  high: { label: 'Высокая', color: 'volcano' },
+  average: { label: 'Средняя', color: 'gold' },
+  warning: { label: 'Предупреждение', color: 'yellow' },
+  info: { label: 'Информация', color: 'blue' },
 };
 
 // ИТ-Активы (ITAM): статусы жизненного цикла и категории
@@ -47,6 +48,9 @@ export const ROLE_LABELS = {
 
 export const ROLE_COLORS = { admin: 'red', engineer: 'blue', viewer: 'green' };
 
+// R4-8: единый источник — GET /api/ci/meta (Topology/CITypes читают его).
+// Локальные словари ниже — фолбак до ответа метаэндпоинта и тип-безопасность
+// при офлайне бэка; расхождение ловится smoke-проверкой легенды.
 // Типы КЕ в графе топологии (ТЗ 4.6) — цвет узла по типу
 export const GRAPH_TYPE_META = {
   business_service: { label: 'Бизнес-сервис', color: '#722ed1' },
@@ -80,4 +84,13 @@ export const SYNC_STATUS_COLORS = {
   error: 'red',
   started: 'blue',
   running: 'blue',
+};
+
+// R4-5: русские метки статусов синхронизации (раньше в колонке был сырой enum)
+export const SYNC_STATUS_LABELS = {
+  success: 'успех',
+  ok: 'ок',
+  error: 'ошибка',
+  started: 'запущено',
+  running: 'выполняется',
 };

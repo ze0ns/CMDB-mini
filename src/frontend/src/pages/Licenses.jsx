@@ -25,6 +25,7 @@ import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
 import SearchSelect from '../components/SearchSelect';
+import useDirtyClose from '../hooks/useDirtyClose';
 import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import useQueryState from '../hooks/useQueryState';
@@ -39,6 +40,7 @@ const TYPE_TAG = { system: 'purple', application: 'blue' };
 function LicenseModal({ open, lic, onClose, onSaved }) {
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4: закрытие заполненной формы — с подтверждением
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -93,7 +95,7 @@ function LicenseModal({ open, lic, onClose, onSaved }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={560}
       destroyOnHidden
     >
@@ -161,6 +163,7 @@ function LicenseModal({ open, lic, onClose, onSaved }) {
 function SoftwareModal({ open, sw, onClose, onSaved }) {
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4: закрытие заполненной формы — с подтверждением
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -197,7 +200,7 @@ function SoftwareModal({ open, sw, onClose, onSaved }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={480}
       destroyOnHidden
     >
@@ -387,6 +390,8 @@ export default function Licenses() {
             <Button
               size="small"
               icon={<EditOutlined />}
+              aria-label="Изменить лицензию"
+              title="Изменить"
               onClick={() => setLicModal({ open: true, lic: row })}
             />
           )}
@@ -395,7 +400,7 @@ export default function Licenses() {
               title="Удалить лицензию?"
               onConfirm={() => removeLicense(row.id)}
             >
-              <Button size="small" danger icon={<DeleteOutlined />} />
+              <Button size="small" danger icon={<DeleteOutlined />} aria-label="Удалить лицензию" title="Удалить" />
             </Popconfirm>
           )}
         </Space>
@@ -423,12 +428,14 @@ export default function Licenses() {
             <Button
               size="small"
               icon={<EditOutlined />}
+              aria-label="Изменить ПО"
+              title="Изменить"
               onClick={() => setSwModal({ open: true, sw: row })}
             />
           )}
           {isAdmin && (
             <Popconfirm title="Удалить ПО?" onConfirm={() => removeSoftware(row.id)}>
-              <Button size="small" danger icon={<DeleteOutlined />} />
+              <Button size="small" danger icon={<DeleteOutlined />} aria-label="Удалить ПО" title="Удалить" />
             </Popconfirm>
           )}
         </Space>

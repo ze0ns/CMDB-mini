@@ -48,6 +48,10 @@ function ZabbixCard() {
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+  // R4-4: типы КЕ для Select «тип по умолчанию» (раньше — свободный текст)
+  const { data: zTypes } = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
+    initial: [],
+  });
   const { loading, error, loaded, retry } = useSettingsLoader(
     '/api/admin/integrations/zabbix',
     form,
@@ -74,10 +78,14 @@ function ZabbixCard() {
         <Form.Item
           name="url"
           label="URL API"
-          rules={[{ required: true, message: 'Укажите URL' }]}
+          // R4-4: url-native инпут + форматная проверка (бэкенд требует HTTPS)
+          rules={[
+            { required: true, message: 'Укажите URL' },
+            { type: 'url', message: 'Некорректный URL' },
+          ]}
           extra="Только HTTPS. http:// вызывают редирект 301 и ошибку 412."
         >
-          <Input placeholder="https://zabbix.example.local/api_jsonrpc.php" />
+          <Input type="url" placeholder="https://zabbix.example.local/api_jsonrpc.php" />
         </Form.Item>
         <Form.Item
           name="api_token"
@@ -94,8 +102,14 @@ function ZabbixCard() {
             <InputNumber min={10} max={3600} style={{ width: '100%' }} />
           </Form.Item>
         </Space>
+        {/* R4-4: code типа — Select из справочника типов, не свободный текст */}
         <Form.Item name="default_type_code" label="Тип КЕ по умолчанию для импорта">
-          <Input placeholder="server" />
+          <Select
+            showSearch
+            optionFilterProp="label"
+            placeholder="server"
+            options={(zTypes ?? []).map((t) => ({ value: t.code, label: `${t.name} (${t.code})` }))}
+          />
         </Form.Item>
         <Form.Item name="enabled" label="Автосинхронизация включена" valuePropName="checked">
           <Switch />
@@ -192,7 +206,7 @@ function ZabbixMappingCard() {
       width: 64,
       render: (_, r) => (
         <Popconfirm title="Удалить правило?" onConfirm={() => removeRule(r.id)}>
-          <Button size="small" danger icon={<DeleteOutlined />} />
+          <Button size="small" danger icon={<DeleteOutlined />} aria-label="Удалить правило" title="Удалить" />
         </Popconfirm>
       ),
     });

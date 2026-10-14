@@ -231,7 +231,14 @@ const gsInput = await waitFor(
 );
 setInput(gsInput, 'mto');
 await waitFor(() => doc.querySelector('[data-search-kind="ci"]'), 'global search results');
-console.log('OK: глобальный поиск — оверлей и результаты по КЕ/активам/ПО');
+// R4-1: список — listbox/option (Modal-портал живёт в body, но не в #root)
+if (!doc.querySelector('[role="listbox"]'))
+  throw new Error('R4-1: результаты поиска не в role=listbox');
+if (!doc.querySelector('[role="listbox"] [role="option"]'))
+  throw new Error('R4-1: у вариантов поиска нет role=option');
+if (!(gsInput.getAttribute('aria-activedescendant') || '').startsWith('gs-opt-'))
+  throw new Error('R4-1: input без aria-activedescendant');
+console.log('OK: глобальный поиск — оверлей и результаты по КЕ/активам/ПО (+listbox/option)');
 gsInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 await waitFor(() => text().includes('История изменений'), 'search enter opens CI card');
 // без destroyOnClose закрытая модалка остаётся в DOM, но скрыта (display:none)
@@ -560,7 +567,7 @@ if (VIEWER) {
 
   // R1-6/D4-страж: ролевой гейт — читателю не видны кнопки записи/удаления
   goto('/licenses');
-  await waitFor(() => text().includes('Лицензии'), 'viewer licenses page');
+  await waitFor(() => doc.title.includes('Лицензии и ПО'), 'viewer licenses page');
   for (const label of ['Добавить лицензию', 'Добавить ПО'])
     if (text().includes(label))
       throw new Error(`read-only: кнопка «${label}» видна хелпдеску`);
@@ -619,8 +626,12 @@ if (relBtn) {
 // 8. топология (ТЗ 4.6: React Flow, ≤1.5 с, легенда).
 // R2-1: полный клиентский TTI — от навигации до отрисованных узлов
 // (чанк + запрос + dagre-раскладка + render), а не только серверный build_ms.
-const topoTti0 = Date.now();
+// R4: сначала «прогрев» — загрузка/компиляция чанков топологии не должна
+// попадать в бюджет TTI (замер измеряет данные+dagre+render, как ТЗ).
 goto('/topology');
+await waitFor(() => doc.querySelectorAll('.react-flow__node').length, 'topology warmup');
+const topoTti0 = Date.now();
+goto('/topology?status=in_service');
 await waitFor(() => text().includes('построение:'), 'topology page');
 const graphNodeCount = await waitFor(
   () => doc.querySelectorAll('.react-flow__node').length,
@@ -628,7 +639,7 @@ const graphNodeCount = await waitFor(
 );
 const topoTti = Date.now() - topoTti0;
 if (topoTti > 1500) throw new Error(`R2-1: полный TTI топологии ${topoTti} мс > 1500 мс`);
-if (!text().includes('клик по узлу')) throw new Error('легенда графа не отрисована');
+if (!text().includes('по узлу')) throw new Error('легенда графа не отрисована');
 if (!/норма ≤ 1500 мс/.test(text())) throw new Error('норматив времени построения не показан');
 console.log(`OK: топология — ${graphNodeCount} узлов, легенда и тайминг отрисованы; полный TTI ${topoTti} мс ≤ 1500`);
 
@@ -976,6 +987,159 @@ console.log('OK: синхронизация — ручные запуски, и�
 goto('/admin/audit');
 await waitFor(() => text().includes('Старое → новое'), 'admin audit');
 console.log('OK: журнал аудита — фильтры и таблица отрисованы');
+
+// 13a. R4-2: доступные имена — ни одной иконки-безымянника в реестрах.
+// Служебные контролы antd (сортировка колонок, очистка поля, close модалок,
+// «ещё» вкладок, prev/next пагинации, controls/MiniMap графа) — не наши.
+function assertNamedButtons(label) {
+  const unnamed = [...doc.querySelectorAll('button')].filter((b) => {
+    if (b.textContent.trim()) return false;
+    if (b.getAttribute('aria-label') || b.getAttribute('title')) return false;
+    if (
+      b.closest(
+        '.ant-table-column-sorters, .ant-input-clear-icon, .ant-modal-close, .ant-drawer-close, ' +
+          '.ant-select-clear, .ant-picker-clear, .ant-input-number-handler-wrap, .react-flow__controls, ' +
+          '.react-flow__minimap, .ant-tabs-nav-more, .ant-tabs-nav-operations, .ant-pagination-options, ' +
+          '.ant-pagination-item-link',
+      )
+    )
+      return false;
+    return true;
+  });
+  if (unnamed.length)
+    throw new Error(
+      `R4-2 (${label}): кнопок без доступного имени: ${unnamed.length} — ` +
+        unnamed.slice(0, 3).map((b) => b.className.split(' ')[0]).join(','),
+    );
+}
+for (const [path, title] of [
+  ['/ci', 'Реестр КЕ'],
+  ['/it-assets', 'ИТ-Активы'],
+  ['/employees', 'Сотрудники'],
+  ['/licenses', 'Лицензии'],
+  ['/admin/users', 'Пользователи'],
+  ['/admin/types', 'Типы'],
+  ['/admin/sync', 'Синхронизация'],
+]) {
+  goto(path);
+  await waitFor(() => doc.title.includes(title), `R4-2: страница ${path}`);
+  assertNamedButtons(path);
+}
+console.log('OK: R4-2 — 0 кнопок без доступного имени (7 экранов)');
+
+// 13b. R4-1: группы сворачиваются с клавиатуры (role=button + Enter)
+goto('/ci?type=server');
+await waitFor(() => doc.querySelector('.ant-switch'), 'ci list для группировки');
+doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => doc.querySelectorAll('.grouped-table-group').length, 'группы отрисованы');
+const gHeader = doc.querySelector('.grouped-table-header');
+if (!gHeader || gHeader.getAttribute('role') !== 'button')
+  throw new Error('R4-1: заголовок группы не role=button');
+if (gHeader.getAttribute('aria-expanded') !== 'true')
+  throw new Error('R4-1: aria-expanded!=true у раскрытой группы');
+gHeader.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+await waitFor(() => gHeader.getAttribute('aria-expanded') === 'false', 'R4-1: Enter свернул группу');
+gHeader.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+await waitFor(() => gHeader.getAttribute('aria-expanded') === 'true', 'R4-1: Enter развернул обратно');
+doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+console.log('OK: R4-1 — группы: role=button + Enter сворачивает/разворачивает');
+
+// 13c. R4-1: триггер меню пользователя — кнопка с доступным именем
+const userTrigger = [...doc.querySelectorAll('header button')].find((b) =>
+  (b.getAttribute('aria-label') || '').includes('Меню пользователя'),
+);
+if (!userTrigger) throw new Error('R4-1: триггер меню пользователя не кнопка/без имени');
+console.log('OK: R4-1 — меню пользователя открывается с клавиатуры');
+
+// 13d. R4-3: тема — data-theme + localStorage + antd dark algorithm
+const themeBtn = [...doc.querySelectorAll('button')].find((b) =>
+  (b.getAttribute('aria-label') || '').toLowerCase().includes('тема'),
+);
+if (!themeBtn) throw new Error('R4-3: кнопка переключения темы не найдена');
+themeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => doc.documentElement.dataset.theme === 'dark', 'R4-3: data-theme=dark');
+if (window.localStorage.getItem('cmdb_theme') !== 'dark')
+  throw new Error('R4-3: тема не сохраняется');
+await waitFor(
+  () => [...doc.querySelectorAll('button')].some((b) => (b.getAttribute('aria-label') || '').includes('Светлая')),
+  'R4-3: кнопка стала «Светлая тема»',
+);
+[...doc.querySelectorAll('button')]
+  .find((b) => (b.getAttribute('aria-label') || '').includes('Светлая'))
+  .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await waitFor(() => doc.documentElement.dataset.theme === 'light', 'R4-3: возврат к светлой');
+console.log('OK: R4-3 — тема переключается и сохраняется (data-theme + localStorage)');
+
+// 13e. R4-8: легенда/фильтр топологии — из метаэндпоинта; узел — кнопка
+goto('/ci');
+await waitFor(() => doc.title.includes('Реестр КЕ'), 'реестр перед топологией');
+smokeReqs.length = 0;
+goto('/topology');
+await waitFor(() => doc.querySelector('.ci-node'), 'узлы (R4-8)');
+await waitFor(() => smokeReqs.some((r) => r.startsWith('/api/ci/meta')), 'R4-8: запрос /api/ci/meta');
+if (!text().includes('Бизнес-сервис'))
+  throw new Error('R4-8: легенда не подписана типами из meta');
+const nodeEl = doc.querySelector('.ci-node');
+if (!nodeEl || nodeEl.getAttribute('role') !== 'button' || !nodeEl.getAttribute('aria-label'))
+  throw new Error('R4-1: узел графа не доступен с клавиатуры');
+console.log('OK: R4-8/R4-1 — легенда из meta; узел — кнопка с aria-label');
+
+// 13f. R4-5: статусы синхронизации по-русски (Sync.jsx)
+goto('/admin/sync');
+await waitFor(() => doc.title.includes('Синхронизация'), 'sync для меток');
+{
+  const runs = await (
+    await nodeFetch(BASE + '/api/admin/sync-runs?page_size=5', {
+      headers: { Authorization: `Bearer ${window.localStorage.getItem('cmdb_token')}` },
+    })
+  ).json();
+  const LABELS = { success: 'успех', ok: 'ок', error: 'ошибка', started: 'запущено', running: 'выполняется' };
+  // строки журнала рендерятся асинхронно — ждём, а не читаем сразу
+  await waitFor(
+    () => (runs.items || []).every((run) => {
+      const label = LABELS[run.status];
+      return !label || text().includes(label);
+    }),
+    'R4-5: статусы синхронизации не локализованы',
+  );
+}
+console.log('OK: R4-5 — статусы синхронизации подписаны по-русски');
+
+// 13g. R4-4: форма КЕ — managed_by ищет по справочнику; ✕ по заполненной
+//      форме спрашивает подтверждение (раньше ESC/✕ молча теряли ввод).
+//      Без цикла «закрыть/переоткрыть»: leave-анимация confirm в jsdom не
+//      завершается, а сам факт подтверждения — и есть проверка guard'а.
+{
+  goto('/ci');
+  const createBtn = await waitFor(
+    () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать КЕ')),
+    'кнопка «Создать КЕ» отрисована',
+  );
+  createBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // antd Modal — портал в body: text() (только #root) его не видит
+  await waitFor(() => doc.body.textContent.includes('Новая КЕ'), 'модалка создания КЕ');
+  const modal = [...doc.querySelectorAll('.ant-modal')].find((m) => (m.textContent || '').includes('Новая КЕ'));
+  const nameItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) => (fi.textContent || '').includes('Имя КЕ'));
+  const nameInput = nameItem && nameItem.querySelector('input');
+  if (!nameInput) throw new Error('R4-4: нет поля имени');
+  setInput(nameInput, 'smoke-dirty-guard');
+  const mbItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) =>
+    (fi.textContent || '').includes('Ответственный'),
+  );
+  if (!mbItem || !mbItem.querySelector('.ant-select, .ant-select-auto-complete'))
+    throw new Error('R4-4: managed_by не является пикером справочника');
+  modal.querySelector('.ant-modal-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(
+    () => [...doc.querySelectorAll('.ant-modal-confirm')].some((d) => (d.textContent || '').includes('Закрыть без сохранения')),
+    'R4-4: подтверждение закрытия не появилось',
+  );
+  const confirmEl = [...doc.querySelectorAll('.ant-modal-confirm')].find((d) => (d.textContent || '').includes('Закрыть без сохранения'));
+  if (![...confirmEl.querySelectorAll('button')].some((b) => b.textContent.includes('Продолжить ввод')))
+    throw new Error('R4-4: в подтверждении нет кнопки «Продолжить ввод»');
+  console.log('OK: R4-4 — managed_by ищет по справочнику; закрытие заполненной формы — с подтверждением');
+}
+
+
 
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)

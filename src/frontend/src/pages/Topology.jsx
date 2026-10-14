@@ -5,6 +5,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import {
+  App as AntdApp,
   Alert,
   Button,
   Card,
@@ -32,6 +33,7 @@ import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { activatable, prefersReducedMotion } from '../utils/a11y';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
 import useAsyncList from '../hooks/useAsyncList';
@@ -58,8 +60,17 @@ function CiNode({ data }) {
   ]
     .filter(Boolean)
     .join(' ');
+  // R4-1: узел — кнопка: Tab доходит, Enter/Space открывают карточку
+  const a11y = activatable(() => data.onOpen?.(), `${data.typeName} ${data.label} — открыть карточку`);
   return (
-    <div className={cls} style={{ borderColor: data.color }}>
+    <div
+      className={cls}
+      style={{ borderColor: data.color }}
+      role={a11y.role}
+      tabIndex={a11y.tabIndex}
+      aria-label={a11y['aria-label']}
+      onKeyDown={a11y.onKeyDown}
+    >
       <Handle type="target" position={Position.Top} />
       <div className="ci-node-type" style={{ color: data.color }}>
         {data.typeName}
@@ -78,7 +89,7 @@ function CiNode({ data }) {
 const nodeTypes = { ci: CiNode };
 
 // Раскладка слоями (dagre): Бизнес-сервис -> ПО -> Сервер -> Сетевое устройство
-function layoutGraph(graph) {
+function layoutGraph(graph, tMeta, edgeMeta) {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'TB', nodesep: 48, ranksep: 100, marginx: 20, marginy: 20 });
   g.setDefaultEdgeLabel(() => ({}));
@@ -95,7 +106,8 @@ function layoutGraph(graph) {
   });
 
   const nodes = graph.nodes.map((n) => {
-    const typeMeta = GRAPH_TYPE_META[n.type_code] || { label: n.type_code, color: '#8c8c8c' };
+    // R4-8: словари приходят с сервера (meta), локальные — фолбак
+    const typeMeta = (tMeta && tMeta[n.type_code]) || GRAPH_TYPE_META[n.type_code] || { label: n.type_code, color: '#8c8c8c' };
     const statusMeta = STATUS_META[n.status] || { label: n.status, hex: '#bfbfbf' };
     return {
       id: String(n.id),
@@ -121,7 +133,7 @@ function layoutGraph(graph) {
     label: e.rel_type,
     markerEnd: { type: MarkerType.ArrowClosed },
     // P2-5: цвет ребра по типу связи (легенда)
-    style: { stroke: EDGE_TYPE_META[e.rel_type]?.color || '#bfbfbf' },
+    style: { stroke: (edgeMeta || EDGE_TYPE_META)[e.rel_type]?.color || EDGE_TYPE_META[e.rel_type]?.color || '#bfbfbf' },
   }));
 
   return { nodes, edges };
@@ -134,7 +146,8 @@ function AutoFit({ nodes, edges, qNorm }) {
   useEffect(() => {
     const sig = `${nodes.map((n) => n.id).join(',')}|${edges.length}|${qNorm}`;
     if (prev.current && prev.current !== sig) {
-      fitView({ padding: 0.15 });
+      // R4-6: reduced-motion — без анимации подгона
+      fitView(prefersReducedMotion() ? { padding: 0.15, duration: 0 } : { padding: 0.15 });
     }
     prev.current = sig;
   }, [nodes, edges, qNorm, fitView]);
@@ -143,6 +156,7 @@ function AutoFit({ nodes, edges, qNorm }) {
 
 function TopologyInner() {
   const navigate = useNavigate();
+  const { message } = AntdApp.useApp(); // R4-6: отказ фуллскрина объясняется
   const [fullscreen, setFullscreen] = useState(false);
   const boxRef = useRef(null);
 
@@ -156,6 +170,20 @@ function TopologyInner() {
   const typesCsv = st.types.join(',');
   const statusCsv = st.status.join(',');
   const q = st.q;
+
+  // R4-8: справочники легенды/фильтра — с сервера (GET /api/ci/meta),
+  // status.js — фолбак до ответа
+  const metaList = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], { initial: null });
+  const tMeta = useMemo(() => {
+    const gs = metaList.data?.graph_types;
+    if (!gs?.length) return GRAPH_TYPE_META;
+    return Object.fromEntries(gs.map((t) => [t.code, { label: t.name, color: t.color }]));
+  }, [metaList.data]);
+  const eMeta = useMemo(() => {
+    const es = metaList.data?.edge_types;
+    if (!es?.length) return EDGE_TYPE_META;
+    return Object.fromEntries(es.map((e) => [e.key, { label: e.label, color: e.color }]));
+  }, [metaList.data]);
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
@@ -194,21 +222,24 @@ function TopologyInner() {
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
+  // R4-6: отказ фуллскрина объясняется пользователю (раньше — молча)
   const toggleFullscreen = useCallback(() => {
     const el = boxRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+      document.exitFullscreen?.().catch(() => message.error('Не удалось выйти из полноэкранного режима'));
+    } else if (typeof el.requestFullscreen !== 'function') {
+      message.error('Полноэкранный режим недоступен в этом браузере');
     } else {
-      el.requestFullscreen?.().catch(() => {});
+      el.requestFullscreen().catch(() => message.error('Полноэкранный режим недоступен в этом браузере'));
     }
-  }, []);
+  }, [message]);
 
   // P2-5: клиентская подсветка узлов по поисковому запросу
   const qNorm = qDeb.trim().toLowerCase();
   const { nodes, edges, matchedCount } = useMemo(() => {
     if (!graph) return { nodes: [], edges: [], matchedCount: 0 };
-    const base = layoutGraph(graph);
+    const base = layoutGraph(graph, tMeta, eMeta);
     const nodeSet = new Set(
       base.nodes
         .filter((n) => qNorm && n.data.label.toLowerCase().includes(qNorm))
@@ -216,7 +247,15 @@ function TopologyInner() {
     );
     const nodes = base.nodes.map((n) => {
       const matched = !qNorm || nodeSet.has(n.id);
-      return { ...n, data: { ...n.data, matched, dimmed: !!qNorm && !matched } };
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          matched,
+          dimmed: !!qNorm && !matched,
+          onOpen: () => navigate(`/ci/${n.data.ciId}`),
+        },
+      };
     });
     const edges = base.edges.map((e) => ({
       ...e,
@@ -227,7 +266,7 @@ function TopologyInner() {
       },
     }));
     return { nodes, edges, matchedCount: qNorm ? nodeSet.size : base.nodes.length };
-  }, [graph, qNorm]);
+  }, [graph, qNorm, tMeta, eMeta, navigate]);
 
   const onNodeClick = useCallback(
     (_event, node) => navigate(`/ci/${node.data.ciId}`),
@@ -274,7 +313,7 @@ function TopologyInner() {
           style={{ minWidth: 220 }}
           value={typesValue}
           onChange={(v) => setSt({ types: v })}
-          options={Object.entries(GRAPH_TYPE_META).map(([code, meta]) => ({
+          options={Object.entries(tMeta).map(([code, meta]) => ({
             value: code,
             label: meta.label,
           }))}
@@ -312,6 +351,7 @@ function TopologyInner() {
               icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
               onClick={toggleFullscreen}
               title="Полный экран"
+              aria-pressed={fullscreen}
             >
               {fullscreen ? 'Свернуть' : 'Полный экран'}
             </Button>
@@ -325,7 +365,7 @@ function TopologyInner() {
             </Button>
           </Space>
         }
-        style={{ height: fullscreen ? '100vh' : 'calc(100vh - 190px)' }}
+        style={{ height: fullscreen ? '100vh' : 'var(--cmdb-graph-h, calc(100vh - 190px))' }}
         styles={{ body: { height: 'calc(100% - 56px)', padding: 0 } }}
       >
         {nodes.length === 0 ? (
@@ -351,14 +391,14 @@ function TopologyInner() {
               <AutoFit nodes={nodes} edges={edges} qNorm={qNorm} />
             </ReactFlow>
             <div className="graph-legend">
-              {Object.entries(GRAPH_TYPE_META).map(([code, meta]) => (
+              {Object.entries(tMeta).map(([code, meta]) => (
                 <span key={code} className="legend-item">
                   <span className="legend-dot" style={{ background: meta.color }} />
                   {meta.label}
                 </span>
               ))}
               <span className="legend-sep" />
-              {Object.entries(EDGE_TYPE_META).map(([code, meta]) => (
+              {Object.entries(eMeta).map(([code, meta]) => (
                 <span key={code} className="legend-item">
                   <span
                     className="legend-line"
@@ -368,7 +408,7 @@ function TopologyInner() {
                 </span>
               ))}
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                клик по узлу — карточка КЕ
+                клик или Enter по узлу — карточка КЕ
               </Typography.Text>
             </div>
           </div>

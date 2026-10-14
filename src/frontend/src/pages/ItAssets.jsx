@@ -30,9 +30,11 @@ import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useDirtyClose from '../hooks/useDirtyClose';
 import useQueryState from '../hooks/useQueryState';
 import { toISODate } from '../lib/format';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, STATUS_META } from '../status';
+import { activatable } from '../utils/a11y';
 import { downloadCsv } from '../utils/csv';
 import { highlight } from '../utils/highlight';
 
@@ -52,6 +54,7 @@ const STATUS_COLORS = Object.fromEntries(
 function AssetModal({ open, asset, onClose, onSaved }) {
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -99,7 +102,7 @@ function AssetModal({ open, asset, onClose, onSaved }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={560}
       destroyOnHidden
     >
@@ -348,7 +351,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
                         width: 60,
                         render: (_, rec) => (
                           <Popconfirm title="Исключить КЕ?" onConfirm={() => removeCi(rec.id)}>
-                            <Button size="small" danger icon={<DeleteOutlined />} />
+                            <Button size="small" danger icon={<DeleteOutlined />} aria-label="Исключить КЕ" title="Исключить" />
                           </Popconfirm>
                         ),
                       },
@@ -389,7 +392,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
                         width: 60,
                         render: (_, rec) => (
                           <Popconfirm title="Исключить ПО?" onConfirm={() => removeSw(rec.id)}>
-                            <Button size="small" danger icon={<DeleteOutlined />} />
+                            <Button size="small" danger icon={<DeleteOutlined />} aria-label="Исключить ПО" title="Исключить" />
                           </Popconfirm>
                         ),
                       },
@@ -530,7 +533,12 @@ export default function ItAssets() {
   const groupLabelAsset = useCallback((k) => CATEGORY_LABELS[k] || k || 'Без категории', []);
   const groupOrderAsset = useMemo(() => Object.keys(CATEGORY_LABELS), []);
   const rowClickAsset = useCallback(
-    (rec) => ({ style: { cursor: 'pointer' }, onClick: () => setDrawerId(rec.id) }),
+    (rec) => ({
+      style: { cursor: 'pointer' },
+      onClick: () => setDrawerId(rec.id),
+      // R4-1: строка доступна с клавиатуры (Enter/Space открывают drawer)
+      ...activatable(() => setDrawerId(rec.id), `Открыть ИТ-актив: ${rec.name}`),
+    }),
     [],
   );
 
@@ -613,6 +621,8 @@ export default function ItAssets() {
           <Button
             size="small"
             icon={<EditOutlined />}
+            aria-label="Изменить актив"
+            title="Изменить"
             onClick={() => {
               setEditing(rec);
               setModalOpen(true);
@@ -620,7 +630,7 @@ export default function ItAssets() {
           />
           {isAdmin && (
             <Popconfirm title="Удалить актив?" onConfirm={() => remove(rec.id)}>
-              <Button size="small" danger icon={<DeleteOutlined />} style={{ marginLeft: 8 }} />
+              <Button size="small" danger icon={<DeleteOutlined />} style={{ marginLeft: 8 }} aria-label="Удалить актив" title="Удалить" />
             </Popconfirm>
           )}
         </>
@@ -689,7 +699,7 @@ export default function ItAssets() {
           options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))}
         />
         <Space>
-          <Switch checked={grouped} onChange={setGrouped} />
+          <Switch checked={grouped} aria-label="Группировать по категории" onChange={setGrouped} />
           <span>Группировать по категории</span>
         </Space>
         <Button

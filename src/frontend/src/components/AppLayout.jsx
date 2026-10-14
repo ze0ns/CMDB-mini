@@ -7,9 +7,11 @@ import {
   GoldOutlined,
   HistoryOutlined,
   LogoutOutlined,
+  MoonOutlined,
   PrinterOutlined,
   SearchOutlined,
   SettingOutlined,
+  SunOutlined,
   SyncOutlined,
   TagsOutlined,
   TeamOutlined,
@@ -20,6 +22,7 @@ import { Avatar, Button, Dropdown, Layout, Menu, Space, Tag, Typography } from '
 import { lazy, Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { useTheme } from '../theme';
 import { ROLE_COLORS, ROLE_LABELS } from '../status';
 import AsyncBoundary from './AsyncBoundary';
 
@@ -50,6 +53,7 @@ const ADMIN_ITEMS = [
 
 export default function AppLayout() {
   const { user, logout, isAdmin } = useAuth();
+  const { mode, toggle } = useTheme(); // R4-3
   const navigate = useNavigate();
   const location = useLocation();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -92,16 +96,7 @@ export default function AppLayout() {
         />
       </Sider>
       <Layout>
-        <Header
-          style={{
-            background: '#fff',
-            paddingInline: 24,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            boxShadow: '0 1px 4px rgba(0,21,41,0.08)',
-          }}
-        >
+        <Header className="app-header">
           <Typography.Text type="secondary">
             Управление конфигурацией ИТ
           </Typography.Text>
@@ -112,34 +107,37 @@ export default function AppLayout() {
               style={{ display: 'flex', alignItems: 'center' }}
             >
               Поиск
-              <kbd
-                className="kbd-hint"
-                style={{
-                  marginLeft: 8,
-                  padding: '0 5px',
-                  border: '1px solid #d9d9d9',
-                  borderRadius: 4,
-                  background: '#fafafa',
-                  fontSize: 11,
-                  color: '#8c8c8c',
-                }}
-              >
+              <kbd className="kbd-hint" style={{ marginLeft: 8, padding: '0 5px', fontSize: 11 }}>
                 Ctrl+K
               </kbd>
             </Button>
+            {/* R4-3: переключатель темы (доступное имя, состояние — aria-pressed) */}
+            <Button
+              type="text"
+              aria-label={mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              aria-pressed={mode === 'dark'}
+              title={mode === 'dark' ? 'Светлая тема' : 'Тёмная тема'}
+              icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+              onClick={toggle}
+            />
+            {/* R4-1: триггер — Button (был <Space cursor:pointer> — недостижим с клавиатуры) */}
             <Dropdown menu={userMenu} trigger={['click']}>
-              <Space size="small" style={{ cursor: 'pointer', padding: '0 4px' }}>
+              <Button
+                type="text"
+                aria-label="Меню пользователя"
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px' }}
+              >
                 <Avatar size="small" icon={<UserOutlined />} />
                 <span>{user?.full_name || user?.username}</span>
                 <Tag color={ROLE_COLORS[user?.role]} style={{ marginInlineEnd: 0 }}>
                   {ROLE_LABELS[user?.role] || user?.role}
                 </Tag>
-                <DownOutlined style={{ fontSize: 10, color: '#8c8c8c' }} />
-              </Space>
+                <DownOutlined style={{ fontSize: 10, color: 'var(--cmdb-text-secondary)' }} />
+              </Button>
             </Dropdown>
           </Space>
         </Header>
-        <Content style={{ margin: 24 }}>
+        <Content className="app-content">
           <AsyncBoundary resetKey={pathname}>
             <Outlet />
           </AsyncBoundary>

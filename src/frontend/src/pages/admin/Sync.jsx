@@ -24,7 +24,32 @@ import useAsyncList from '../../hooks/useAsyncList';
 import { fmtDateTime, fmtDateTimeSec } from '../../lib/format';
 import PageHeader from '../../components/PageHeader';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
-import { SYNC_STATUS_COLORS } from '../../status';
+import { SYNC_STATUS_COLORS, SYNC_STATUS_LABELS } from '../../status';
+
+// R4-5: человекочитаемое резюме результата синхронизации вместо JSON.stringify
+const RESULT_FIELD_LABELS = {
+  processed: 'обработано',
+  created: 'создано',
+  updated: 'обновлено',
+  deleted: 'удалено',
+  linked: 'связано КЕ',
+  status: 'статус',
+  message: 'сообщение',
+};
+
+function fmtSyncResult(result) {
+  if (!result || typeof result !== 'object') return '';
+  const parts = [];
+  for (const [k, v] of Object.entries(result)) {
+    if (Array.isArray(v)) {
+      if (k === 'errors' && v.length) parts.push(`ошибок: ${v.length}`);
+      continue;
+    }
+    if (v === null || v === undefined || typeof v === 'object') continue;
+    parts.push(`${RESULT_FIELD_LABELS[k] || k}: ${v}`);
+  }
+  return parts.join(', ');
+}
 
 const KIND_LABELS = {
   zabbix_hosts: 'Zabbix: узлы',
@@ -134,7 +159,9 @@ export default function Sync() {
       title: 'Статус',
       dataIndex: 'status',
       width: 110,
-      render: (s) => <Tag color={SYNC_STATUS_COLORS[s] || 'default'}>{s}</Tag>,
+      render: (s) => (
+        <Tag color={SYNC_STATUS_COLORS[s] || 'default'}>{SYNC_STATUS_LABELS[s] || s}</Tag>
+      ),
     },
     {
       title: 'Начало',
@@ -236,7 +263,8 @@ export default function Sync() {
             showIcon
             message={
               lastResult.error ||
-              `${KIND_LABELS[lastResult.kind] || lastResult.kind}: ${JSON.stringify(lastResult.result)}`
+              // R4-5: человекочитаемое резюме вместо дампа JSON
+              `${KIND_LABELS[lastResult.kind] || lastResult.kind}: ${fmtSyncResult(lastResult.result)}`
             }
           />
         )}
@@ -316,7 +344,7 @@ export default function Sync() {
                 title={
                   <Space>
                     {!n.is_read && <Tag color="blue">новое</Tag>}
-                    <Tag>{n.kind}</Tag>
+                    <Tag>{KIND_LABELS[n.kind] || n.kind}</Tag>
                     {n.title}
                   </Space>
                 }

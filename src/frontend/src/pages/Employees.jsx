@@ -28,7 +28,9 @@ import PageHeader from '../components/PageHeader';
 import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import useDirtyClose from '../hooks/useDirtyClose';
 import useQueryState from '../hooks/useQueryState';
+import { activatable } from '../utils/a11y';
 import { STATUS_META } from '../status';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
@@ -138,7 +140,12 @@ export default function Employees() {
       title: 'ФИО',
       dataIndex: 'full_name',
       render: (name, row) => (
-        <Typography.Link onClick={() => setSt({ emp_id: row.id })}>{name}</Typography.Link>
+        // R4-1: Tab + Enter открывают drawer (href-семантика без href недопустима)
+        <Typography.Link
+          {...activatable(() => setSt({ emp_id: row.id }), `Открыть карточку сотрудника: ${name}`, 'link')}
+        >
+          {name}
+        </Typography.Link>
       ),
     },
     { title: 'Логин', dataIndex: 'username', width: 150, render: (v) => v || '—' },
@@ -151,7 +158,11 @@ export default function Employees() {
       width: 80,
       align: 'right',
       render: (v, row) => (
-        <Typography.Link onClick={() => setSt({ emp_id: row.id })}>{v || 0}</Typography.Link>
+        <Typography.Link
+          {...activatable(() => setSt({ emp_id: row.id }), `КЕ сотрудника: ${row.full_name}`, 'link')}
+        >
+          {v || 0}
+        </Typography.Link>
       ),
     },
     {
@@ -279,6 +290,7 @@ export default function Employees() {
 function EmployeeModal({ open, employee, onClose, onSaved }) {
   const { message } = AntdApp.useApp(); // R3-4
   const [form] = Form.useForm();
+  const requestClose = useDirtyClose(form); // R4-4
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -327,7 +339,7 @@ function EmployeeModal({ open, employee, onClose, onSaved }) {
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
-      onCancel={onClose}
+      onCancel={() => requestClose(onClose)}
       width={560}
       destroyOnHidden
     >
