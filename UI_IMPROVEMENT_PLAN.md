@@ -760,6 +760,20 @@ flowchart TB
 
 ### Этап R3 — «Оболочка, сессия, доставка» (≈1 день, почти всё — конфиг)
 
+> **Статус: выполнен (2026‑10‑14).** Все 6 задач. nginx: gzip + `map`-кэш
+> (`/assets/*` immutable год, остальное no-store) — приёмка curl'ом на origin и
+> через TLS (304 по ETag тоже); 401 — soft-событие `cmdb:unauthorized` вместо
+> `location.assign`, `RequireAuth` сохраняет `state.from`, логин возвращает на
+> диплингк; boundary над `BrowserRouter` (краш /login и /act — экран
+> восстановления); antd `<App>` + ~90 вызовов `message.*` → `App.useApp()` и
+> ESLint-страж на статический `message`; `GlobalSearch`+`AppLayout` → lazy,
+> `vendor-react` чанк, честный `chunkSizeWarningLimit: 500` — входной чанк
+> 245.5 → 111.4 КБ gzip (−55%); русские title/логин/лого + `favicon.svg`
+> (+`COPY public` в Dockerfile). юнит api.test переписан под событие; smoke —
+> шаги «истёкшая сессия → возврат» и «русская вкладка». pytest 224, lint 0,
+> vitest 14, ui_smoke admin+viewer — ALL PASSED.
+
+
 | ID | Задача | Файлы | Приёмка |
 |---|---|---|---|
 | R3‑1 | gzip + `Cache-Control: public,max-age=31536000,immutable` для `/assets/*` (хэш в имени) и `no-cache` для `index.html` | `src/frontend/nginx.conf`, `infra/nginx/cmdb.conf` | `curl -I -H 'Accept-Encoding: gzip'` → `Content-Encoding: gzip`; повторная загрузка отдаёт 304/из кэша |

@@ -11,6 +11,68 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R3 — «Оболочка, сессия, доставка» — ВЫПОЛНЕН
+
+**Goal.** Этап R3 (R3‑1…R3‑6): сжатие/кэш доставки, возврат после логина,
+страховочный boundary над роутером, контекст antd-уведомлений, код-сплиттинг
+входа, русская бренд-локаль.
+
+**Что сделано (по задачам):**
+- **R3‑1 доставка (nginx):** `src/frontend/nginx.conf` — `gzip on` (css/js/json/
+  svg, level 6, min 1 KiB) + `map $uri $cmdb_cache_control`: `/assets/*` →
+  `public, max-age=31536000, immutable` (хэш в имени), всё остальное (index.html и
+  SPA-пути) → `no-store`; заголовок добавлен server-уровневым `add_header`
+  (server-ные security-заголовки не теряются). `infra/nginx/cmdb.conf` — gzip на
+  TLS-крае (API-JSON; origin-ные заголовки проходят насквозь). Приёмка curl'ом:
+  `Content-Encoding: gzip` + immutable на /assets, `no-store` на /, `304` по
+  If-None-Match, тоже через https — ОК.
+- **R3‑2 redirect-back:** 401 в `api.js` больше НЕ делает `location.assign` —
+  `clearToken()` + событие `cmdb:unauthorized`; `AuthProvider` слушает его и
+  гасит сессию, `RequireAuth`/`AdminRoute` уходят на `/login` с
+  `state={{from: location}}`, `Login` после успеха возвращает на исходный
+  диплингк (без полной перезагрузки SPA). Юнит `api.test.js` переписан:
+  событие есть, assign нет, `redirectOn401:false` — без события. Smoke-шаг 14:
+  мягкий выход → логин → возврат на /licenses.
+- **R3‑3 boundary выше роутера:** в `App.jsx` корень —
+  `AntdApp > AsyncBoundary > AuthProvider > BrowserRouter` (внутренний
+  AsyncBoundary в AppLayout с resetKey=pathname оставлен). Краш /login или
+  печати акта теперь даёт экран восстановления, а не белый лист.
+- **R3‑4 контекст уведомлений:** antd `<App>` (как `AntdApp`) оборачивает дерево;
+  ~90 вызовов статического `message.*` в 11 файлах переведены на
+  `const { message } = App.useApp()` (5 карточек Settings, 4 компоненты CICard,
+  модалки Licenses/ItAssets/Users/Employees + страницы, CIFormModal, IdentityQr).
+  ESLint-страж: `no-restricted-imports` antd `message` → обход ловится `npm run
+  lint`. `message` добавлен в deps useCallback/useEffect (CIList/ItAssets).
+- **R3‑5 код-сплиттинг:** `GlobalSearch` и `AppLayout` — `lazy` (Modal-код поиска
+  и оболочка не грузятся на /login); `manualChunks` — только стабильный
+  `vendor-react` (react/react-dom/scheduler/react-router*), остальное решает
+  Rollup (цикл-урок P1‑2 не повторяем). `chunkSizeWarningLimit` честный: 500,
+  предупреждений нет. **Входной чанк: 245.5 → 111.4 КБ gzip (−55%, норма ≥30%)**;
+  в index.html только entry + vendor-react + CSS.
+- **R3‑6 бренд/локаль:** `<title>CMDB Портал — учёт ИТ-активов…</title>`,
+  `meta description`, `theme-color #1677ff`, `public/favicon.svg` (SVG-«стопка
+  данных»; в Dockerfile добавлен `COPY public ./public` — без него фавикон
+  уезжал в 404→index.html), BASE `useDocumentTitle` — «CMDB Портал», логотип
+  шапки и заголовок логина — русские.
+
+**Поймано по пути:** smoke-проверка «text().includes('Лицензии')» проходила по
+пункту меню и dispatch'ил событие до commit маршрута (state.from брал
+/admin/audit) — ожидание заменено на title+уникальную кнопку; двойной wrap
+AntdApp (main+App) свёрнут в один (App.jsx).
+
+**Проверено:** pytest **224 passed**; lint 0 (с новым guards); vitest **14
+passed**; `vite build` зелёная без size-warning; ui_smoke admin + viewer —
+**ALL PASSED** (новые шаги 14/15); curl-приёмка gzip/immutable/no-store/304 и
+через TLS; favicon 200 image/svg+xml (origin + https). Задеплоено: frontend
+пересобран (образ включает public/), nginx-край перезапущен, `nginx -t` ОК.
+
+**Далее:** R4 «a11y, тема, формы, мобильность» — последний этап Раунда 2
+(R4‑8 синхронизация справочников GRAPH_TYPE_META/FIELD закрывает и зеркало
+меток статусов из app/export.py).
+
+---
+
+
 ## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R2 — «Масштаб 5000 КЕ» — ВЫПОЛНЕН
 
 **Goal.** Этап R2 (R2‑1…R2‑8) из `UI_IMPROVEMENT_PLAN.md` §12: реестры/граф/экспорт/
