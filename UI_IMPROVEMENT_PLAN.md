@@ -727,6 +727,23 @@ flowchart TB
 
 ### Этап R2 — «Масштаб 5000 КЕ» (≈2–4 дня, фронт + бэк)
 
+> **Статус: выполнен (2026‑10‑14).** Все 8 задач. Бэк: `biztime.py`
+> (бизнес-зона/календарные окна), `export.py` (стрим CSV: BOM `;`, экранирование
+> формул), graph `limit=500/root/depth/truncated/total`, grouped-эндпоинты
+> (`row_number()`, cap на группу + честные total), sort/q-whitelists у
+> software/licenses/movements/audit, alarms `limit(200)`, `license_alerts` на
+> SQL-агрегатах (дефицит — строка на ПО). Фронт: `SearchSelect` (серверный
+> поиск, debounce+abort) во все пикеры (200/500-дамп удалены, `software_name`
+> в строке лицензии, вкладка «ПО» серверно), серверный экспорт (`downloadCsv`,
+> Blob+data-URL фолбэк), группировка через /grouped («Показать все»,
+> пагинация 25/группу, стабильные колбэки), `apiAll` параллельный, сортеры
+> журнала, даты лицензий date-only + diff по полночам, visibilitychange-пауза.
+> Приёмка: `tests/test_api_contract.py` (12), vitest SearchSelect (10 символов
+> → ≤2 запроса; in-flight abort), smoke: полный TTI графа 343 мс ≤ 1500,
+> экспорт наследует sort, grouped-запросы; pytest 224, lint 0, vitest 14,
+> ui_smoke admin+viewer ALL PASSED.
+
+
 | ID | Задача | Файлы | Приёмка |
 |---|---|---|---|
 | R2‑1 | Граф: `limit`/`root`/`depth` + `truncated` на бэкенде; на фронтe — cap узлов, раскладка в `requestIdleCallback`/воркере либо ленивая, ограничение по умолчанию (напр. 500 узлов) и явный баннер «показаны не все» | `ci.py:230-291`, `Topology.jsx:212-233,245` | граф 5000 КЕ: клиентский TTI ≤ 1.5 с измеряется **полностью** (new perf-assert в smoke), а не только `build_ms` |

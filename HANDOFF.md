@@ -11,6 +11,76 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R2 — «Масштаб 5000 КЕ» — ВЫПОЛНЕН
+
+**Goal.** Этап R2 (R2‑1…R2‑8) из `UI_IMPROVEMENT_PLAN.md` §12: реестры/граф/экспорт/
+пикеры перестают зависеть от объёма данных (цель ТЗ — 5000 КЕ). Фронт + бэк.
+
+**Что сделано (по задачам):**
+- **R2‑1 граф:** бэк `GET /api/ci/graph` — `limit` (дефолт 500, ge=20 le=2000),
+  `root`+`depth` (BFS от КЕ по связям, 1..6), поля `truncated`/`total` в GraphOut.
+  Фронт: баннер «Показаны не все узлы: X из Y — сузьте фильтры или ?root=&depth=»;
+  root/depth в URL топа. Перф: полный клиентский TTI-замер в smoke (навигация →
+  первые `.react-flow__node`), норма ≤1500 мс (факт 343 мс на dev).
+- **R2‑2 `SearchSelect`** (новая, §11.1): серверный поиск `useDebouncedValue`+
+  `useAsyncList` (abort+seq), bounded page (20…30, ≤50). Переведены ВСЕ пикеры:
+  ItAssets-drawer (КЕ/ПО, раньше page_size=200 — теперь доступен любой id>200),
+  Settings mapping (актив), CICard RelModal (КЕ) / InstallSwModal (ПО) / MoveModal
+  (сотрудники, active_only), Licenses (фильтр «ПО» + модалка с `pinned` для
+  редактируемой лицензии). Дампы page_size=200/500 из UI удалены.
+  `LicenseWithUtil.software_name` — колонка «ПО» рендерится из строки, вкладка
+  «ПО» — серверная пагинация (?sw_page).
+- **R2‑3:** typeahead'ы RelModal/MoveModal теперь SearchSelect (debounce 300 +
+  abort); юнит `SearchSelect.test.jsx`: 10 символов → ≤2 поисковых запроса,
+  in-flight запрос отменяется (проверено на висяхих fetch), последний q полный.
+- **R2‑4 серверный CSV:** `app/export.py` (BOM `;`+CRLF, экранирование формул
+  `'` по OWASP, `StreamingResponse` страницами по 500 со своим SessionLocal).
+  Эндпоинты `GET /api/ci/export`, `GET /api/it-assets/export` наследуют фильтры
+  И sort/order реестра. Фронт: `downloadCsv()` (Blob; в jsdom нет createObjectURL —
+  data-URL фолбэк), кнопки «Экспорт CSV» ходят на сервер; cap 2000 из UI убран.
+- **R2‑5 группировка:** `GET /api/ci/grouped?per_group=50` и
+  `GET /api/it-assets/grouped` (оконная `row_number()`, cap на группу + честный
+  total). CIList/ItAssets: rows из групп; «Показать все» досчитывает группу
+  параллельным `apiAll` (переработан: страницы через Promise.all); GroupedTable:
+  пагинация 25/группу (DOM bounded), метка «N / total», индикатор усечения;
+  groupKey/groupLabel стабильны (useCallback).
+- **R2‑6 паритет списков:** sort/order белые списки — software (name/vendor/
+  sw_type/version/created_at), licenses (+q по договору/имени ПО; sort expires_at/
+  created_at/contract_number/purchase_qty/software_id), movements (с дефолтным
+  desc для дат), audit (+q по логину/сущности/значениям; sort whitelist).
+  `get_ci`: аварии `.limit(200)`. Журнал в UI получил сортеры (sort/order в URL).
+  Новый `tests/test_api_contract.py` (12 тестов) — total/whitelist/ISO/limit+
+  truncated/export-контракты/группировка/бизнес-окна/дефицит-уникальность.
+- **R2‑7 даты лицензий:** новый `app/biztime.py` (бизнес-зона `BUSINESS_TZ`,
+  дефолт Europe/Moscow; `days_left`/`expiring_bounds` — по КАЛЕНДАРНЫМ датам,
+  сервер в UTC больше не расходится с MSK-пользователем на пограничных часах —
+  раньше лицензия «сегодня» утром выпадала из окна). Транспорт — date-only
+  `toISODate`; колонка «Истекает» — diff по полночам. `toISODateTime` исправлен
+  на offset-формат ('YYYY-MM-DDTHH:mm:ssZ') для datetime-полей.
+- **R2‑8 дашборд:** `license_alerts` на SQL-агрегатах (expiring — индексный
+  диапазон + cap 500 + бизнес-дата; deficit — одна строка на ПО вместо дублей
+  на каждую лицензию; SUM×COUNT c Having). Фронт: интервал 60 с не тикает в
+  скрытой вкладке (`document.hidden`), обновление при возврате (`visibilitychange`).
+
+**Поймано по пути:** `/api/ci/export` матчился старым маршрутом `/{ci_id}` в
+не перезапущенном процессе бэка (422) — напоминание: mounted-код без --reload
+требует `docker compose restart backend`; модалка в smoke ищется по
+`.ant-modal-title` (скрытые модалки живут в DOM); q в smoke-проверке уникален
+(searchValue модалки сохраняется); `saveCsv` — data-URL фолбэк для jsdom.
+
+**Проверено:** pytest **224 passed**; `npm run lint` 0; `vitest` **14 passed**
+(5 api + 4 useAsyncList + 3 SearchSelect + 2 apiAll); `vite build` зелёная;
+`ui_smoke` admin + viewer — **ALL PASSED** (новые проверки: серверный экспорт с
+name/asc, grouped-запросы, TTI топа 343 мс, журнал sort=ci_name, пикер q+page_size=20).
+Задеплоено: backend перезапущен, frontend пересобран, образ актуален коду.
+
+**Далее:** R3 «Оболочка, сессия, доставка» (gzip/immutable-кэш, redirect-back,
+AsyncBoundary выше, useApp(), код-сплиттинг входного чанка, бренд/локаль),
+затем R4 (a11y/тема/формы + синхронизация справочников R4‑8).
+
+---
+
+
 ## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R1 — «Единый слой + принуждение» — ВЫПОЛНЕН
 
 **Goal.** Этап R1 (R1‑1…R1‑8) из `UI_IMPROVEMENT_PLAN.md` §12: все загрузки страниц
