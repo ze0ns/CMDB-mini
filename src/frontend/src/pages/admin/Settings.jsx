@@ -1,6 +1,5 @@
 import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -19,31 +18,61 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
+import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
+
+// ---------------------------------------------------------------------------
+// Загрузка одной карточки настроек (R0-3, D3): GET с повтором и запрет PUT,
+// пока значения не загружены — иначе сбой GET + «Сохранить» затирал бы
+// реальную конфигурацию пустой формой.
+// ---------------------------------------------------------------------------
+function useSettingsLoader(url, form) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    api(url)
+      .then((d) => {
+        if (cancelled) return;
+        form.setFieldsValue(d);
+        setLoaded(true);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [url, form, nonce]);
+
+  return { loading, error, loaded, retry: () => setNonce((n) => n + 1) };
+}
 
 // ---------------------------------------------------------------------------
 // Настройки Zabbix (ТЗ 4.3)
 // ---------------------------------------------------------------------------
 function ZabbixCard() {
   const [form] = Form.useForm();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    api('/api/admin/integrations/zabbix')
-      .then((d) => form.setFieldsValue(d))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [form]);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/zabbix',
+    form,
+  );
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
       await api('/api/admin/integrations/zabbix', { method: 'PUT', body: values });
       message.success('Настройки Zabbix сохранены');
-      setError(null);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -53,7 +82,9 @@ function ZabbixCard() {
 
   return (
     <Card title="Zabbix" loading={loading}>
-      {error && <Alert type="error" message={error} style={{ marginBottom: 16 }} />}
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
           name="url"
@@ -84,10 +115,17 @@ function ZabbixCard() {
         <Form.Item name="enabled" label="Автосинхронизация включена" valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+        <Button
+          type="primary"
+          htmlType="submit"
+          icon={<SaveOutlined />}
+          loading={saving}
+          disabled={!loaded}
+        >
           Сохранить
         </Button>
       </Form>
+      )}
     </Card>
   );
 }
@@ -104,6 +142,7 @@ function ZabbixMappingCard() {
   const [comment, setComment] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -113,8 +152,9 @@ function ZabbixMappingCard() {
       ]);
       setRules(m);
       setAssets(a.items || []);
+      setError(null);
     } catch (e) {
-      message.error(e.message);
+      setError(e.message);
     } finally {
       setLoading(false);
     }
@@ -231,14 +271,18 @@ function ZabbixMappingCard() {
           </Button>
         </Space.Compact>
       )}
-      <Table
-        size="small"
-        rowKey="id"
-        dataSource={rules}
-        pagination={false}
-        columns={columns}
-        locale={{ emptyText: 'Правила не заданы' }}
-      />
+      {error ? (
+        <ErrorState error={error} onRetry={load} />
+      ) : (
+        <Table
+          size="small"
+          rowKey="id"
+          dataSource={rules}
+          pagination={false}
+          columns={columns}
+          locale={{ emptyText: 'Правила не заданы' }}
+        />
+      )}
     </Card>
   );
 }
@@ -248,23 +292,17 @@ function ZabbixMappingCard() {
 // ---------------------------------------------------------------------------
 function AdCard() {
   const [form] = Form.useForm();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    api('/api/admin/integrations/ad')
-      .then((d) => form.setFieldsValue(d))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [form]);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/ad',
+    form,
+  );
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
       await api('/api/admin/integrations/ad', { method: 'PUT', body: values });
       message.success('Настройки AD сохранены');
-      setError(null);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -274,7 +312,9 @@ function AdCard() {
 
   return (
     <Card title="Active Directory (LDAP)" loading={loading}>
-      {error && <Alert type="error" message={error} style={{ marginBottom: 16 }} />}
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item
@@ -330,10 +370,17 @@ function AdCard() {
         <Form.Item name="enabled" label="Автосинхронизация включена" valuePropName="checked">
           <Switch />
         </Form.Item>
-        <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+        <Button
+          type="primary"
+          htmlType="submit"
+          icon={<SaveOutlined />}
+          loading={saving}
+          disabled={!loaded}
+        >
           Сохранить
         </Button>
       </Form>
+      )}
     </Card>
   );
 }
@@ -343,23 +390,17 @@ function AdCard() {
 // ---------------------------------------------------------------------------
 function AuthCard() {
   const [form] = Form.useForm();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    api('/api/admin/integrations/auth')
-      .then((d) => form.setFieldsValue(d))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [form]);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/auth',
+    form,
+  );
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
       await api('/api/admin/integrations/auth', { method: 'PUT', body: values });
       message.success('Настройки аутентификации сохранены');
-      setError(null);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -371,7 +412,9 @@ function AuthCard() {
 
   return (
     <Card title="Аутентификация" loading={loading}>
-      {error && <Alert type="error" message={error} style={{ marginBottom: 16 }} />}
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="auth_mode" label="Режим" style={{ flex: 1 }}>
@@ -434,10 +477,17 @@ function AuthCard() {
         >
           <Switch />
         </Form.Item>
-        <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+        <Button
+          type="primary"
+          htmlType="submit"
+          icon={<SaveOutlined />}
+          loading={saving}
+          disabled={!loaded}
+        >
           Сохранить
         </Button>
       </Form>
+      )}
     </Card>
   );
 }
@@ -447,23 +497,17 @@ function AuthCard() {
 // ---------------------------------------------------------------------------
 function OrgCard() {
   const [form] = Form.useForm();
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    api('/api/admin/integrations/org')
-      .then((d) => form.setFieldsValue(d))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [form]);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/org',
+    form,
+  );
 
   const onFinish = async (values) => {
     setSaving(true);
     try {
       await api('/api/admin/integrations/org', { method: 'PUT', body: values });
       message.success('Реквизиты организации сохранены');
-      setError(null);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -473,7 +517,9 @@ function OrgCard() {
 
   return (
     <Card title="Организация (для актов)" loading={loading}>
-      {error && <Alert type="error" message={error} style={{ marginBottom: 16 }} />}
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item name="organization" label="Наименование организации">
           <Input placeholder="ООО «Ромашка»" maxLength={256} />
@@ -488,10 +534,17 @@ function OrgCard() {
         >
           <Input placeholder="служебная записка" maxLength={2000} />
         </Form.Item>
-        <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+        <Button
+          type="primary"
+          htmlType="submit"
+          icon={<SaveOutlined />}
+          loading={saving}
+          disabled={!loaded}
+        >
           Сохранить
         </Button>
       </Form>
+      )}
     </Card>
   );
 }

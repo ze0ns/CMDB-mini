@@ -88,6 +88,51 @@ def test_license_key_masked_for_non_admin(client, auth):
     assert admin["items"][0]["license_key"] == "PLAIN-KEY"
 
 
+def test_license_key_sentinel_patch_keeps_real_key(client, auth):
+    """R0-1 (D1): PATCH с замаскированным '***' не затирает реальный ключ."""
+    sw = client.post(
+        "/api/assets/software", json={"name": "SentinelApp"}, headers=auth("engineer")
+    ).json()
+    lic = client.post(
+        "/api/assets/licenses",
+        json={
+            "software_id": sw["id"],
+            "license_key": "REAL-SENTINEL-KEY",
+            "purchase_qty": 1,
+        },
+        headers=auth("admin"),
+    ).json()
+
+    # инженер редактирует лицензию, отправляя маску «как есть» + др. поле
+    patched = client.patch(
+        f"/api/assets/licenses/{lic['id']}",
+        json={"license_key": "***", "purchase_qty": 2},
+        headers=auth("engineer"),
+    ).json()
+    assert patched["purchase_qty"] == 2
+    assert patched["license_key"] == "***"  # в ответе инженеру — по-прежнему маска
+
+    rows = client.get(
+        "/api/assets/licenses",
+        params={"software_id": sw["id"]},
+        headers=auth("admin"),
+    ).json()["items"]
+    assert rows[0]["license_key"] == "REAL-SENTINEL-KEY"
+
+    # реальное значение администратором меняется штатно
+    client.patch(
+        f"/api/assets/licenses/{lic['id']}",
+        json={"license_key": "NEW-KEY"},
+        headers=auth("admin"),
+    )
+    rows = client.get(
+        "/api/assets/licenses",
+        params={"software_id": sw["id"]},
+        headers=auth("admin"),
+    ).json()["items"]
+    assert rows[0]["license_key"] == "NEW-KEY"
+
+
 def test_license_key_encrypted_at_rest(client, auth, db):
     key = os.environ.get("DATA_ENCRYPTION_KEY")
     assert key, "тест требует DATA_ENCRYPTION_KEY"

@@ -51,7 +51,7 @@ export default function MovementAct() {
     setError(null);
     api(`/api/ci/${id}/movements/${movementId}/act`)
       .then(setData)
-      .catch(setError);
+      .catch((e) => setError(e.message));
   };
 
   useEffect(load, [id, movementId]);

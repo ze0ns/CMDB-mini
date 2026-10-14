@@ -113,7 +113,7 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={640}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item

@@ -62,6 +62,9 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
         expires_at: values.expires_at ? values.expires_at.toISOString() : null,
       };
       if (lic) {
+        // R0-1 (D1): не-администратор получает ключ замаскированным ("***") —
+        // отправлять маску назад нельзя (сервер не должен затирать реальный ключ)
+        if (payload.license_key === '***') delete payload.license_key;
         await api(`/api/assets/licenses/${lic.id}`, { method: 'PATCH', body: payload });
         message.success('Лицензия обновлена');
       } else {
@@ -87,7 +90,7 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={560}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
@@ -104,7 +107,10 @@ function LicenseModal({ open, lic, software, onClose, onSaved }) {
         <Form.Item name="contract_number" label="Номер договора">
           <Input maxLength={128} />
         </Form.Item>
-        <Form.Item name="license_key" label="Лицензионный ключ">
+        <Form.Item
+          name="license_key"
+          label="Лицензионный ключ (*** — не изменять, если не меняется)"
+        >
           <Input.TextArea rows={2} />
         </Form.Item>
         <Space size="middle" style={{ display: 'flex' }}>
@@ -181,7 +187,7 @@ function SoftwareModal({ open, sw, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={480}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
@@ -222,9 +228,13 @@ export default function Licenses() {
     page: 1,
     page_size: 20,
     onlyExpiring: undefined,
+    software_id: undefined,
   });
   const { tab, page, page_size: pageSize } = query;
   const onlyExpiring = query.onlyExpiring === '1';
+  // R0-5 (D5): фильтр по ПО — серверный (software_id), а не по строкам
+  // текущей страницы (клиентский onFilter фильтровал только видимые 20 строк)
+  const softwareId = query.software_id || '';
 
   const [software, setSoftware] = useState([]);
   const [licenses, setLicenses] = useState([]);
@@ -248,6 +258,7 @@ export default function Licenses() {
     setError(null);
     const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (onlyExpiring) params.set('expiring_days', '30');
+    if (softwareId) params.set('software_id', softwareId);
     api(`/api/assets/licenses?${params}`)
       .then((d) => {
         setLicenses(d.items);
@@ -255,7 +266,7 @@ export default function Licenses() {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-  }, [page, pageSize, onlyExpiring]);
+  }, [page, pageSize, onlyExpiring, softwareId]);
 
   const loadAlerts = useCallback(() => {
     api('/api/assets/licenses/alerts').then(setAlerts).catch(() => {});
@@ -301,8 +312,6 @@ export default function Licenses() {
       title: 'ПО',
       dataIndex: 'software_id',
       render: (id) => swName(id),
-      filters: software.slice(0, 50).map((s) => ({ text: s.name, value: s.id })),
-      onFilter: (value, row) => row.software_id === value,
     },
     {
       title: 'Договор',
@@ -416,6 +425,7 @@ export default function Licenses() {
   return (
     <>
       <PageHeader
+        title="Лицензии и ПО"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Лицензии и ПО' }]}
       />
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
@@ -488,7 +498,7 @@ export default function Licenses() {
                     onChange: (p, ps) => setQuery({ page: p, page_size: ps }),
                   }}
                 />
-                <Space style={{ marginTop: 8 }}>
+                <Space style={{ marginTop: 8 }} wrap>
                   <Button
                     size="small"
                     type={onlyExpiring ? 'primary' : 'default'}
@@ -498,6 +508,16 @@ export default function Licenses() {
                   >
                     Только истекающие ≤ 30 дн.
                   </Button>
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    placeholder="Фильтр по ПО"
+                    style={{ width: 260 }}
+                    value={softwareId ? Number(softwareId) : undefined}
+                    onChange={(v) => setQuery({ software_id: v ?? undefined, page: 1 })}
+                    options={software.map((s) => ({ value: s.id, label: s.name }))}
+                  />
                 </Space>
               </Card>
             ),

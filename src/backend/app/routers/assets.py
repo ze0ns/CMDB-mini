@@ -276,7 +276,13 @@ def update_license(
     lic = db.get(License, lic_id)
     if lic is None:
         raise HTTPException(404, "Лицензия не найдена")
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    data = payload.model_dump(exclude_unset=True)
+    # D1 (UI-план, R0-1): не-администратор получает ключ замаскированным ("***"),
+    # и отправление маски обратно не должно затирать реальное значение
+    # (паттерн admin.py: api_token "***" = «не изменять»)
+    if data.get("license_key") == "***":
+        data.pop("license_key")
+    for key, value in data.items():
         setattr(lic, key, value)
     log_model_changes(db, lic, action=AuditAction.UPDATE,
                       username=user.username if user else None)

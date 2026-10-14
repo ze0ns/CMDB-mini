@@ -179,7 +179,7 @@ function UserModal({ open, user, onClose, onSaved, onError }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={520}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         {!user && (

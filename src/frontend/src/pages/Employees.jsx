@@ -341,7 +341,7 @@ function EmployeeModal({ open, employee, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={560}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item

@@ -1,6 +1,5 @@
 import { PrinterOutlined, SearchOutlined } from '@ant-design/icons';
 import { Button, DatePicker, Input, Space, Switch, Table, Typography } from 'antd';
-import dayjs from 'dayjs';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
@@ -8,6 +7,7 @@ import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import { fmtDate, fmtDateTime, isoOrEmpty, parseISODate, toISODate } from '../lib/format';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 
@@ -25,8 +25,11 @@ export default function MovementJournal() {
   const page = Number(searchParams.get('page')) || 1;
   const pageSize = Number(searchParams.get('page_size')) || 20;
   const q = searchParams.get('q') || '';
-  const dateFrom = searchParams.get('date_from') || '';
-  const dateTo = searchParams.get('date_to') || '';
+  // R0-2 (D2): даты в URL — только ISO (YYYY-MM-DD): бэкенд парсит `date`
+  // строго по ISO (movements.py), а «01.10.2026» давал 422 на любой диапазон.
+  // Мусор/старый формат в URL = пусто (фильтр просто не применяется).
+  const dateFrom = isoOrEmpty(searchParams.get('date_from'));
+  const dateTo = isoOrEmpty(searchParams.get('date_to'));
   const withActOnly = searchParams.get('with_act_only') === '1';
 
   const [qInput, setQInput] = useState(q);
@@ -78,16 +81,14 @@ export default function MovementJournal() {
   }, [page, pageSize, q, dateFrom, dateTo, withActOnly, refresh]);
 
   const rangeValue =
-    dateFrom || dateTo
-      ? [dateFrom ? dayjs(dateFrom) : null, dateTo ? dayjs(dateTo) : null]
-      : null;
+    dateFrom || dateTo ? [parseISODate(dateFrom), parseISODate(dateTo)] : null;
 
   const columns = [
     {
       title: 'Перемещение',
       dataIndex: 'created_at',
       width: 150,
-      render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm'),
+      render: (v) => fmtDateTime(v),
     },
     {
       title: '№ акта',
@@ -99,7 +100,7 @@ export default function MovementJournal() {
       title: 'Дата акта',
       dataIndex: 'act_date',
       width: 110,
-      render: (v) => (v ? dayjs(v).format('DD.MM.YYYY') : '—'),
+      render: (v) => fmtDate(v),
     },
     {
       title: 'КЕ',
@@ -160,10 +161,11 @@ export default function MovementJournal() {
           format="DD.MM.YYYY"
           placeholder={['Дата с', 'по']}
           value={rangeValue}
-          onChange={(_, strings) =>
+          onChange={(dates) =>
             updateParams({
-              date_from: strings?.[0] || undefined,
-              date_to: strings?.[1] || undefined,
+              // в URL/на сервер — только ISO (R0-2/D2), показ — DD.MM.YYYY
+              date_from: toISODate(dates?.[0]),
+              date_to: toISODate(dates?.[1]),
               page: 1,
             })
           }

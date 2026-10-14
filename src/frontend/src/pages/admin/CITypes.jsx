@@ -268,7 +268,7 @@ function TypeModal({ open, type, onClose, onSave }) {
       onOk={submit}
       onCancel={onClose}
       width={460}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical">
         {!type && (
@@ -340,7 +340,7 @@ function AttrModal({ open, attr, onClose, onSave }) {
       onOk={submit}
       onCancel={onClose}
       width={520}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical">
         {!attr && (

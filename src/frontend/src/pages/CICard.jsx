@@ -126,7 +126,7 @@ function RelModal({ open, ci, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={520}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item name="direction" label="Направление">
@@ -232,7 +232,7 @@ function InstallSwModal({ open, ci, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={520}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form
         form={form}
@@ -353,7 +353,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={560}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item label="Текущий ответственный">

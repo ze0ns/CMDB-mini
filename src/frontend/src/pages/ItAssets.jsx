@@ -99,7 +99,7 @@ function AssetModal({ open, asset, onClose, onSaved }) {
       onOk={() => form.submit()}
       onCancel={onClose}
       width={560}
-      destroyOnClose
+      destroyOnHidden
     >
       <Form form={form} layout="vertical" onFinish={onFinish}>
         <Form.Item
@@ -416,7 +416,7 @@ function AssetsDrawer({ assetId, onClose, canWrite }) {
 // Страница реестра ИТ-активов
 // ---------------------------------------------------------------------------
 export default function ItAssets() {
-  const { canWrite } = useAuth();
+  const { canWrite, isAdmin } = useAuth();
 
   const [query, setQuery] = useQueryState({
     q: '',
@@ -615,9 +615,11 @@ export default function ItAssets() {
               setModalOpen(true);
             }}
           />
-          <Popconfirm title="Удалить актив?" onConfirm={() => remove(rec.id)}>
-            <Button size="small" danger icon={<DeleteOutlined />} style={{ marginLeft: 8 }} />
-          </Popconfirm>
+          {isAdmin && (
+            <Popconfirm title="Удалить актив?" onConfirm={() => remove(rec.id)}>
+              <Button size="small" danger icon={<DeleteOutlined />} style={{ marginLeft: 8 }} />
+            </Popconfirm>
+          )}
         </>
       ),
     });
