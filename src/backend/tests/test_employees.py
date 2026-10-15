@@ -480,6 +480,59 @@ def test_move_act_not_found(client, auth, ci_type_id):
 
 
 # ---------------------------------------------------------------------------
+# Ведомость закреплённых КЕ: ответственный по ссылке ИЛИ по тексту managed_by
+# ---------------------------------------------------------------------------
+def test_employee_report_and_text_managed_by(client, auth, ci_type_id):
+    name = "ТекстовыйТест Т. Т."
+    # инвентарник/серийник рисуются из атрибутов — объявим их в конструкторе
+    tid = ci_type_id("workstation")
+    for key in ("inventory_no", "serial"):
+        # в сиде workstation serial уже может быть — объявление идемпотентно
+        assert client.post(
+            f"/api/ci/types/{tid}/attributes",
+            json={"key": key, "label": key, "field_type": "string"},
+            headers=auth("admin"),
+        ).status_code in (201, 409)
+    ci = client.post(
+        "/api/ci",
+        json={
+            "name": "WS-REPORT-1",
+            "ci_type_id": ci_type_id("workstation"),
+            "status": "in_service",
+            "attributes": {"inventory_no": "INV-777", "serial": "SN-1"},
+            "managed_by": name,
+            "description": "для ведомости",
+        },
+        headers=auth("engineer"),
+    )
+    assert ci.status_code == 201, ci.text
+    # сотрудник появился ПОСЛЕ КЕ: ссылка не проставлялась, только текст
+    emp = client.post("/api/employees", json={"full_name": name}, headers=auth("admin"))
+    assert emp.status_code == 201, emp.text
+    eid = emp.json()["id"]
+
+    cis = client.get(f"/api/employees/{eid}/cis", headers=auth("viewer")).json()
+    assert cis["total"] == 1 and cis["items"][0]["name"] == "WS-REPORT-1"
+
+    lst = client.get("/api/employees", params={"q": name}, headers=auth("viewer")).json()
+    assert lst["items"][0]["cis_count"] == 1
+
+    rep = client.get(f"/api/employees/{eid}/report", headers=auth("viewer"))
+    assert rep.status_code == 200, rep.text
+    r = rep.json()
+    assert r["full_name"] == name
+    it = r["items"][0]
+    assert it["name"] == "WS-REPORT-1"
+    assert it["inventory_number"] == "INV-777"
+    assert it["serial_number"] == "SN-1"
+    assert it["status"] == "in_service"
+
+    # чужая ведомость пуста; несуществующий сотрудник — 404
+    other = _mk_employee(client, auth, "Другой ДляТеста")
+    assert client.get(f"/api/employees/{other}/report", headers=auth("viewer")).json()["items"] == []
+    assert client.get("/api/employees/999999/report", headers=auth("viewer")).status_code == 404
+
+# ---------------------------------------------------------------------------
 # Журнал приёма-передачи (реестр актов)
 # ---------------------------------------------------------------------------
 def test_movements_journal(client, auth, ci_type_id):

@@ -19,6 +19,7 @@ const Topology = lazy(() => import('./pages/Topology'));
 const ItAssets = lazy(() => import('./pages/ItAssets'));
 const Employees = lazy(() => import('./pages/Employees'));
 const MovementAct = lazy(() => import('./pages/MovementAct'));
+const EmployeeReport = lazy(() => import('./pages/EmployeeReport'));
 const MovementJournal = lazy(() => import('./pages/MovementJournal'));
 const Licenses = lazy(() => import('./pages/Licenses'));
 const Login = lazy(() => import('./pages/Login'));
@@ -169,6 +170,14 @@ export default function App() {
               element={
                 <RequireAuth>
                   <MovementAct />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/employees/:id/report"
+              element={
+                <RequireAuth>
+                  <EmployeeReport />
                 </RequireAuth>
               }
             />

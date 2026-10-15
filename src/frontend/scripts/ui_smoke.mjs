@@ -1271,6 +1271,76 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 13i. Ведомость закрепления: клик по ФИО в справочнике -> drawer со всеми
+// КЕ «на сотруднике» (включая текстовый managed_by без ссылки) -> печать.
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const empName = `SMOKE-Ведомостев Т. ${ts}`;
+  const ciName = `SMOKE-REPT-${ts}`;
+  let empId = null;
+  let ciId = null;
+  try {
+    const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+    const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+    // КЕ создаётся ДО сотрудника: employee_id не проставится, остаётся текст
+    const ciR = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({
+        name: ciName,
+        ci_type_id: wsType.id,
+        status: 'in_service',
+        attributes: {},
+        managed_by: empName,
+      }),
+    });
+    if (ciR.status !== 201) throw new Error(`13i: создание КЕ — ${ciR.status}`);
+    ciId = (await ciR.json()).id;
+    const eR = await nodeFetch(BASE + '/api/employees', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ full_name: empName }),
+    });
+    if (eR.status !== 201) throw new Error(`13i: создание сотрудника — ${eR.status}`);
+    empId = (await eR.json()).id;
+
+    goto(`/employees?q=${ts}`);
+    await waitFor(() => doc.title.includes('Сотрудники'), 'справочник для 13i');
+    await waitFor(() => text().includes(empName), '13i: сотрудник не найден в списке');
+    // КЛИК мышью по ФИО (возвращённый onClick — регрессия R4-1 ломала это)
+    const nameLink = [...doc.querySelectorAll('tbody a')].find((a) => a.textContent.includes(empName));
+    if (!nameLink) throw new Error('13i: ссылка ФИО не найдена');
+    nameLink.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // Drawer — портал в body
+    await waitFor(() => doc.body.textContent.includes('Закреплённые КЕ'), '13i: drawer не открылся');
+    await waitFor(() => doc.body.textContent.includes(ciName), '13i: КЕ нет в drawer');
+    const rptBtn = [...doc.querySelectorAll('.ant-drawer button')].find(
+      (b) => b.textContent.includes('Печать ведомости'),
+    );
+    if (!rptBtn) throw new Error('13i: нет кнопки «Печать ведомости»');
+    rptBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.title.includes('Ведомость закрепления'), '13i: страница ведомости не открылась');
+    await waitFor(() => text().includes('ВЕДОМОСТЬ ИТ-АКТИВОВ'), '13i: бланк ведомости не отрисован');
+    if (!text().includes(ciName) || !text().includes(empName))
+      throw new Error('13i: ведомость не содержит КЕ/ФИО');
+    const printBtn = [...doc.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Печать' && b.querySelector('.anticon-printer'),
+    );
+    if (!printBtn) throw new Error('13i: нет кнопки «Печать»');
+    // возврат
+    [...doc.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('К сотрудникам'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.title.includes('Сотрудники'), '13i: возврат к справочнику');
+    console.log('OK: 13i — клик по ФИО открывает drawer, ведомость печатается (текстовый managed_by учтён)');
+  } finally {
+    if (ciId) await nodeFetch(`${BASE}/api/ci/${ciId}`, { method: 'DELETE', headers: H });
+    if (empId) await nodeFetch(`${BASE}/api/employees/${empId}`, { method: 'DELETE', headers: H });
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

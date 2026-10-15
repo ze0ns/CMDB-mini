@@ -5,13 +5,23 @@ Directory (objectClass=user) и дополняется вручную админ
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from app.audit import log_action, log_model_changes
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
-from app.models import AuditAction, CI, Employee, Role
-from app.schemas import CIOut, EmployeeCreate, EmployeeOut, EmployeeUpdate, Page
+from app.models import AuditAction, CI, CIType, Employee, Role
+from app.schemas import (
+    CIOut,
+    EmployeeCreate,
+    EmployeeOut,
+    EmployeeReportItem,
+    EmployeeReportOut,
+    EmployeeUpdate,
+    Page,
+)
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 
@@ -20,6 +30,23 @@ def _to_out(emp: Employee, cis_count: int | None = None) -> EmployeeOut:
     out = EmployeeOut.model_validate(emp)
     out.cis_count = cis_count
     return out
+
+
+def _responsible_filter(emp):
+    """КЕ, где сотрудник — ответственный.
+
+    Учитывает и формальную связь (``CI.employee_id``), и текстовый
+    ``managed_by``: КЕ, созданные/импортированные до появления сотрудника
+    в справочнике, остаются «на нём», пока ссылка не проставится при
+    следующем сохранении КЕ (``_sync_employee_link``).
+    """
+    cond = CI.employee_id == emp.id
+    if emp.full_name:
+        cond = or_(
+            cond,
+            and_(CI.employee_id.is_(None), CI.managed_by == emp.full_name),
+        )
+    return cond
 
 
 @router.get("", response_model=Page[EmployeeOut], summary="Список сотрудников")
@@ -63,7 +90,17 @@ def list_employees(
 
     rows = db.execute(
         select(Employee, func.count(CI.id))
-        .outerjoin(CI, CI.employee_id == Employee.id)
+        .outerjoin(
+            CI,
+            or_(
+                CI.employee_id == Employee.id,
+                and_(
+                    CI.employee_id.is_(None),
+                    CI.managed_by.isnot(None),
+                    CI.managed_by == Employee.full_name,
+                ),
+            ),
+        )
         .where(*conditions)
         .group_by(Employee.id)
         .order_by(order_col, Employee.id)
@@ -84,7 +121,7 @@ def get_employee(employee_id: int, db: DbSession):
     emp = db.get(Employee, employee_id)
     if emp is None:
         raise HTTPException(404, "Сотрудник не найден")
-    cnt = db.scalar(select(func.count(CI.id)).where(CI.employee_id == employee_id)) or 0
+    cnt = db.scalar(select(func.count(CI.id)).where(_responsible_filter(emp))) or 0
     return _to_out(emp, cnt)
 
 
@@ -195,14 +232,14 @@ def employee_cis(
     page: PageParam = 1,
     page_size: PageSizeParam = 50,
 ):
-    if db.get(Employee, employee_id) is None:
+    emp = db.get(Employee, employee_id)
+    if emp is None:
         raise HTTPException(404, "Сотрудник не найден")
-    total = db.scalar(
-        select(func.count(CI.id)).where(CI.employee_id == employee_id)
-    ) or 0
+    cond = _responsible_filter(emp)
+    total = db.scalar(select(func.count(CI.id)).where(cond)) or 0
     rows = db.scalars(
         select(CI)
-        .where(CI.employee_id == employee_id)
+        .where(cond)
         .order_by(CI.name)
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -212,4 +249,52 @@ def employee_cis(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get(
+    "/{employee_id}/report",
+    response_model=EmployeeReportOut,
+    summary="Ведомость закреплённых КЕ (печатная форма)",
+)
+def employee_report(employee_id: int, db: DbSession):
+    """Полный список КЕ, где сотрудник — ответственный, для печати ведомости.
+
+    Реквизиты организации — из настройки ``org`` (как у акта перемещения).
+    """
+    from app.integrations import org as org_sync
+
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    rows = db.execute(
+        select(CI, CIType.name)
+        .outerjoin(CIType, CIType.id == CI.ci_type_id)
+        .where(_responsible_filter(emp))
+        .order_by(CI.name)
+        .limit(2000)
+    ).all()
+    org = org_sync.get_settings(db)
+    items = []
+    for ci, type_name in rows:
+        attrs = ci.attributes or {}
+        inv = attrs.get("inventory_no") or attrs.get("inv_no")
+        items.append(
+            EmployeeReportItem(
+                name=ci.name,
+                type_name=type_name,
+                status=ci.status,
+                inventory_number=str(inv) if inv is not None else None,
+                serial_number=attrs.get("serial"),
+                description=ci.description,
+            )
+        )
+    return EmployeeReportOut(
+        full_name=emp.full_name,
+        position=emp.position,
+        department=emp.department,
+        organization=org.get("organization") or None,
+        city=org.get("city") or None,
+        generated_at=datetime.now(timezone.utc),
+        items=items,
     )

@@ -110,6 +110,28 @@ class EmployeeOut(ORMModel):
     cis_count: int | None = None
 
 
+# ---------------------------------------------------------------------------
+# Ведомость закреплённых КЕ (печатная форма, справочник «Сотрудники»)
+# ---------------------------------------------------------------------------
+class EmployeeReportItem(BaseModel):
+    name: str
+    type_name: str | None = None
+    status: CIStatus
+    inventory_number: str | None = None
+    serial_number: str | None = None
+    description: str | None = None
+
+
+class EmployeeReportOut(BaseModel):
+    full_name: str
+    position: str | None = None
+    department: str | None = None
+    organization: str | None = None  # реквизиты организации (настройка org)
+    city: str | None = None
+    generated_at: datetime
+    items: list[EmployeeReportItem]
+
+
 class EmployeeCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

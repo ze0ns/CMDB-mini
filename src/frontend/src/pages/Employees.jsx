@@ -3,6 +3,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
+  PrinterOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
 import {
@@ -140,8 +141,9 @@ export default function Employees() {
       title: 'ФИО',
       dataIndex: 'full_name',
       render: (name, row) => (
-        // R4-1: Tab + Enter открывают drawer (href-семантика без href недопустима)
+        // R4-1: Tab + Enter; onClick — мышь (его потеря в R4-1 ломала клик)
         <Typography.Link
+          onClick={() => setSt({ emp_id: row.id })}
           {...activatable(() => setSt({ emp_id: row.id }), `Открыть карточку сотрудника: ${name}`, 'link')}
         >
           {name}
@@ -159,6 +161,7 @@ export default function Employees() {
       align: 'right',
       render: (v, row) => (
         <Typography.Link
+          onClick={() => setSt({ emp_id: row.id })}
           {...activatable(() => setSt({ emp_id: row.id }), `КЕ сотрудника: ${row.full_name}`, 'link')}
         >
           {v || 0}
@@ -418,6 +421,14 @@ function EmployeeDrawer({ open, employee, typeName, onClose }) {
       onClose={onClose}
       width={720}
       title={employee ? `Сотрудник: ${employee.full_name}` : 'Сотрудник'}
+      extra={
+        employee ? (
+          // Печатная ведомость всех КЕ, где сотрудник — ответственный
+          <Link to={`/employees/${employee.id}/report`}>
+            <Button icon={<PrinterOutlined />}>Печать ведомости</Button>
+          </Link>
+        ) : null
+      }
     >
       {employee && (
         <Typography.Paragraph>
