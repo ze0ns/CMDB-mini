@@ -1447,6 +1447,97 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 13k. Инвентарные номера: колонка реестра + карточка настроек (шаблон ->
+// выдача по фильтру имени; реальные КЕ не трогаем, cleanup обязателен).
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const settingsBefore = await (
+    await nodeFetch(BASE + '/api/admin/integrations/inventory', { headers: H })
+  ).json();
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const mk = async (n) => {
+    const r = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ name: n, ci_type_id: wsType.id, status: 'in_service', attributes: {} }),
+    });
+    if (r.status !== 201) throw new Error(`13k: создание КЕ ${n} — ${r.status}`);
+    return (await r.json()).id;
+  };
+  const idA = await mk(`SMOKE-INV-${ts}-A`);
+  const idB = await mk(`SMOKE-INV-${ts}-B`);
+  try {
+    // колонка в реестре
+    goto('/employees');
+    await waitFor(() => doc.title.includes('Сотрудники'), '13k: промежуточный маршрут');
+    goto('/ci');
+    await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего:'), '13k: реестр');
+    if (!text().includes('Инвентарный №'))
+      throw new Error('13k: колонка «Инвентарный №» не выведена');
+    // карточка настроек: шаблон
+    goto('/admin/settings');
+    await waitFor(() => doc.title.includes('Настройки'), '13k: настройки');
+    // ждём загрузки тела карточки (пока loading — виден только заголовок)
+    const card = await waitFor(
+      () => {
+        const c = [...doc.querySelectorAll('.ant-card')].find((x) =>
+          (x.textContent || '').includes('Инвентарные номера'),
+        );
+        return c && (c.textContent || '').includes('Шаблон номера') ? c : null;
+      },
+      '13k: карточка «Инвентарные номера» не загрузилась',
+    );
+    const tplItem = [...card.querySelectorAll('.ant-form-item')].find((fi) =>
+      (fi.textContent || '').includes('Шаблон номера'),
+    );
+    setInput(tplItem.querySelector('input'), `SMOKE-${ts}-{seq:3}`);
+    [...card.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Сохранить'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Шаблон инвентарных номеров сохранён'),
+      '13k: шаблон не сохранён',
+    );
+    // выдача: фильтр по имени временных КЕ + подтверждение в Popconfirm
+    const nameFilter = [...card.querySelectorAll('input')].find(
+      (i) => (i.getAttribute('placeholder') || '').includes('Имя КЕ содержит'),
+    );
+    setInput(nameFilter, `SMOKE-INV-${ts}`);
+    [...card.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Сгенерировать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const pop = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-popover')].find(
+          (p) => !(p.className || '').includes('hidden') && (p.textContent || '').includes('Выдать'),
+        ),
+      '13k: подтверждение выдачи не появилось',
+    );
+    [...pop.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Выдать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => card.textContent.includes('Сгенерировано: 2'), '13k: генерация не отработала');
+    // номер реально на КЕ и попадает в колонку реестра
+    const dA = await (await nodeFetch(BASE + `/api/ci/${idA}`, { headers: H })).json();
+    if (!String(dA.attributes?.inventory_no || '').startsWith(`SMOKE-${ts}-`))
+      throw new Error(`13k: номер не записан (${dA.attributes?.inventory_no})`);
+    goto('/ci?q=SMOKE-INV-' + ts);
+    await waitFor(() => text().includes(`SMOKE-${ts}-`), '13k: номер не виден в колонке реестра');
+    console.log('OK: 13k — колонка «Инвентарный №», шаблон и выдача номеров из настроек');
+  } finally {
+    for (const id of [idA, idB])
+      await nodeFetch(`${BASE}/api/ci/${id}`, { method: 'DELETE', headers: H });
+    await nodeFetch(BASE + '/api/admin/integrations/inventory', {
+      method: 'PUT',
+      headers: H,
+      body: JSON.stringify({ template: settingsBefore.template }),
+    });
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

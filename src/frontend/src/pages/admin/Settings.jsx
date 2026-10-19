@@ -1,9 +1,11 @@
-import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
+import { DeleteOutlined, NumberOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
 import {
+  Alert,
   App as AntdApp,
   Button,
   Card,
   Col,
+  Divider,
   Form,
   Input,
   InputNumber,
@@ -537,6 +539,198 @@ function OrgCard() {
   );
 }
 
+
+// ---------------------------------------------------------------------------
+// Инвентарные номера: шаблон генерации + выдача номеров по фильтру
+// ---------------------------------------------------------------------------
+function InventoryCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [result, setResult] = useState(null);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/inventory',
+    form,
+  );
+  // счётчик last_seq вне формы — только показатель
+  const metaList = useAsyncList(
+    (signal) => api('/api/admin/integrations/inventory', { signal }),
+    [],
+    { initial: null },
+  );
+  // типы КЕ для фильтра генерации
+  const typesList = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
+    initial: [],
+  });
+  const [genCount, setGenCount] = useState(50);
+  const [genType, setGenType] = useState(undefined);
+  const [genName, setGenName] = useState('');
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      await api('/api/admin/integrations/inventory', {
+        method: 'PUT',
+        body: { template: values.template },
+      });
+      message.success('Шаблон инвентарных номеров сохранён');
+      metaList.reload();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onGenerate = async () => {
+    setGenerating(true);
+    setResult(null);
+    try {
+      const r = await api('/api/admin/inventory/generate', {
+        method: 'POST',
+        body: {
+          count: genCount || 50,
+          type_code: genType || undefined,
+          name_contains: genName.trim() || undefined,
+        },
+      });
+      setResult(r);
+      if (r.assigned.length) message.success(`Сгенерировано: ${r.assigned.length}`);
+      else message.info('Нет КЕ без инвентарного номера (под выбранный фильтр)');
+      metaList.reload();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <Card title="Инвентарные номера" loading={loading} style={{ marginTop: 16 }}>
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
+        <>
+          <Form form={form} layout="vertical" onFinish={onFinish}>
+            <Form.Item
+              name="template"
+              label="Шаблон номера"
+              extra={
+                <>
+                  Плейсхолдеры: {'{seq}'} / {'{seq:5}'} — порядковый номер
+                  (обязателен), {'{yyyy} {yy} {mm} {dd}'} — дата, {'{type}'} —
+                  код типа КЕ. Последний выданный порядковый номер:{' '}
+                  <strong>{metaList.data?.last_seq ?? 0}</strong>.
+                </>
+              }
+              rules={[
+                { required: true, message: 'Укажите шаблон' },
+                {
+                  validator: (_, v) =>
+                    (v || '').includes('{seq}') || /\{seq:\d{1,3}\}/.test(v || '')
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('Шаблон обязан содержать {seq} или {seq:5}')),
+                },
+              ]}
+            >
+              <Input maxLength={128} placeholder="ИВ-{yyyy}-{seq:5}" />
+            </Form.Item>
+            <Button
+              type="primary"
+              htmlType="submit"
+              icon={<SaveOutlined />}
+              loading={saving}
+              disabled={!loaded}
+            >
+              Сохранить
+            </Button>
+          </Form>
+
+          <Divider plain style={{ margin: '16px 0 12px' }}>
+            Выдача номеров
+          </Divider>
+          <Typography.Text type="secondary">
+            Номера получат КЕ без инвентарного номера; счётчик продолжается,
+            занятые значения пропускаются. Перед выдачей сохраните шаблон.
+          </Typography.Text>
+          <Space wrap style={{ marginTop: 12 }}>
+            <InputNumber
+              min={1}
+              max={2000}
+              value={genCount}
+              onChange={setGenCount}
+              addonBefore="Сколько"
+              aria-label="Сколько номеров выдать"
+              style={{ width: 160 }}
+            />
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Тип КЕ (все)"
+              style={{ minWidth: 180 }}
+              value={genType}
+              onChange={setGenType}
+              aria-label="Фильтр по типу КЕ"
+              options={(typesList.data ?? []).map((t) => ({ value: t.code, label: t.name }))}
+            />
+            <Input
+              allowClear
+              placeholder="Имя КЕ содержит (опционально)"
+              style={{ width: 230 }}
+              value={genName}
+              onChange={(e) => setGenName(e.target.value)}
+              aria-label="Фильтр по имени КЕ"
+            />
+            <Popconfirm
+              title="Выдать инвентарные номера?"
+              description="КЕ без номера получат следующий номер по шаблону."
+              okText="Выдать"
+              cancelText="Отмена"
+              onConfirm={onGenerate}
+            >
+              <Button
+                type="primary"
+                danger
+                icon={<NumberOutlined />}
+                loading={generating}
+                disabled={!loaded}
+              >
+                Сгенерировать
+              </Button>
+            </Popconfirm>
+          </Space>
+          {result && (
+            <Alert
+              type={result.assigned.length ? 'success' : 'info'}
+              showIcon
+              style={{ marginTop: 12 }}
+              message={`Сгенерировано: ${result.assigned.length} (счётчик теперь ${result.last_seq})`}
+              description={
+                result.assigned.length ? (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {result.assigned.slice(0, 10).map((a) => (
+                      <li key={a.ci_id}>
+                        {a.ci_name} — {a.inventory_no}
+                      </li>
+                    ))}
+                    {result.assigned.length > 10 ? (
+                      <li>… ещё {result.assigned.length - 10}</li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  'Нет КЕ без номера под выбранные фильтры.'
+                )
+              }
+            />
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 export default function Settings() {
   useDocumentTitle('Настройки');
   return (
@@ -560,6 +754,7 @@ export default function Settings() {
         </Col>
         <Col xs={24} lg={12}>
           <AdCard />
+          <InventoryCard />
         </Col>
       </Row>
     </>

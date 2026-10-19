@@ -11,11 +11,15 @@ from sqlalchemy import select
 
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
+from app import inventory
 from app.integrations import ad as ad_sync
 from app.integrations import org as org_sync
 from app.integrations import zabbix as zabbix_sync
 from app.models import (
+    AttributeDef,
     AuditAction,
+    CI,
+    CIType,
     IntegrationSetting,
     ItAsset,
     Notification,
@@ -375,6 +379,168 @@ def put_org_settings(payload: OrgSettings, db: DbSession, user: CurrentUser):
     )
     db.commit()
     return value
+
+
+# ---------------------------------------------------------------------------
+# Инвентарные номера (шаблон + генерация)
+# ---------------------------------------------------------------------------
+class InventorySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    template: str = ""
+
+
+class InventoryGenerateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=50, ge=1, le=2000)
+    type_code: str | None = Field(default=None, max_length=64)
+    name_contains: str | None = Field(default=None, max_length=128)
+    dry_run: bool = False
+
+
+class InventoryAssignOut(BaseModel):
+    ci_id: int
+    ci_name: str
+    inventory_no: str
+
+
+class InventoryGenerateOut(BaseModel):
+    assigned: list[InventoryAssignOut]
+    last_seq: int
+    dry_run: bool
+
+
+def _inv_of(attrs: dict | None) -> str | None:
+    """Текущий инвентарный номер КЕ (исторический ключ inv_no тоже годится)."""
+    attrs = attrs or {}
+    value = attrs.get("inventory_no") or attrs.get("inv_no")
+    return str(value) if value not in (None, "") else None
+
+
+@router.get(
+    "/integrations/inventory",
+    summary="Инвентарные номера: шаблон и счётчик",
+)
+def get_inventory_settings(db: DbSession):
+    return inventory.get_settings(db)
+
+
+@router.put(
+    "/integrations/inventory",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить шаблон инвентарных номеров",
+)
+def put_inventory_settings(payload: InventorySettings, db: DbSession, user: CurrentUser):
+    template = payload.template.strip()
+    if not inventory.is_valid_template(template):
+        raise HTTPException(
+            422,
+            "Шаблон обязан содержать плейсхолдер {seq} (например: ИВ-{yyyy}-{seq:5})",
+        )
+    value = inventory.save_template(db, template)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="inventory_template", new_value=template,
+    )
+    db.commit()
+    return value
+
+
+@router.post(
+    "/inventory/generate",
+    response_model=InventoryGenerateOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сгенерировать инвентарные номера по шаблону",
+)
+def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: CurrentUser):
+    """Выдать номера КЕ, у которых их нет.
+
+    Кандидатов отбирают фильтры (тип, подстрока имени); счётчик продолжается
+    с last_seq и пропускает занятые значения — номера уникальны по всей базе.
+    Для типов без атрибута inventory_no определение создаётся автоматически
+    (иначе валидатор КЕ отклонил бы атрибут). dry_run только показывает,
+    что будет выдано, ничего не сохраняя.
+    """
+    settings = inventory.get_settings(db)
+    template = settings["template"]
+    if not inventory.is_valid_template(template):
+        raise HTTPException(
+            422, "Сначала задайте корректный шаблон (с {seq}) в настройках"
+        )
+    stmt = (
+        select(CI, CIType.code)
+        .join(CIType, CIType.id == CI.ci_type_id)
+        .order_by(CI.id)
+        .limit(5000)
+    )
+    if payload.type_code:
+        stmt = stmt.where(CIType.code == payload.type_code)
+    if payload.name_contains:
+        stmt = stmt.where(CI.name.ilike(f"%{payload.name_contains}%"))
+    candidates = db.execute(stmt).all()
+
+    # занятые номера по всей базе — чтобы не выдать дубль
+    used: set[str] = set()
+    for (attrs,) in db.execute(select(CI.attributes)).all():
+        current = _inv_of(attrs)
+        if current:
+            used.add(current)
+
+    now = datetime.now(timezone.utc)
+    seq = int(settings.get("last_seq") or 0)
+    assigned: list[InventoryAssignOut] = []
+    ensured: set[int] = set()
+    for ci, type_code in candidates:
+        if len(assigned) >= payload.count:
+            break
+        if _inv_of(ci.attributes):
+            continue
+        seq += 1
+        number = inventory.render_number(template, seq, type_code, now)
+        while number in used:
+            seq += 1
+            number = inventory.render_number(template, seq, type_code, now)
+        used.add(number)
+        assigned.append(
+            InventoryAssignOut(ci_id=ci.id, ci_name=ci.name, inventory_no=number)
+        )
+        if payload.dry_run:
+            continue
+        if ci.ci_type_id not in ensured:
+            ensured.add(ci.ci_type_id)
+            if db.scalar(
+                select(AttributeDef.id).where(
+                    AttributeDef.ci_type_id == ci.ci_type_id,
+                    AttributeDef.key == "inventory_no",
+                )
+            ) is None:
+                db.add(
+                    AttributeDef(
+                        ci_type_id=ci.ci_type_id,
+                        key="inventory_no",
+                        label="Инвентарный номер",
+                        field_type="string",
+                        sort_order=90,
+                    )
+                )
+                db.flush()
+        ci.attributes = {**(ci.attributes or {}), "inventory_no": number}
+        log_action(
+            db, action=AuditAction.UPDATE, entity_type="ci", entity_id=ci.id,
+            username=user.username,
+            field_name="inventory_no", new_value=number,
+        )
+
+    if not payload.dry_run and assigned:
+        inventory.set_last_seq(db, seq)
+        db.commit()
+    else:
+        db.rollback()  # dry-run/пустой прогон: ничего не фиксируем
+    return InventoryGenerateOut(
+        assigned=assigned, last_seq=seq, dry_run=payload.dry_run
+    )
 
 
 # ---------------------------------------------------------------------------

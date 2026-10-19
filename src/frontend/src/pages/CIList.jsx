@@ -217,6 +217,13 @@ export default function CIList() {
       render: typeName,
     },
     {
+      title: 'Инвентарный №',
+      width: 150,
+      // значение живёт в атрибутах (inventory_no — ключ конструктора,
+      // inv_no — исторический), отдельного столбца в БД нет
+      render: (_, row) => row.attributes?.inventory_no ?? row.attributes?.inv_no ?? '—',
+    },
+    {
       title: 'Статус',
       dataIndex: 'status',
       width: 160,
