@@ -1,4 +1,4 @@
-import { DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Input, Select, Space, Switch, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -26,7 +26,9 @@ export default function CIList() {
   const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const navigate = useNavigate();
   const { canWrite } = useAuth();
-  const [createOpen, setCreateOpen] = useState(false);
+  // модалка формы: {open, ci, duplicate} — создание / редактирование /
+  // копирование (копирует карточку через CIFormModal в режиме duplicate)
+  const [formState, setFormState] = useState({ open: false, ci: null, duplicate: false });
   // групповое перемещение: выбранные КЕ (сохраняется между фильтрами/страницами)
   const [selectedKeys, setSelectedKeys] = useState([]);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -162,6 +164,7 @@ export default function CIList() {
       };
       return {
         style: { cursor: 'pointer' },
+        className: 'row-clickable',
         onClick: open,
         // R4-1: строка достижима Tab и открывается Enter/Space (как ссылка)
         ...activatable(open, `Открыть КЕ: ${record.name}`, 'link'),
@@ -241,6 +244,32 @@ export default function CIList() {
       sortOrder: sortOrderFor('managed_by'),
       render: (v) => v || '—',
     },
+    ...(canWrite
+      ? [
+          {
+            title: 'Действия',
+            key: 'actions',
+            width: 96,
+            render: (_, row) => (
+              // строка реестра сама по себе кликабельна — гасим click/Enter,
+              // чтобы кнопка копирования не уводила в карточку
+              <span
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  title="Копировать КЕ"
+                  aria-label={`Копировать КЕ: ${row.name}`}
+                  onClick={() => setFormState({ open: true, ci: row, duplicate: true })}
+                />
+              </span>
+            ),
+          },
+        ]
+      : []),
   ];
 
   // P1-4: серверная сортировка — клик по заголовку перезаписывает sort/order в URL
@@ -313,7 +342,12 @@ export default function CIList() {
           Экспорт CSV
         </Button>
         {canWrite && (
-          <Button type="primary" ghost icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+          <Button
+            type="primary"
+            ghost
+            icon={<PlusOutlined />}
+            onClick={() => setFormState({ open: true, ci: null, duplicate: false })}
+          >
             Создать КЕ
           </Button>
         )}
@@ -388,10 +422,11 @@ export default function CIList() {
       />
 
       <CIFormModal
-        open={createOpen}
-        ci={null}
+        open={formState.open}
+        ci={formState.ci}
+        duplicate={formState.duplicate}
         types={types}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => setFormState((f) => ({ ...f, open: false }))}
         onSaved={reload}
       />
     </>

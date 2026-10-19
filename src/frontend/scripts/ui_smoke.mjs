@@ -505,8 +505,12 @@ const goto = (path) => {
 
 if (VIEWER) {
   // ---- режим хелпдеска (читатель): ни кнопок записи, ни админ-раздела ----
+  // КНОПОК проверяем именно кнопки, а не текст страницы: пустые состояния
+  // карточек могут содержать подсказки «…добавьте кнопкой „Установить ПО“».
+  const visibleButtonTexts = () =>
+    [...doc.querySelectorAll('button')].map((b) => b.textContent.trim());
   for (const btn of ['Редактировать', 'Установить ПО', 'Связь']) {
-    if (text().includes(btn))
+    if (visibleButtonTexts().some((t) => t.includes(btn)))
       throw new Error(`read-only: кнопка «${btn}» видна хелпдеску в карточке`);
   }
   if (text().includes('Администрирование'))
@@ -1338,6 +1342,62 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   } finally {
     if (ciId) await nodeFetch(`${BASE}/api/ci/${ciId}`, { method: 'DELETE', headers: H });
     if (empId) await nodeFetch(`${BASE}/api/employees/${empId}`, { method: 'DELETE', headers: H });
+  }
+}
+
+// 13j. Копирование КЕ из реестра: кнопка в строке -> предзаполненная форма
+// с «(копия)» -> POST (новая КЕ), поля/описание перенесены.
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const origName = `SMOKE-DUP-${ts}`;
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const cR = await nodeFetch(BASE + '/api/ci', {
+    method: 'POST',
+    headers: H,
+    body: JSON.stringify({
+      name: origName,
+      ci_type_id: wsType.id,
+      status: 'in_service',
+      attributes: {},
+      description: 'оригинал для копирования',
+    }),
+  });
+  if (cR.status !== 201) throw new Error(`13j: создание оригинала — ${cR.status}`);
+  try {
+    goto('/employees');
+    await waitFor(() => doc.title.includes('Сотрудники'), '13j: промежуточный маршрут');
+    goto(`/ci?q=${origName}`);
+    await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего: 1'), '13j: оригинал в реестре');
+    const copyBtn = await waitFor(
+      () => [...doc.querySelectorAll('tbody button')].find((b) => (b.getAttribute('aria-label') || '').includes('Копировать КЕ')),
+      '13j: кнопка копирования не найдена',
+    );
+    copyBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes('Копирование:'), '13j: модалка копирования не открылась');
+    const modal = [...doc.querySelectorAll('.ant-modal')].find((m) => (m.textContent || '').includes('Копирование:'));
+    const nameItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) => (fi.textContent || '').includes('Имя КЕ'));
+    const nameInput = nameItem && nameItem.querySelector('input');
+    if (!nameInput) throw new Error('13j: нет поля имени');
+    if (nameInput.value !== `${origName} (копия)`)
+      throw new Error(`13j: имя не предзаполнено копией: «${nameInput.value}»`);
+    const descItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) => (fi.textContent || '').includes('Описание'));
+    const descEl = descItem && descItem.querySelector('textarea');
+    if (!descEl || descEl.value !== 'оригинал для копирования')
+      throw new Error('13j: описание не скопировалось');
+    [...modal.querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.includes('Создать копию'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes('КЕ скопирована'), '13j: уведомление о копировании');
+    const both = await (await nodeFetch(BASE + `/api/ci?q=${origName}&page_size=10`, { headers: H })).json();
+    if (both.total !== 2) throw new Error(`13j: в реестре не две КЕ (total=${both.total})`);
+    console.log('OK: 13j — копирование КЕ из реестра (имя «(копия)», поля перенесены)');
+  } finally {
+    const list = await (await nodeFetch(BASE + `/api/ci?q=${origName}&page_size=10`, { headers: H })).json();
+    for (const r0 of list.items || [])
+      await nodeFetch(`${BASE}/api/ci/${r0.id}`, { method: 'DELETE', headers: H });
   }
 }
 

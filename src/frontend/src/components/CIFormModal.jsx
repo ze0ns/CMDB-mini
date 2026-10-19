@@ -6,9 +6,11 @@ import useDirtyClose from '../hooks/useDirtyClose';
 import { parseISODate, toISODate } from '../lib/format';
 import { STATUS_META } from '../status';
 
-// Форма КЕ: создание и редактирование (ТЗ 4.1/6.3).
+// Форма КЕ: создание, редактирование и копирование (ТЗ 4.1/6.3).
+// duplicate=true: те же поля, что у ci, но submit — POST (новая КЕ), имя с
+// суффиксом «(копия)»; zabbix_host_id сознательно не копируется (уникален).
 // Атрибуты рендерятся динамически по конструктору атрибутов выбранного типа.
-export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
+export default function CIFormModal({ open, ci, types, onClose, onSaved, duplicate = false }) {
   const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
   const [form] = Form.useForm();
   const requestClose = useDirtyClose(form); // R4-4: guard незакрытой заполненной формы
@@ -36,7 +38,7 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
         if (d.field_type === 'json' && typeof v === 'object') attrs[d.key] = JSON.stringify(v, null, 2);
       }
       form.setFieldsValue({
-        name: ci.name,
+        name: duplicate ? `${ci.name} (копия)` : ci.name,
         ci_type_id: ci.ci_type_id,
         status: ci.status,
         description: ci.description,
@@ -49,7 +51,7 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
       setTypeId(first);
       form.setFieldsValue({ ci_type_id: first, status: 'purchased' });
     }
-  }, [open, ci, types, form]);
+  }, [open, ci, types, form, duplicate]);
 
   const onTypeChange = (value) => {
     setTypeId(value);
@@ -71,12 +73,12 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
       }
     }
     const payload = { ...values, attributes: attrs };
-      if (ci) {
+      if (ci && !duplicate) {
         await api(`/api/ci/${ci.id}`, { method: 'PATCH', body: payload });
         message.success('КЕ обновлена');
       } else {
         await api('/api/ci', { method: 'POST', body: payload });
-        message.success('КЕ создана');
+        message.success(duplicate ? 'КЕ скопирована' : 'КЕ создана');
       }
       onSaved();
       onClose();
@@ -168,8 +170,8 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved }) {
   return (
     <Modal
       open={open}
-      title={ci ? `Редактирование: ${ci.name}` : 'Новая КЕ'}
-      okText={ci ? 'Сохранить' : 'Создать'}
+      title={duplicate ? `Копирование: ${ci?.name}` : ci ? `Редактирование: ${ci.name}` : 'Новая КЕ'}
+      okText={duplicate ? 'Создать копию' : ci ? 'Сохранить' : 'Создать'}
       cancelText="Отмена"
       confirmLoading={saving}
       onOk={() => form.submit()}
