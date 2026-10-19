@@ -224,6 +224,12 @@ export default function CIList() {
       render: (_, row) => row.attributes?.inventory_no ?? row.attributes?.inv_no ?? '—',
     },
     {
+      title: 'Локация',
+      width: 140,
+      // locations — ключ конструктора в живой базе; location — общий запасной
+      render: (_, row) => row.attributes?.locations ?? row.attributes?.location ?? '—',
+    },
+    {
       title: 'Статус',
       dataIndex: 'status',
       width: 160,

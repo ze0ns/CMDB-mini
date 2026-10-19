@@ -267,6 +267,9 @@ if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/' &
   throw new Error('breadcrumb «Главная» не отрисован в реестре КЕ');
 if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title не обновлён: ${doc.title}`);
 console.log('OK: реестр КЕ — таблица и пагинация загружены');
+// колонки из атрибутов: инвентарный номер и локация
+for (const col of ['Инвентарный №', 'Локация'])
+  if (!text().includes(col)) throw new Error(`колонка «${col}» не выведена в реестре`);
 console.log('OK: реестр КЕ — breadcrumbs и заголовок вкладки');
 
 // 4b. P1-4: серверная сортировка — клик по заголовку «Имя» ставит ?sort=name
