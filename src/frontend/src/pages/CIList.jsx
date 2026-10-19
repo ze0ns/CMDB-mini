@@ -1,5 +1,5 @@
 import { CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
-import { App as AntdApp, Button, Input, Select, Space, Switch, Tag } from 'antd';
+import { App as AntdApp, Button, Input, Segmented, Select, Space, Switch, Tag } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
@@ -370,9 +370,23 @@ export default function CIList() {
       )}
 
       <div style={{ marginBottom: 12 }}>
-        <Space>
+        <Space wrap>
           <Switch checked={grouped} aria-label="Группировать по типу" onChange={setGrouped} />
           <span>Группировать по типу</span>
+          {/* Фильтр по группам кнопками: те же группы, что секции при
+              группировке (тип КЕ). Связан с тем же st.type, что и селект
+              «Тип КЕ» — выбор синхронен; в сгруппированном виде остаётся
+              только выбранная секция. */}
+          <span aria-hidden style={{ color: 'var(--cmdb-text-secondary)' }}>|</span>
+          <Segmented
+            aria-label="Фильтр по группам (тип КЕ)"
+            value={type ?? ''}
+            onChange={(v) => setSt({ type: v || undefined, page: 1 })}
+            options={[
+              { label: 'Все', value: '' },
+              ...types.map((t) => ({ label: t.name, value: t.code })),
+            ]}
+          />
         </Space>
       </div>
 

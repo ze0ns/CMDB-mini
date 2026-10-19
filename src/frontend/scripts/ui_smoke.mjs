@@ -348,7 +348,53 @@ if (strayPag.length)
 console.log('OK: реестр КЕ — группировка по типу (секции со счётчиками)');
 // вернуть обычный табличный вид
 doc.querySelector('.ant-switch').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await waitFor(() => text().includes('Всего:'), 'ungrouped CI list');
+// «Всего:» есть и в постраничных таблицах ГРУПП — ждать именно исчезновения
+// секций, иначе 5c стартует на сгруппированном виде (запрос ушёл бы в
+// /api/ci/grouped, а не /api/ci?)
+await waitFor(() => !doc.querySelector('.grouped-table-group') && text().includes('Всего:'), 'ungrouped CI list');
+
+// 5c. Фильтр по группам кнопками (Segmented у тумблера): клик — ?type=,
+// серверный фильтр, синхрон с селектом «Тип КЕ», «Все» — возврат.
+{
+  // чистый старт без фильтров: шаг 5 оставил /ci?type=server, и «Сервер»
+  // был бы уже выбран (клик по выбранной radio не даёт change/запроса).
+  // goto определён ниже по файлу — здесь свой pushState+popstate (как шаг 5).
+  const nav5c = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  nav5c('/employees');
+  await waitFor(() => doc.title.includes('Сотрудники'), '5c: чистый старт');
+  nav5c('/ci');
+  await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего:'), '5c: реестр без фильтров');
+  smokeReqs.length = 0;
+  // опции (кроме «Все») рендерятся после загрузки справочника типов
+  const segItems = await waitFor(() => {
+    const items = [...doc.querySelectorAll('.ant-segmented-item')];
+    return items.length >= 2 ? items : null;
+  }, '5c: кнопки-группы не отрисованы');
+  if (!segItems[0].textContent.includes('Все'))
+    throw new Error('5c: нет первой кнопки «Все»');
+  const groupLabel = segItems[1].textContent.trim();
+  segItems[1].querySelector('input').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => window.location.search.includes('type='), '5c: клик по группе не проставил ?type=');
+  await waitFor(
+    () => smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('type=')),
+    '5c: групповой фильтр не ушёл на сервер (ожидался /api/ci?type=...)',
+  );
+  await waitFor(
+    () => [...doc.querySelectorAll('.ant-select-selection-item')].some((el) => el.textContent.includes(groupLabel)),
+    '5c: селект «Тип КЕ» не синхронизировался с кнопкой',
+  );
+  // возврат на «Все»
+  smokeReqs.length = 0;
+  [...doc.querySelectorAll('.ant-segmented-item')][0]
+    .querySelector('input')
+    .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => !window.location.search.includes('type='), '5c: «Все» не снял ?type=');
+  await waitFor(() => text().includes('Всего:'), '5c: список после «Все» не вернулся');
+  console.log(`OK: 5c — фильтр-кнопки по группам («${groupLabel}» → ?type=, «Все» → снятие)`);
+}
 
 // 6. карточка КЕ (первый столбец — ссылка на КЕ).
 // Клик по <Link> в jsdom иногда теряется: список успевает перерисоваться, и
