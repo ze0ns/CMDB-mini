@@ -101,6 +101,33 @@ workflow-коммит `2243338` прошёл — текущий PAT уже со 
 
 ---
 
+## Session Handoff — 2026‑10‑20: Правка — инвентарный № = атрибут `inv`, `inventory_no` выводится — ВЫПОЛНЕНО (`c82eb89`)
+
+Живые данные: инвентарный номер КЕ хранится в атрибуте **`inv`** (def есть у 8
+реальных типов; у software/license/business_service его нет — генератор создаст
+сам). Ключ `inventory_no` — артефакт нашего генератора (автосозданный def у
+workstation + пустое значение на одном КЕ), из UI выведен.
+
+Что переключено на `inv` (единая цепочка чтения `inv → inv_no → inventory_no`):
+- CIList: колонка «Инвентарный №» + colKey/COL_META (localStorage-скрытие
+  старой колонки сбросится — не страшно);
+- генерация (admin.py): запись номера, авто-def, аудит field_name, `_inv_of`
+  (кандидаты/пропуск занятых);
+- поиск q (ci.py) теперь ищет и по inv; акт и ведомость (employees.py);
+- QR: DEFAULT_QR_FIELDS (backend + фронт-зеркало qrFields.js) — inv; в
+  CI_QR_ATTR_LABELS оставлены подписи legacy-ключей (спасают старые настройки);
+  CICard stdQr: inv (пусто → ID КЕ, как исторически);
+  response-поле `assigned[].inventory_no` НЕ переименовано — это «выданный
+  номер», не атрибут (InventoryCard/smoke его читают).
+
+Одноразовая чистка dev-БД (psql, вне git): DELETE def workstation.inventory_no;
+UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
+сохранённой настройке `qr` замена элемента fields inventory_no→inv
+(с сохранением порядка, WITH ORDINALITY).
+
+**Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
+(13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
+
 ## Session Handoff — 2026‑10‑20: Фича — удаление атрибута из КЕ — ВЫПОЛНЕНО (`413df43`)
 
 `DELETE /api/ci/{ci_id}/attributes/{key}` (ADMIN/ENGINEER, 204): переприсваивание
