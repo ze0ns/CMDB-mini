@@ -5,7 +5,7 @@ URL = "/api/admin/integrations/qr"
 def test_qr_fields_roles_and_validation(client, auth):
     default = client.get(URL, headers=auth("viewer")).json()  # GET — всем рольам
     assert default["fields"]  # непустой дефолт
-    assert "name" in default["fields"] and "inventory_no" in default["fields"]
+    assert "name" in default["fields"] and "inv" in default["fields"]
 
     # запись — только админ
     assert (

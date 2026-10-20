@@ -2,7 +2,7 @@
 
 Хранится в ``integration_setting`` под ключом ``qr``: {fields: [...]}.
 Поля — стандартные атрибуты КЕ (id, name, type, status, description,
-managed_by, inventory_no) и любые ключи атрибутов конструктора (ip, serial,
+managed_by, inv) и любые ключи атрибутов конструктора (ip, serial,
 locations, ...). Порядок списка = порядок строк в QR. Пустые значения
 фронт при сборке payload пропускает.
 """
@@ -12,7 +12,7 @@ from app.models import IntegrationSetting
 
 # Поведение, совпадающее с историческим набором карточки КЕ.
 DEFAULT_QR_FIELDS = [
-    "inventory_no",
+    "inv",
     "name",
     "description",
     "managed_by",

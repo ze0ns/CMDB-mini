@@ -414,9 +414,10 @@ class InventoryGenerateOut(BaseModel):
 
 
 def _inv_of(attrs: dict | None) -> str | None:
-    """Текущий инвентарный номер КЕ (исторический ключ inv_no тоже годится)."""
+    """Текущий инвентарный номер КЕ. Основное поле — inv; исторические ключи
+    (inv_no, ex-inventory_no) — fallback."""
     attrs = attrs or {}
-    value = attrs.get("inventory_no") or attrs.get("inv_no")
+    value = attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no")
     return str(value) if value not in (None, "") else None
 
 
@@ -490,7 +491,7 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
 
     Кандидатов отбирают фильтры (тип, подстрока имени); счётчик продолжается
     с last_seq и пропускает занятые значения — номера уникальны по всей базе.
-    Для типов без атрибута inventory_no определение создаётся автоматически
+    Для типов без атрибута inv определение создаётся автоматически
     (иначе валидатор КЕ отклонил бы атрибут). dry_run только показывает,
     что будет выдано, ничего не сохраняя.
     """
@@ -544,24 +545,24 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
             if db.scalar(
                 select(AttributeDef.id).where(
                     AttributeDef.ci_type_id == ci.ci_type_id,
-                    AttributeDef.key == "inventory_no",
+                    AttributeDef.key == "inv",
                 )
             ) is None:
                 db.add(
                     AttributeDef(
                         ci_type_id=ci.ci_type_id,
-                        key="inventory_no",
+                        key="inv",
                         label="Инвентарный номер",
                         field_type="string",
                         sort_order=90,
                     )
                 )
                 db.flush()
-        ci.attributes = {**(ci.attributes or {}), "inventory_no": number}
+        ci.attributes = {**(ci.attributes or {}), "inv": number}
         log_action(
             db, action=AuditAction.UPDATE, entity_type="ci", entity_id=ci.id,
             username=user.username,
-            field_name="inventory_no", new_value=number,
+            field_name="inv", new_value=number,
         )
 
     if not payload.dry_run and assigned:

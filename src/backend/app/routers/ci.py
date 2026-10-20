@@ -124,6 +124,7 @@ def _ci_conditions(q, status, os_=None, ip=None) -> list:
                 _ci_attr_like("ip", q),
                 _ci_attr_like("os", q),
                 # P1: поиск по колонкам, добавленным в реестр (инв. №, локация)
+                _ci_attr_like("inv", q),
                 _ci_attr_like("inventory_no", q),
                 _ci_attr_like("inv_no", q),
                 _ci_attr_like("locations", q),
@@ -1033,7 +1034,7 @@ def movement_act(ci_id: int, movement_id: int, db: DbSession):
     org = org_sync.get_settings(db)
     ct = db.get(CIType, ci.ci_type_id)
     attrs = ci.attributes or {}
-    inv_no = attrs.get("inventory_no") or attrs.get("inv_no") or ci.id
+    inv_no = attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no") or ci.id
     item = ActCIItem(
         name=ci.name,
         type_name=ct.name if ct else None,

@@ -25,7 +25,7 @@ const GROUP_PAGE = 50; // R2-5: строк на группу при сервер
 
 const COL_META = [
   { key: 'type', label: 'Тип' },
-  { key: 'inventory_no', label: 'Инвентарный №' },
+  { key: 'inv', label: 'Инвентарный №' },
   { key: 'location', label: 'Локация' },
   { key: 'status', label: 'Статус' },
   { key: 'ip', label: 'IP' },
@@ -261,11 +261,11 @@ export default function CIList() {
     },
     {
       title: 'Инвентарный №',
-      colKey: 'inventory_no',
+      colKey: 'inv',
       width: 150,
-      // значение живёт в атрибутах (inventory_no — ключ конструктора,
-      // inv_no — исторический), отдельного столбца в БД нет
-      render: (_, row) => row.attributes?.inventory_no ?? row.attributes?.inv_no ?? '—',
+      // значение живёт в атрибутах (inv — рабочее поле, inv_no —
+      // исторический), отдельного столбца в БД нет
+      render: (_, row) => row.attributes?.inv ?? row.attributes?.inv_no ?? '—',
     },
     {
       title: 'Локация',

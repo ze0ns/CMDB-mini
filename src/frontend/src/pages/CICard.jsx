@@ -477,10 +477,11 @@ export default function CICard() {
     status: { label: 'Статус', value: statusMeta.label },
     description: { label: 'Описание', value: ci.description },
     managed_by: { label: 'Ответственный', value: ci.managed_by },
-    inventory_no: {
+    inv: {
       label: 'Инвентарный номер',
-      // инв. номера отдельным полем нет: атрибут, иначе — ID КЕ (как исторически)
-      value: attrs.inventory_no ?? attrs.inv_no ?? ci.id,
+      // инв. номера отдельным полем нет: inv (исторические inv_no/inventory_no
+      // — fallback), иначе — ID КЕ (как исторически)
+      value: attrs.inv ?? attrs.inv_no ?? attrs.inventory_no ?? ci.id,
     },
   };
   const qrItems = qrFields.map((k) =>

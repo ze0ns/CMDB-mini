@@ -278,7 +278,7 @@ def employee_report(employee_id: int, db: DbSession):
     items = []
     for ci, type_name in rows:
         attrs = ci.attributes or {}
-        inv = attrs.get("inventory_no") or attrs.get("inv_no")
+        inv = attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no")
         items.append(
             EmployeeReportItem(
                 name=ci.name,

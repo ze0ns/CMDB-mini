@@ -1554,8 +1554,8 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     await waitFor(() => card.textContent.includes('Сгенерировано: 2'), '13k: генерация не отработала');
     // номер реально на КЕ и попадает в колонку реестра
     const dA = await (await nodeFetch(BASE + `/api/ci/${idA}`, { headers: H })).json();
-    if (!String(dA.attributes?.inventory_no || '').startsWith(`SMOKE-${ts}-`))
-      throw new Error(`13k: номер не записан (${dA.attributes?.inventory_no})`);
+    if (!String(dA.attributes?.inv || '').startsWith(`SMOKE-${ts}-`))
+      throw new Error(`13k: номер не записан (${dA.attributes?.inv})`);
     goto('/ci?q=SMOKE-INV-' + ts);
     await waitFor(() => text().includes(`SMOKE-${ts}-`), '13k: номер не виден в колонке реестра');
     console.log('OK: 13k — колонка «Инвентарный №», шаблон и выдача номеров из настроек');

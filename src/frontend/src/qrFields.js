@@ -4,7 +4,7 @@
 
 // Дефолт совпадает с историческим набором карточки КЕ.
 export const CI_QR_DEFAULT_FIELDS = [
-  'inventory_no',
+  'inv',
   'name',
   'description',
   'managed_by',
@@ -13,7 +13,8 @@ export const CI_QR_DEFAULT_FIELDS = [
 
 // Подписи частых атрибутов, когда у типа ключ в конструкторе не заведён.
 export const CI_QR_ATTR_LABELS = {
-  inventory_no: 'Инвентарный номер',
+  inv: 'Инвентарный номер',
+  inventory_no: 'Инвентарный номер (ex-ключ)',
   inv_no: 'Инвентарный номер',
   serial: 'Серийный номер',
   sn: 'Серийный номер',
@@ -36,8 +37,8 @@ export const CI_QR_FIELD_OPTIONS = [
   { value: 'status', label: 'Статус' },
   { value: 'description', label: 'Описание' },
   { value: 'managed_by', label: 'Ответственный' },
-  { value: 'inventory_no', label: 'Инвентарный номер (в конце — ID КЕ)' },
+  { value: 'inv', label: 'Инвентарный номер (в конце — ID КЕ)' },
   ...Object.entries(CI_QR_ATTR_LABELS)
-    .filter(([key]) => key !== 'inventory_no' && key !== 'inv_no')
+    .filter(([key]) => key !== 'inv' && key !== 'inventory_no' && key !== 'inv_no')
     .map(([key, label]) => ({ value: key, label: `Атрибут: ${label}` })),
 ];

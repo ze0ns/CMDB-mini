@@ -38,9 +38,9 @@ def test_inventory_generate_sequence(client, auth, create_ci):
 
     # значение легло в КЕ, атрибут появился в конструкторе типа
     detail = client.get(f"/api/ci/{cis[0]['id']}", headers=auth("viewer")).json()
-    assert detail["attributes"]["inventory_no"] == "ИНВ-0001"
+    assert detail["attributes"]["inv"] == "ИНВ-0001"
     ws = next(t for t in client.get("/api/ci/types", headers=auth("viewer")).json() if t["code"] == "workstation")
-    assert any(d["key"] == "inventory_no" for d in ws["attribute_defs"])
+    assert any(d["key"] == "inv" for d in ws["attribute_defs"])
 
     # продолжение счётчика: третий — 0003, дублей нет
     r2 = client.post(GENERATE, json={"count": 5, "name_contains": "GEN-"}, headers=auth("admin")).json()
@@ -57,13 +57,13 @@ def test_inventory_generate_sequence(client, auth, create_ci):
     assert dry_body["last_seq"] == 4  # предпросмотр счётчика...
     assert client.get(SETTINGS, headers=auth("admin")).json()["last_seq"] == 3
     untouched = client.get(f"/api/ci/{dry_body['assigned'][0]['ci_id']}", headers=auth("viewer")).json()
-    assert "inventory_no" not in (untouched["attributes"] or {})
+    assert "inv" not in (untouched["attributes"] or {})
 
     # аудит на каждую выдачу
     audit = client.get(
         "/api/audit", params={"entity_type": "ci", "entity_id": cis[1]["id"]}, headers=auth("admin")
     ).json()
-    assert any(a["field_name"] == "inventory_no" for a in audit["items"])
+    assert any(a["field_name"] == "inv" for a in audit["items"])
 
     # инженер генерировать не может
     assert client.post(GENERATE, json={"count": 1}, headers=auth("engineer")).status_code == 403
