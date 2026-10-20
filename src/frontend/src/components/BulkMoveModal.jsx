@@ -8,6 +8,7 @@ import {
   Input,
   Modal,
   Space,
+  Tag,
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
@@ -22,7 +23,7 @@ import { toISODate } from '../lib/format';
 // на каждую КЕ создаётся своё перемещение и печатается свой акт.
 // Пропущенные КЕ (уже за этим сотрудником / не найдены) не блокируют
 // остальные — показываются списком в предупреждении.
-export default function BulkMoveModal({ open, ciIds, onClose, onDone }) {
+export default function BulkMoveModal({ open, ciIds, onClose, onDone, cis = [] }) {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm();
   const requestClose = useDirtyClose(form); // R4-4
@@ -114,6 +115,45 @@ export default function BulkMoveModal({ open, ciIds, onClose, onDone }) {
           <Typography.Text type="secondary">
             Все выбранные КЕ будут закреплены за одним сотрудником.
           </Typography.Text>
+          {/* P1: предпросмотр выбора — видно ЧТО именно переносим и с кого;
+              при выборе цели строки «уже за ним» помечаются (бэкенд их пропустит) */}
+          {cis.length > 0 && (
+            <>
+              <div style={{ maxHeight: 168, overflowY: 'auto', marginTop: 8, marginBottom: 4 }}>
+                {cis.map((r) => (
+                  <div
+                    key={r.id}
+                    style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0' }}
+                  >
+                    <span
+                      style={{
+                        flex: '1 1 auto',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {r.name}
+                    </span>
+                    <span style={{ flex: '0 0 auto', fontSize: 12, color: 'var(--cmdb-text-secondary, #888)' }}>
+                      {r.managed_by || '—'}
+                    </span>
+                    {toEmpId && r.employee_id === toEmpId && (
+                      <Tag color="orange" style={{ marginInlineEnd: 0, flex: '0 0 auto' }}>
+                        уже за ним — пропустим
+                      </Tag>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {ciIds.length > cis.length && (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  … и ещё {ciIds.length - cis.length} выбранных
+                </Typography.Text>
+              )}
+            </>
+          )}
           <Form.Item
             name="to_employee_id"
             label="Сотрудник"

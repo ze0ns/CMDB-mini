@@ -1,6 +1,6 @@
 import { CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
-import { App as AntdApp, Button, Input, Segmented, Select, Space, Switch, Tag } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, App as AntdApp, Button, Input, Segmented, Select, Space, Switch, Tag, Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
@@ -175,12 +175,26 @@ export default function CIList() {
 
   // antd-конфиг мультивыбора — только с правом записи; preserveSelectedRowKeys
   // сохраняет выбор при смене фильтров/пагинации (id КЕ валидны всегда)
+  // кэш строк по id: после смены фильтра/страницы выбранные КЕ остаются,
+  // но в данных их нет — копируем строки в ref, чтобы модалка показала СПИСОК
+  const selCache = useRef(new Map());
   const selectionConfig = useMemo(
     () => ({
       selectedRowKeys: selectedKeys,
-      onChange: setSelectedKeys,
       preserveSelectedRowKeys: true,
+      onChange: (keys, rows) => {
+        const keep = new Set(keys.map(String));
+        for (const r of rows) if (r) selCache.current.set(String(r.id), r);
+        for (const k of [...selCache.current.keys()]) if (!keep.has(k)) selCache.current.delete(k);
+        setSelectedKeys(keys);
+      },
     }),
+    // setSelectedKeys — стабильный setter; keys/rows приходят от antd
+     
+    [selectedKeys],
+  );
+  const selectedCis = useMemo(
+    () => selectedKeys.map((k) => selCache.current.get(String(k))).filter(Boolean),
     [selectedKeys],
   );
 
@@ -314,7 +328,7 @@ export default function CIList() {
         <Input
           allowClear
           prefix={<SearchOutlined />}
-          placeholder="Поиск: имя, IP, ОС, описание"
+          placeholder="Поиск: имя, IP, ОС, инв. №, локация, ответственный"
           style={{ width: 260 }}
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
@@ -364,16 +378,6 @@ export default function CIList() {
             Создать КЕ
           </Button>
         )}
-        {canWrite && selectedKeys.length > 0 && (
-          <Button
-            type="primary"
-            icon={<SwapOutlined />}
-            onClick={() => setBulkOpen(true)}
-            title="Переместить выбранные КЕ на одного сотрудника (акт — по каждой)"
-          >
-            Переместить на сотрудника ({selectedKeys.length})
-          </Button>
-        )}
       </Space>
 
       {error && (
@@ -382,8 +386,40 @@ export default function CIList() {
         </div>
       )}
 
+      {canWrite && selectedKeys.length > 0 && (
+        // P1: видимая полоса выбора — видно СКОЛЬКО и что учтены строки
+        // вне текущей страницы; отмена и переход к перемещению здесь
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={
+            <Space wrap>
+              <span>
+                КЕ выбрано: <b>{selectedKeys.length}</b>
+              </span>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                учитываются и строки вне текущей страницы
+              </Typography.Text>
+              <Button
+                size="small"
+                onClick={() => {
+                  selCache.current.clear();
+                  setSelectedKeys([]);
+                }}
+              >
+                Снять выбор
+              </Button>
+              <Button size="small" type="primary" icon={<SwapOutlined />} onClick={() => setBulkOpen(true)}>
+                Переместить на сотрудника ({selectedKeys.length})
+              </Button>
+            </Space>
+          }
+        />
+      )}
+
       <div style={{ marginBottom: 12 }}>
-        <Space wrap>
+        <Space wrap style={{ width: '100%' }}>
           <Switch checked={grouped} aria-label="Группировать по типу" onChange={setGrouped} />
           <span>Группировать по типу</span>
           {/* Фильтр по группам кнопками: те же группы, что секции при
@@ -391,6 +427,9 @@ export default function CIList() {
               «Тип КЕ» — выбор синхронен; в сгруппированном виде остаётся
               только выбранная секция. */}
           <span aria-hidden style={{ color: 'var(--cmdb-text-secondary)' }}>|</span>
+          {/* P1: типов КЕ может быть много (в живой базе 13) — кнопки едут
+              горизонтальным скроллом, а не ломают тулбар */}
+          <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
           <Segmented
             aria-label="Фильтр по группам (тип КЕ)"
             value={type ?? ''}
@@ -400,6 +439,7 @@ export default function CIList() {
               ...types.map((t) => ({ label: t.name, value: t.code })),
             ]}
           />
+          </div>
         </Space>
       </div>
 
@@ -441,8 +481,10 @@ export default function CIList() {
       <BulkMoveModal
         open={bulkOpen}
         ciIds={selectedKeys}
+        cis={selectedCis}
         onClose={() => setBulkOpen(false)}
         onDone={() => {
+          selCache.current.clear();
           setSelectedKeys([]);
           reload();
         }}

@@ -35,6 +35,8 @@ export default function DataTable({
   if (pagination && pagination !== false) {
     paginationProps = {
       showSizeChanger: true,
+      // P1: быстрый переход по страницам — реестры выросли, кликер далеко
+      showQuickJumper: true,
       showTotal: (t) => `Всего: ${t}`,
       ...pagination,
     };
@@ -52,6 +54,7 @@ export default function DataTable({
       columns={columns}
       dataSource={dataSource}
       scroll={scroll ?? { x: 'max-content' }}
+      sticky
       onChange={onChange}
       onRow={onRow}
       pagination={paginationProps}

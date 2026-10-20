@@ -123,6 +123,11 @@ def _ci_conditions(q, status, os_=None, ip=None) -> list:
                 CI.description.ilike(pattern),
                 _ci_attr_like("ip", q),
                 _ci_attr_like("os", q),
+                # P1: поиск по колонкам, добавленным в реестр (инв. №, локация)
+                _ci_attr_like("inventory_no", q),
+                _ci_attr_like("inv_no", q),
+                _ci_attr_like("locations", q),
+                CI.managed_by.ilike(pattern),
             )
         )
     if status:

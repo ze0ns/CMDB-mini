@@ -21,6 +21,7 @@ import {
   Select,
   Space,
   Switch,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -28,6 +29,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import DataTable from '../../components/DataTable';
+import useLeaveGuard from '../../hooks/useLeaveGuard';
 import SearchSelect from '../../components/SearchSelect';
 import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
@@ -57,6 +59,8 @@ function useSettingsLoader(url, form) {
 // Настройки Zabbix (ТЗ 4.3)
 // ---------------------------------------------------------------------------
 function ZabbixCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -74,6 +78,7 @@ function ZabbixCard() {
     try {
       await api('/api/admin/integrations/zabbix', { method: 'PUT', body: values });
       message.success('Настройки Zabbix сохранены');
+      setDirty(false);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -82,11 +87,21 @@ function ZabbixCard() {
   };
 
   return (
-    <Card title="Zabbix" loading={loading}>
+    <Card title={<Space size={8}>Zabbix
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+        form={form}
+        layout="vertical"
+        onValuesChange={() => setDirty(true)}
+        onFinish={onFinish}
+    >
         <Form.Item
           name="url"
           label="URL API"
@@ -288,6 +303,8 @@ function ZabbixMappingCard() {
 // Настройки Active Directory (ТЗ 4.4)
 // ---------------------------------------------------------------------------
 function AdCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -301,6 +318,7 @@ function AdCard() {
     try {
       await api('/api/admin/integrations/ad', { method: 'PUT', body: values });
       message.success('Настройки AD сохранены');
+      setDirty(false);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -309,11 +327,21 @@ function AdCard() {
   };
 
   return (
-    <Card title="Active Directory (LDAP)" loading={loading}>
+    <Card title={<Space size={8}>Active Directory (LDAP)
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+        form={form}
+        layout="vertical"
+        onValuesChange={() => setDirty(true)}
+        onFinish={onFinish}
+    >
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item
             name="server"
@@ -387,6 +415,8 @@ function AdCard() {
 // Настройки аутентификации (ТЗ 7.3)
 // ---------------------------------------------------------------------------
 function AuthCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -400,6 +430,7 @@ function AuthCard() {
     try {
       await api('/api/admin/integrations/auth', { method: 'PUT', body: values });
       message.success('Настройки аутентификации сохранены');
+      setDirty(false);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -410,11 +441,21 @@ function AuthCard() {
   const authMode = Form.useWatch('auth_mode', form);
 
   return (
-    <Card title="Аутентификация" loading={loading}>
+    <Card title={<Space size={8}>Аутентификация
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+        form={form}
+        layout="vertical"
+        onValuesChange={() => setDirty(true)}
+        onFinish={onFinish}
+    >
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="auth_mode" label="Режим" style={{ flex: 1 }}>
             <Select
@@ -495,6 +536,8 @@ function AuthCard() {
 // Реквизиты организации (для печатного акта приёма-передачи)
 // ---------------------------------------------------------------------------
 function OrgCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -508,6 +551,7 @@ function OrgCard() {
     try {
       await api('/api/admin/integrations/org', { method: 'PUT', body: values });
       message.success('Реквизиты организации сохранены');
+      setDirty(false);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -516,11 +560,21 @@ function OrgCard() {
   };
 
   return (
-    <Card title="Организация (для актов)" loading={loading}>
+    <Card title={<Space size={8}>Организация (для актов)
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+        form={form}
+        layout="vertical"
+        onValuesChange={() => setDirty(true)}
+        onFinish={onFinish}
+    >
         <Form.Item name="organization" label="Наименование организации">
           <Input placeholder="ООО «Ромашка»" maxLength={256} />
         </Form.Item>
@@ -554,6 +608,8 @@ function OrgCard() {
 // Инвентарные номера: шаблон генерации + выдача номеров по фильтру
 // ---------------------------------------------------------------------------
 function InventoryCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -585,6 +641,7 @@ function InventoryCard() {
         body: { template: values.template },
       });
       message.success('Шаблон инвентарных номеров сохранён');
+      setDirty(false);
       metaList.reload();
     } catch (e) {
       message.error(e.message);
@@ -617,12 +674,22 @@ function InventoryCard() {
   };
 
   return (
-    <Card title="Инвентарные номера" loading={loading} style={{ marginTop: 16 }}>
+    <Card title={<Space size={8}>Инвентарные номера
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading} style={{ marginTop: 16 }}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
         <>
-          <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+            form={form}
+            layout="vertical"
+            onValuesChange={() => setDirty(true)}
+            onFinish={onFinish}
+        >
             <Form.Item
               name="template"
               label="Шаблон номера"
@@ -745,6 +812,8 @@ function InventoryCard() {
 // QR-коды: какие поля КЕ кодируются в идентификационный QR (настройка `qr`)
 // ---------------------------------------------------------------------------
 function QrCard() {
+  const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty);
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
@@ -761,6 +830,7 @@ function QrCard() {
         body: { fields: values.fields },
       });
       message.success('Настройки QR-кода сохранены');
+      setDirty(false);
     } catch (e) {
       message.error(e.message);
     } finally {
@@ -769,11 +839,21 @@ function QrCard() {
   };
 
   return (
-    <Card title="QR-коды" loading={loading} style={{ marginTop: 16 }}>
+    <Card title={<Space size={8}>QR-коды
+            {dirty && (
+              <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+                не сохранено
+              </Tag>
+            )}</Space>} loading={loading} style={{ marginTop: 16 }}>
       {error ? (
         <ErrorState error={error} onRetry={retry} />
       ) : (
-        <Form form={form} layout="vertical" onFinish={onFinish}>
+<Form
+          form={form}
+          layout="vertical"
+          onValuesChange={() => setDirty(true)}
+          onFinish={onFinish}
+      >
           <Form.Item
             name="fields"
             label="Поля КЕ в QR-коде"
@@ -887,6 +967,14 @@ function LifecycleCard() {
   const itRef = useRef(null);
   ciRef.current = ci;
   itRef.current = it;
+  // P1: «не сохранено» — сравнение витрины с загруженным снимком
+  const proj = (list) =>
+    JSON.stringify(
+      (list || []).map(({ key, label, color, hex, enabled }) => ({ key, label, color, hex, enabled })),
+    );
+  const snapRef = useRef(null);
+  const dirty = !!ci && snapRef.current !== null && `${proj(ci)}|${proj(it)}` !== snapRef.current;
+  useLeaveGuard(dirty);
   const { data, loading, error, reload } = useAsyncList(
     (signal) => api('/api/admin/integrations/lifecycle', { signal }),
     [],
@@ -897,6 +985,7 @@ function LifecycleCard() {
     if (data && !ci) {
       setCi(data.ci.map((st) => ({ ...st })));
       setIt(data.it.map((st) => ({ ...st })));
+      snapRef.current = `${proj(data.ci)}|${proj(data.it)}`;
     }
   }, [data, ci]);
 
@@ -911,6 +1000,7 @@ function LifecycleCard() {
         body: { ci: trim(ciRef.current), it: trim(itRef.current) },
       });
       message.success('Этапы жизненного цикла сохранены');
+      snapRef.current = `${proj(ciRef.current)}|${proj(itRef.current)}`;
       await bootstrapLifecycle(true); // витрина применится сразу, без F5
       reload();
     } catch (e) {
@@ -921,7 +1011,20 @@ function LifecycleCard() {
   };
 
   return (
-    <Card title="Этапы жизненного цикла" loading={loading || !ci} style={{ marginTop: 16 }}>
+    <Card
+      title={
+        <Space size={8}>
+          Этапы жизненного цикла
+          {dirty && (
+            <Tag color="orange" style={{ marginInlineEnd: 0 }}>
+              не сохранено
+            </Tag>
+          )}
+        </Space>
+      }
+      loading={loading || !ci}
+      style={{ marginTop: 16 }}
+    >
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : (
@@ -956,22 +1059,59 @@ export default function Settings() {
           { title: 'Настройки' },
         ]}
       />
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
-          <ZabbixCard />
-          <ZabbixMappingCard />
-        </Col>
-        <Col xs={24} lg={12}>
-          <AuthCard />
-          <OrgCard />
-        </Col>
-        <Col xs={24} lg={12}>
-          <AdCard />
-          <InventoryCard />
-          <QrCard />
-          <LifecycleCard />
-        </Col>
-      </Row>
+      {/* P1: 8 карточек в один скролл терялись — сгруппированы по смыслу;
+          antd Tabs не размонтирует посещённые панели — формы не теряются */}
+      <Tabs
+        defaultActiveKey="integrations"
+        items={[
+          {
+            key: 'integrations',
+            label: 'Интеграции',
+            children: (
+              <Row gutter={[16, 16]}>
+                <Col xs={24} lg={12}>
+                  <ZabbixCard />
+                  <ZabbixMappingCard />
+                </Col>
+                <Col xs={24} lg={12}>
+                  <AdCard />
+                </Col>
+              </Row>
+            ),
+          },
+          {
+            key: 'docs',
+            label: 'Документы и номера',
+            children: (
+              <Row gutter={[16, 16]}>
+                <Col xs={24} lg={12}>
+                  <OrgCard />
+                </Col>
+                <Col xs={24} lg={12}>
+                  <InventoryCard />
+                </Col>
+                <Col xs={24} lg={24}>
+                  <QrCard />
+                </Col>
+              </Row>
+            ),
+          },
+          {
+            key: 'system',
+            label: 'Система и справочники',
+            children: (
+              <Row gutter={[16, 16]}>
+                <Col xs={24} lg={12}>
+                  <AuthCard />
+                </Col>
+                <Col xs={24} lg={12}>
+                  <LifecycleCard />
+                </Col>
+              </Row>
+            ),
+          },
+        ]}
+      />
     </>
   );
 }

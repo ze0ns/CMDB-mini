@@ -1045,13 +1045,30 @@ goto('/admin/types');
 await waitFor(() => text().includes('Создать тип КЕ'), 'admin types');
 console.log('OK: типы КЕ и атрибуты — конструктор отрисован');
 
-// 13. настройки интеграций/аутентификации (ТЗ 7.3)
+// 13. настройки интеграций/аутентификации (ТЗ 7.3) — P1: разложены по вкладкам
+const antTab = (name) => {
+  const t = [...doc.querySelectorAll('.ant-tabs-tab')].find((x) => (x.textContent || '').includes(name));
+  if (!t) return false;
+  const btn = t.querySelector('.ant-tabs-tab-btn') || t; // antd слушает клик на tab-btn
+  btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  return true;
+};
 goto('/admin/settings');
 await waitFor(
-  () => text().includes('Zabbix') && text().includes('Аутентификация') && text().includes('Active Directory'),
-  'admin settings',
+  () => text().includes('Zabbix') && text().includes('Active Directory'),
+  'admin settings: вкладка «Интеграции»',
 );
-console.log('OK: настройки — Zabbix / AD / Аутентификация отрисованы');
+if (!antTab('Документы')) throw new Error('нет вкладки настроек «Документы и номера»');
+await waitFor(
+  () => text().includes('Организация (для актов)') && text().includes('Инвентарные номера'),
+  'admin settings: вкладка «Документы»',
+);
+if (!antTab('Система')) throw new Error('нет вкладки настроек «Система и справочники»');
+await waitFor(
+  () => text().includes('Аутентификация') && text().includes('Этапы жизненного цикла'),
+  'admin settings: вкладка «Система»',
+);
+console.log('OK: настройки — все вкладки отрисованы (Интеграции / Документы / Система)');
 
 // 14. синхронизация, импорт CSV, уведомления
 goto('/admin/sync');
@@ -1277,17 +1294,20 @@ console.log('OK: R4-5 — статусы синхронизации подпис
         `13h: чекбокс ${k + 1} не отмечен`,
       );
     }
+    // P1: видимая полоса «КЕ выбрано: N» вместо кнопки в тулбаре
+    await waitFor(() => doc.body.textContent.includes('КЕ выбрано: 2'), '13h: полоса выбора не появилась');
     const bulkBtn = await waitFor(
       () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Переместить на сотрудника')),
       '13h: кнопка группового перемещения не появилась',
     );
-    if (!bulkBtn.textContent.includes('(2)'))
-      throw new Error(`13h: в кнопке не 2 выбраные: «${bulkBtn.textContent.trim()}»`);
     bulkBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await waitFor(() => doc.body.textContent.includes('Групповое перемещение'), '13h: модалка не открылась');
     const modal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
       (m.textContent || '').includes('Групповое перемещение'),
     );
+    // P1: предпросмотр выбора — названия КЕ видны до отправки
+    if (!modal.textContent.includes('SMOKE-BULK-A'))
+      throw new Error('13h: в модалке нет предпросмотра выбранных КЕ');
     const empItem = [...modal.querySelectorAll('.ant-form-item')].find((fi) =>
       (fi.textContent || '').includes('Сотрудник'),
     );
@@ -1491,6 +1511,7 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     // карточка настроек: шаблон
     goto('/admin/settings');
     await waitFor(() => doc.title.includes('Настройки'), '13k: настройки');
+    antTab('Документы'); // карточка — на вкладке «Документы и номера»
     // ждём загрузки тела карточки (пока loading — виден только заголовок)
     const card = await waitFor(
       () => {
@@ -1561,6 +1582,7 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   try {
     goto('/admin/settings');
     await waitFor(() => doc.title.includes('Настройки'), '13l: настройки');
+    antTab('Документы');
     const card = await waitFor(() => {
       const c = [...doc.querySelectorAll('.ant-card')].find((x) =>
         (x.textContent || '').includes('QR-коды'),
@@ -1620,6 +1642,7 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   try {
     goto('/admin/settings');
     await waitFor(() => doc.title.includes('Настройки'), '13m: настройки');
+    antTab('Система'); // карточка — на вкладке «Система и справочники»
     const card = await waitFor(() => {
       const c = [...doc.querySelectorAll('.ant-card')].find((x) =>
         (x.textContent || '').includes('Этапы жизненного цикла'),
