@@ -710,9 +710,26 @@ export default function CICard() {
         </Space>
       </Card>
 
+      {/* P2: быстрая навигация по секциям длинной карточки (browser-jump по id) */}
+      <Space wrap size={8} style={{ marginTop: -8 }}>
+        {[
+          ['#ci-main', 'Основное'],
+          ['#ci-attrs', 'Атрибуты'],
+          ['#ci-rels', 'Зависимости'],
+          ['#ci-sw', 'ПО'],
+          ['#ci-alarms', 'Аварии'],
+          ['#ci-history', 'История'],
+          ['#ci-moves', 'Перемещения'],
+        ].map(([href, label]) => (
+          <Typography.Link key={href} href={href} style={{ fontSize: 13 }}>
+            {label}
+          </Typography.Link>
+        ))}
+      </Space>
+
       <Row gutter={[16, 16]}>
         <Col xs={24} md={12}>
-          <Card title="Основная информация">
+          <Card id="ci-main" title="Основная информация" style={{ scrollMarginTop: 8 }}>
             <Descriptions column={1} size="small">
               <Descriptions.Item label="ID">{ci.id}</Descriptions.Item>
               <Descriptions.Item label="Описание">{ci.description || '—'}</Descriptions.Item>
@@ -743,7 +760,7 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card title="Атрибуты">
+          <Card id="ci-attrs" title="Атрибуты" style={{ scrollMarginTop: 8 }}>
             <Descriptions column={1} size="small">
               {defs.map((d) => (
                 <Descriptions.Item key={d.key} label={d.label}>
@@ -763,7 +780,7 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card
+          <Card id="ci-rels" style={{ scrollMarginTop: 8 }}
             title={`Зависимости (${ci.relationships.length})`}
             extra={
               canWrite && (
@@ -789,7 +806,7 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card
+          <Card id="ci-sw" style={{ scrollMarginTop: 8 }}
             title={`Программное обеспечение (${ci.software.length})`}
             extra={
               canWrite && (
@@ -815,7 +832,7 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card title={`Аварии Zabbix (${ci.alarms.length})`}>
+          <Card id="ci-alarms" style={{ scrollMarginTop: 8 }} title={`Аварии Zabbix (${ci.alarms.length})`}>
             <DataTable
               size="small"
               rowKey="id"
@@ -828,27 +845,27 @@ export default function CICard() {
         </Col>
 
         <Col xs={24} md={12}>
-          <Card title={`История изменений (${ci.history.length})`}>
+          <Card id="ci-history" style={{ scrollMarginTop: 8 }} title={`История изменений (${ci.history.length})`}>
             <DataTable
               size="small"
               rowKey="id"
               columns={historyColumns}
               dataSource={ci.history}
               pagination={{ pageSize: 10 }}
-              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Нет записей" />}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="История изменений пока пуста" />}
             />
           </Card>
         </Col>
 
         <Col xs={24}>
-          <Card title={`Перемещения (${(ci.movements || []).length})`}>
+          <Card id="ci-moves" style={{ scrollMarginTop: 8 }} title={`Перемещения (${(ci.movements || []).length})`}>
             <DataTable
               size="small"
               rowKey="id"
               columns={movementColumns}
               dataSource={ci.movements || []}
               pagination={{ pageSize: 10 }}
-              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Перемещений нет" />}
+              emptyText={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Перемещений пока не было" />}
             />
           </Card>
         </Col>

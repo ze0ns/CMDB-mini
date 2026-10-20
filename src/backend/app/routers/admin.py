@@ -6,7 +6,7 @@ import io
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
 from app.audit import log_action
@@ -428,6 +428,35 @@ def get_inventory_settings(db: DbSession):
     return inventory.get_settings(db)
 
 
+class InventoryPreviewOut(BaseModel):
+    ok: bool
+    example: str | None = None
+    error: str | None = None
+
+
+@router.get(
+    "/integrations/inventory/preview",
+    response_model=InventoryPreviewOut,
+    summary="Пример номера по шаблону (P2: live-preview без сохранения)",
+)
+def preview_inventory(
+    db: DbSession,
+    template: str = Query(..., min_length=1, max_length=128),
+):
+    """Рендерит пример по тому же коду, что и выдача номеров: плейсхолдеры,
+    счётчик (last_seq+1) и тип-пример «server»."""
+    t = template.strip()
+    if not inventory.is_valid_template(t):
+        return InventoryPreviewOut(
+            ok=False, error="Шаблон обязан содержать плейсхолдер {seq}"
+        )
+    settings = inventory.get_settings(db)
+    example = inventory.render_number(
+        t, int(settings["last_seq"]) + 1, "server", datetime.now(timezone.utc)
+    )
+    return InventoryPreviewOut(ok=True, example=example)
+
+
 @router.put(
     "/integrations/inventory",
     dependencies=[require_role(Role.ADMIN)],
@@ -609,6 +638,17 @@ class LifecycleSettings(BaseModel):
 )
 def get_lifecycle_settings(db: DbSession):
     return lifecycle.get_settings(db)
+
+
+@router.get(
+    "/integrations/lifecycle/defaults",
+    summary="Этапы по умолчанию (P2: сброс настройки без ручного ввода)",
+)
+def get_lifecycle_defaults():
+    return {
+        "ci": [{**d, "order": i, "enabled": True} for i, d in enumerate(lifecycle.DEFAULTS["ci"])],
+        "it": [{**d, "order": i, "enabled": True} for i, d in enumerate(lifecycle.DEFAULTS["it"])],
+    }
 
 
 @router.put(

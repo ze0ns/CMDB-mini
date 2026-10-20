@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import BulkMoveModal from '../components/BulkMoveModal';
+import ColumnSettings from '../components/ColumnSettings';
 import CIFormModal from '../components/CIFormModal';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
@@ -21,6 +22,16 @@ import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 const GROUP_PAGE = 50; // R2-5: строк на группу при серверной группировке
+
+const COL_META = [
+  { key: 'type', label: 'Тип' },
+  { key: 'inventory_no', label: 'Инвентарный №' },
+  { key: 'location', label: 'Локация' },
+  { key: 'status', label: 'Статус' },
+  { key: 'ip', label: 'IP' },
+  { key: 'os', label: 'ОС' },
+  { key: 'managed_by', label: 'Ответственный' },
+];
 
 export default function CIList() {
   const { message } = AntdApp.useApp(); // R3-4: контекст antd <App> вместо статического импорта
@@ -177,6 +188,23 @@ export default function CIList() {
   // сохраняет выбор при смене фильтров/пагинации (id КЕ валидны всегда)
   // кэш строк по id: после смены фильтра/страницы выбранные КЕ остаются,
   // но в данных их нет — копируем строки в ref, чтобы модалка показала СПИСОК
+  // P2 (U18): скрытые колонки + персист в localStorage
+  const [hiddenCols, setHiddenCols] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cmdb:ci-hidden-cols') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const applyHiddenCols = useCallback((h) => {
+    setHiddenCols(h);
+    try {
+      localStorage.setItem('cmdb:ci-hidden-cols', JSON.stringify(h));
+    } catch {
+      /* приватный режим — не персистим */
+    }
+  }, []);
+
   const selCache = useRef(new Map());
   const selectionConfig = useMemo(
     () => ({
@@ -224,6 +252,7 @@ export default function CIList() {
     },
     {
       title: 'Тип',
+      colKey: 'type',
       dataIndex: 'ci_type_id',
       width: 170,
       sorter: true,
@@ -232,6 +261,7 @@ export default function CIList() {
     },
     {
       title: 'Инвентарный №',
+      colKey: 'inventory_no',
       width: 150,
       // значение живёт в атрибутах (inventory_no — ключ конструктора,
       // inv_no — исторический), отдельного столбца в БД нет
@@ -239,12 +269,14 @@ export default function CIList() {
     },
     {
       title: 'Локация',
+      colKey: 'location',
       width: 140,
       // locations — ключ конструктора в живой базе; location — общий запасной
       render: (_, row) => row.attributes?.locations ?? row.attributes?.location ?? '—',
     },
     {
       title: 'Статус',
+      colKey: 'status',
       dataIndex: 'status',
       width: 160,
       sorter: true,
@@ -256,15 +288,18 @@ export default function CIList() {
     },
     {
       title: 'IP',
+      colKey: 'ip',
       width: 150,
       render: (_, row) => highlight(row.attributes?.ip, q),
     },
     {
       title: 'ОС',
+      colKey: 'os',
       render: (_, row) => highlight(row.attributes?.os, q),
     },
     {
       title: 'Ответственный',
+      colKey: 'managed_by',
       dataIndex: 'managed_by',
       width: 170,
       sorter: true,
@@ -298,6 +333,9 @@ export default function CIList() {
         ]
       : []),
   ];
+
+  // P2 (U18): скрытие колонок — localStorage, переживает перезагрузку и фильтры
+  const visibleColumns = columns.filter((c) => !c.colKey || !hiddenCols.includes(c.colKey));
 
   // P1-4: серверная сортировка — клик по заголовку перезаписывает sort/order в URL
   const onTableChange = (pag, _filters, sorter) => {
@@ -360,6 +398,11 @@ export default function CIList() {
           ))}
         </Select>
         <Button onClick={resetFilters}>Сброс</Button>
+        <ColumnSettings
+          options={COL_META.map((c) => ({ key: c.key, label: c.label }))}
+          hidden={hiddenCols}
+          onChange={applyHiddenCols}
+        />
         <Button
           icon={<DownloadOutlined />}
           loading={exporting}
@@ -446,7 +489,7 @@ export default function CIList() {
       {grouped ? (
         <GroupedTable
           loading={loading}
-          columns={columns
+          columns={visibleColumns
             .filter((c) => c.dataIndex !== 'ci_type_id')
             .map(({ sorter: _s, sortOrder: _o, ...plain }) => plain)}
           rows={rows}
@@ -462,7 +505,7 @@ export default function CIList() {
       ) : (
         <DataTable
           rowKey="id"
-          columns={columns}
+          columns={visibleColumns}
           dataSource={rows}
           loading={loading}
           onChange={onTableChange}

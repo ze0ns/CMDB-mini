@@ -66,3 +66,15 @@ def test_lifecycle_labels_used_in_ci_export(client, auth, create_ci):
     text = r.content.decode("utf-8-sig")
     assert "В пилоте" in text
     assert "WS-LIFECYCLE-1" in text
+
+def test_lifecycle_defaults_endpoint(client, auth):
+    """P2: эталон для кнопки «К значениям по умолчанию» — ключи = enum, порядок = DEFAULTS."""
+    r = client.get("/api/admin/integrations/lifecycle/defaults", headers=auth("engineer"))
+    assert r.status_code == 200
+    body = r.json()
+    assert [d["key"] for d in body["ci"]] == [
+        "purchased", "deployment", "in_service", "repair", "archive",
+    ]
+    assert [d["key"] for d in body["it"]] == ["planned", "in_use", "retired"]
+    assert all(d["enabled"] and d["hex"] for d in body["ci"])
+

@@ -398,6 +398,16 @@ function TopologyInner() {
                 </span>
               ))}
               <span className="legend-sep" />
+              {/* P2: точки узлов — это статусы КЕ; показываем только встречающиеся */}
+              {[...new Map(nodes.map((n) => [n.data.statusLabel, n.data.statusColor])).entries()]
+                .filter(([label]) => label)
+                .map(([label, hex]) => (
+                  <span key={label} className="legend-item" title={`Статус КЕ: ${label}`}>
+                    <span className="legend-dot" style={{ background: hex || '#bfbfbf' }} />
+                    {label}
+                  </span>
+                ))}
+              <span className="legend-sep" />
               {Object.entries(eMeta).map(([code, meta]) => (
                 <span key={code} className="legend-item">
                   <span

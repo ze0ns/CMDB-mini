@@ -3,6 +3,7 @@ from __future__ import annotations
 
 SETTINGS = "/api/admin/integrations/inventory"
 GENERATE = "/api/admin/inventory/generate"
+PREVIEW = "/api/admin/integrations/inventory/preview"
 
 
 def test_inventory_settings_roles_and_validation(client, auth):
@@ -66,3 +67,16 @@ def test_inventory_generate_sequence(client, auth, create_ci):
 
     # инженер генерировать не может
     assert client.post(GENERATE, json={"count": 1}, headers=auth("engineer")).status_code == 403
+
+def test_inventory_preview(client, auth):
+    """P2: live-preview примера номера — тот же рендер, что и у выдачи."""
+    assert client.put(SETTINGS, json={"template": "ПР-{seq:2}-{type}"}, headers=auth("admin")).status_code == 200
+    ok = client.get(PREVIEW, params={"template": "ПР-{seq:2}-{type}"}, headers=auth("viewer")).json()
+    assert ok["ok"] is True
+    assert ok["example"] == "ПР-01-server"  # last_seq=0 → следующий 1; тип-пример
+    bad = client.get(PREVIEW, params={"template": "без счётчика"}, headers=auth("admin")).json()
+    assert bad["ok"] is False and "{seq}" in bad["error"]
+    # preview — read-only: счётчик не двигается
+    assert client.get(SETTINGS, headers=auth("admin")).json()["last_seq"] == 0
+    # пустой/слишком длинный шаблон — 422 от валидации Query
+    assert client.get(PREVIEW, params={"template": "x" * 200}, headers=auth("admin")).status_code == 422

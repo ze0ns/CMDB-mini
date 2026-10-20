@@ -3,6 +3,7 @@ import {
   ArrowUpOutlined,
   DeleteOutlined,
   NumberOutlined,
+  UndoOutlined,
   PlusOutlined,
   SaveOutlined,
 } from '@ant-design/icons';
@@ -11,6 +12,7 @@ import {
   App as AntdApp,
   Button,
   Card,
+  ColorPicker,
   Col,
   Divider,
   Form,
@@ -632,6 +634,21 @@ function InventoryCard() {
   const [genCount, setGenCount] = useState(50);
   const [genType, setGenType] = useState(undefined);
   const [genName, setGenName] = useState('');
+  // P2: live-preview примера номера — сервер рендерит тем же кодом, что и выдача
+  const tpl = Form.useWatch('template', form);
+  const [preview, setPreview] = useState(null);
+  useEffect(() => {
+    if (!tpl) {
+      setPreview(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      api(`/api/admin/integrations/inventory/preview?template=${encodeURIComponent(tpl)}`)
+        .then((r) => setPreview(r))
+        .catch(() => setPreview(null));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [tpl]);
 
   const onFinish = async (values) => {
     setSaving(true);
@@ -713,6 +730,16 @@ function InventoryCard() {
             >
               <Input maxLength={128} placeholder="ИВ-{yyyy}-{seq:5}" />
             </Form.Item>
+            {preview?.ok && (
+              <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
+                Пример: <Typography.Text code>{preview.example}</Typography.Text>
+              </Typography.Paragraph>
+            )}
+            {preview && !preview.ok && (
+              <Typography.Paragraph type="warning" style={{ marginTop: -8 }}>
+                {preview.error}
+              </Typography.Paragraph>
+            )}
             <Button
               type="primary"
               htmlType="submit"
@@ -907,7 +934,15 @@ function LifecycleSection({ title, stages, setStages }) {
           key={st.key}
           style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}
         >
-          <Tag color={st.color || 'default'} style={{ marginInlineEnd: 0 }}>
+          {/* P2: превью реально применимого цвета — hex ведёт ColorPicker */}
+          <Tag
+            color={st.color || 'default'}
+            style={
+              st.hex
+                ? { background: st.hex, borderColor: st.hex, color: '#fff', marginInlineEnd: 0 }
+                : { marginInlineEnd: 0 }
+            }
+          >
             {st.key}
           </Tag>
           <Input
@@ -926,6 +961,15 @@ function LifecycleSection({ title, stages, setStages }) {
             placeholder="цвет Tag"
             aria-label={`Цвет этапа ${st.key}`}
             onChange={(e) => patch(i, { color: e.target.value })}
+          />
+          <ColorPicker
+            size="small"
+            format="hex"
+            disabledAlpha
+            showText
+            value={st.hex || undefined}
+            title={`HEX-цвет этапа ${st.key}`}
+            onChangeComplete={(c) => patch(i, { hex: c.toHexString() })}
           />
           <Switch
             size="small"
@@ -989,6 +1033,16 @@ function LifecycleCard() {
     }
   }, [data, ci]);
 
+  const resetDefaults = async () => {
+    try {
+      const d = await api('/api/admin/integrations/lifecycle/defaults');
+      setCi(d.ci.map((st) => ({ ...st })));
+      setIt(d.it.map((st) => ({ ...st })));
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
   const save = async () => {
     setSaving(true);
     try {
@@ -1037,9 +1091,14 @@ function LifecycleCard() {
             </Typography.Paragraph>
             <LifecycleSection title="КЕ (статусы)" stages={ci} setStages={setCi} />
             <LifecycleSection title="ИТ-Активы (статусы)" stages={it} setStages={setIt} />
-            <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
-              Сохранить этапы
-            </Button>
+            <Space wrap>
+              <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
+                Сохранить этапы
+              </Button>
+              <Button icon={<UndoOutlined />} onClick={resetDefaults}>
+                К значениям по умолчанию
+              </Button>
+            </Space>
           </>
         )
       )}
