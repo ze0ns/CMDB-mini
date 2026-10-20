@@ -452,6 +452,18 @@ export default function CICard() {
   const definedKeys = new Set(defs.map((d) => d.key));
   const extraAttrs = Object.keys(ci.attributes || {}).filter((k) => !definedKeys.has(k));
 
+  // P2-обзор: удаление отдельного атрибута из карточки. Для «лишних» ключей
+  // (остались после правки конструктора, в форме недоступны) — единственный путь.
+  const removeAttr = async (key) => {
+    try {
+      await api(`/api/ci/${ci.id}/attributes/${key}`, { method: 'DELETE' });
+      message.success(`Атрибут «${key}» удалён из КЕ`);
+      load();
+    } catch (e) {
+      message.error(e.message);
+    }
+  };
+
   // Данные для QR: набор полей берётся из настройки `qr` (карточка «QR-коды»
   // в админ-настройках). Стандартные ключи — из полей КЕ; прочие — атрибуты
   // (подпись из конструктора типа, иначе CI_QR_ATTR_LABELS, иначе сам ключ).
@@ -764,12 +776,46 @@ export default function CICard() {
             <Descriptions column={1} size="small">
               {defs.map((d) => (
                 <Descriptions.Item key={d.key} label={d.label}>
-                  {fmtAttr(ci.attributes?.[d.key])}
+                  <Space size={4}>
+                    {fmtAttr(ci.attributes?.[d.key])}
+                    {canWrite && Object.hasOwn(attrs, d.key) && (
+                      <Popconfirm
+                        title={`Удалить атрибут «${d.label}» из КЕ?`}
+                        okText="Удалить"
+                        onConfirm={() => removeAttr(d.key)}
+                      >
+                        <Button
+                          size="small"
+                          type="text"
+                          danger
+                          icon={<DeleteOutlined />}
+                          aria-label={`Удалить атрибут ${d.key}`}
+                        />
+                      </Popconfirm>
+                    )}
+                  </Space>
                 </Descriptions.Item>
               ))}
               {extraAttrs.map((k) => (
                 <Descriptions.Item key={k} label={k}>
-                  {fmtAttr(ci.attributes[k])}
+                  <Space size={4}>
+                    {fmtAttr(ci.attributes[k])}
+                    {canWrite && (
+                      <Popconfirm
+                        title={`Удалить лишний ключ «${k}»? Он недоступен в форме редактирования.`}
+                        okText="Удалить"
+                        onConfirm={() => removeAttr(k)}
+                      >
+                        <Button
+                          size="small"
+                          type="text"
+                          danger
+                          icon={<DeleteOutlined />}
+                          aria-label={`Удалить атрибут ${k}`}
+                        />
+                      </Popconfirm>
+                    )}
+                  </Space>
                 </Descriptions.Item>
               ))}
               {defs.length === 0 && extraAttrs.length === 0 && (

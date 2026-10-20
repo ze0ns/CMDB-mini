@@ -1699,6 +1699,56 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 13n. P2: удаление атрибута из карточки КЕ (кнопка → Popconfirm → DELETE).
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const ts = String(Date.now()).slice(-7);
+  const ser = `SMOKE-SER-${ts}`;
+  const made = await nodeFetch(BASE + '/api/ci', {
+    method: 'POST',
+    headers: H,
+    body: JSON.stringify({
+      name: `SMOKE-ATTRDEL-${ts}`,
+      ci_type_id: wsType.id,
+      status: 'in_service',
+      attributes: { serial: ser },
+    }),
+  });
+  if (made.status !== 201) throw new Error(`13n: создание КЕ — ${made.status}`);
+  const ciId = (await made.json()).id;
+  try {
+    goto(`/ci/${ciId}`);
+    const btn = await waitFor(
+      () => doc.querySelector('[aria-label="Удалить атрибут serial"]'),
+      '13n: кнопка удаления атрибута не появилась',
+    );
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const ok = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-popconfirm button')].find((b) =>
+          b.className.includes('ant-btn-primary'),
+        ),
+      '13n: Popconfirm не открылся',
+    );
+    ok.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // сериальник остаётся в тексте «Истории изменений» (аудит со старым
+    // значением) — проверяем сам факт: кнопка-удаление исчезла (ключа нет)
+    await waitFor(
+      () => !doc.querySelector('[aria-label="Удалить атрибут serial"]'),
+      '13n: атрибут не исчез из блока «Атрибуты»',
+    );
+    const detail = await (await nodeFetch(BASE + `/api/ci/${ciId}`, { headers: H })).json();
+    if ('serial' in (detail.attributes || {}))
+      throw new Error('13n: атрибут остался в БД');
+    console.log('OK: 13n — удаление атрибута из карточки КЕ (Popconfirm → DELETE → обновление)');
+  } finally {
+    await nodeFetch(BASE + `/api/ci/${ciId}`, { method: 'DELETE', headers: H });
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

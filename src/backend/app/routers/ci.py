@@ -821,6 +821,44 @@ def update_ci(ci_id: int, payload: CIUpdate, db: DbSession, user: CurrentUser):
     return ci
 
 
+_ATTR_KEY_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+
+
+@router.delete(
+    "/{ci_id}/attributes/{key}",
+    status_code=204,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Удалить атрибут из КЕ",
+)
+def delete_ci_attribute(ci_id: int, key: str, db: DbSession, user: CurrentUser):
+    """Убирает отдельный ключ из attributes карточки. Лишние ключи (остались
+    после правки конструктора, не видны в форме) — единственный способ удаления;
+    обязательные для типа атрибуты защищены."""
+    from app.models import AttributeDef
+
+    if not _ATTR_KEY_RE.fullmatch(key):
+        raise HTTPException(422, "Недопустимое имя атрибута")
+    ci = _get_ci(db, ci_id)
+    attrs = ci.attributes or {}
+    if key not in attrs:
+        raise HTTPException(404, f"Атрибут «{key}» отсутствует в КЕ")
+    d = db.scalar(
+        select(AttributeDef).where(
+            AttributeDef.ci_type_id == ci.ci_type_id, AttributeDef.key == key
+        )
+    )
+    if d is not None and d.required:
+        raise HTTPException(
+            422,
+            f"Атрибут «{key}» обязателен для типа — снимите обязательность "
+            "в конструкторе типов",
+        )
+    ci.attributes = {k: v for k, v in attrs.items() if k != key}
+    log_model_changes(db, ci, action=AuditAction.UPDATE, username=user.username)
+    db.flush()
+    db.commit()
+
+
 @router.delete(
     "/{ci_id}",
     status_code=204,

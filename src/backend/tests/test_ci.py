@@ -351,3 +351,50 @@ def test_card_zabbix_web_url(client, auth, create_ci, db):
     db.commit()
     body = client.get(f"/api/ci/{ci['id']}", headers=auth()).json()
     assert body["zabbix_web_url"] is None
+
+
+# ---------------------------------------------------------------------------
+# Удаление атрибута из КЕ (кнопка в карточке)
+# ---------------------------------------------------------------------------
+
+def test_delete_ci_attribute_flow(client, auth, create_ci):
+    ci = create_ci("ATTRDEL-1", type_code="workstation",
+                   attributes={"os": "Debian", "ip": "10.0.0.1"})
+    url = f"/api/ci/{ci['id']}/attributes/os"
+
+    # только viewer — запрещено
+    assert client.delete(url, headers=auth("viewer")).status_code == 403
+
+    assert client.delete(url, headers=auth("engineer")).status_code == 204
+    detail = client.get(f"/api/ci/{ci['id']}", headers=auth("viewer")).json()
+    assert "os" not in detail["attributes"]
+    assert detail["attributes"]["ip"] == "10.0.0.1"  # остальные целы
+
+    # повторное удаление — атрибута уже нет
+    assert client.delete(url, headers=auth("engineer")).status_code == 404
+
+
+def test_delete_ci_attribute_validation(client, auth, create_ci):
+    ci = create_ci("ATTRDEL-2", type_code="workstation", attributes={"os": "AIX"})
+    # некорректное имя ключа (URL-код пробела) — 422
+    bad = client.delete(f"/api/ci/{ci['id']}/attributes/bad%20key", headers=auth("admin"))
+    assert bad.status_code == 422
+    # несуществующая КЕ — 404
+    assert client.delete("/api/ci/999999/attributes/os", headers=auth("admin")).status_code == 404
+
+    # обязательный атрибут типа защищён от удаления из КЕ
+    ws = next(t for t in client.get("/api/ci/types", headers=auth("admin")).json()
+              if t["code"] == "workstation")
+    d = client.post(f"/api/ci/types/{ws['id']}/attributes",
+                    json={"key": "req_attr", "label": "Обязательный", "required": True},
+                    headers=auth("admin"))
+    assert d.status_code == 201
+    ci2 = create_ci("ATTRDEL-3", type_code="workstation", attributes={"req_attr": "x"})
+    assert client.delete(f"/api/ci/{ci2['id']}/attributes/req_attr",
+                         headers=auth("engineer")).status_code == 422
+
+    # сняли обязательность в конструкторе — удаление разрешено
+    assert client.patch(f"/api/ci/attributes/{d.json()['id']}",
+                        json={"required": False}, headers=auth("admin")).status_code == 200
+    assert client.delete(f"/api/ci/{ci2['id']}/attributes/req_attr",
+                         headers=auth("engineer")).status_code == 204
