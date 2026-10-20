@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app import inventory
+from app import lifecycle
 from app import qr as qr_sync
 from app.integrations import ad as ad_sync
 from app.integrations import org as org_sync
@@ -580,6 +581,56 @@ def put_qr_settings(payload: QrSettings, db: DbSession, user: CurrentUser):
     )
     db.commit()
     return QrSettings(fields=fields)
+
+
+# ---------------------------------------------------------------------------
+# Жизненные циклы: редактируемые этапы КЕ и ИТ-актива (настройка `lifecycle`)
+# ---------------------------------------------------------------------------
+class LifecycleStage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    label: str = ""
+    color: str = ""
+    hex: str = ""
+    enabled: bool = True
+
+
+class LifecycleSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ci: list[LifecycleStage]
+    it: list[LifecycleStage]
+
+
+@router.get(
+    "/integrations/lifecycle",
+    summary="Этапы жизненного цикла: подписи, цвета, порядок, вкл/выкл",
+)
+def get_lifecycle_settings(db: DbSession):
+    return lifecycle.get_settings(db)
+
+
+@router.put(
+    "/integrations/lifecycle",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить этапы жизненного цикла",
+)
+def put_lifecycle_settings(payload: LifecycleSettings, db: DbSession, user: CurrentUser):
+    try:
+        ci = lifecycle.clean_stages([s.model_dump() for s in payload.ci], "ci")
+        it = lifecycle.clean_stages([s.model_dump() for s in payload.it], "it")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    lifecycle.save_settings(db, ci, it)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="lifecycle_stages",
+        new_value=", ".join(s["label"] for s in ci),
+    )
+    db.commit()
+    return lifecycle.get_settings(db)
 
 
 # ---------------------------------------------------------------------------

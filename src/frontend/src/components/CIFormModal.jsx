@@ -203,8 +203,11 @@ export default function CIFormModal({ open, ci, types, onClose, onSaved, duplica
         <Form.Item name="status" label="Статус жизненного цикла">
           <Select>
             {Object.entries(STATUS_META).map(([value, meta]) => (
-              <Select.Option key={value} value={value}>
+              // скрытый настройкой этап не предлагается (текущее значение КЕ
+              // остаётся видимым, чтобы редактирование его не теряло)
+              <Select.Option key={value} value={value} disabled={meta.hidden === true}>
                 {meta.label}
+                {meta.hidden === true ? ' (скрыт)' : ''}
               </Select.Option>
             ))}
           </Select>

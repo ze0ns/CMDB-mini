@@ -1,4 +1,11 @@
-import { DeleteOutlined, NumberOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  DeleteOutlined,
+  NumberOutlined,
+  PlusOutlined,
+  SaveOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
   App as AntdApp,
@@ -14,9 +21,10 @@ import {
   Select,
   Space,
   Switch,
+  Tag,
   Typography,
 } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import DataTable from '../../components/DataTable';
@@ -25,6 +33,7 @@ import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useAsyncList from '../../hooks/useAsyncList';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
+import { bootstrapLifecycle } from '../../lifecycle';
 import { CI_QR_FIELD_OPTIONS } from '../../qrFields';
 
 // ---------------------------------------------------------------------------
@@ -795,6 +804,146 @@ function QrCard() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Жизненные циклы: редактируемые подписи/цвета/порядок этапов (настройка
+// `lifecycle`). Коды этапов (= значения enum) неизменяемы — правится витрина.
+// ---------------------------------------------------------------------------
+function LifecycleSection({ title, stages, setStages }) {
+  const patch = (i, part) =>
+    setStages((list) => list.map((s, k) => (k === i ? { ...s, ...part } : s)));
+  const move = (i, dir) =>
+    setStages((list) => {
+      const j = i + dir;
+      if (j < 0 || j >= list.length) return list;
+      const next = [...list];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <Typography.Text strong>{title}</Typography.Text>
+      {stages.map((st, i) => (
+        <div
+          key={st.key}
+          style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}
+        >
+          <Tag color={st.color || 'default'} style={{ marginInlineEnd: 0 }}>
+            {st.key}
+          </Tag>
+          <Input
+            size="small"
+            style={{ width: 220 }}
+            value={st.label}
+            maxLength={64}
+            aria-label={`Название этапа ${st.key}`}
+            onChange={(e) => patch(i, { label: e.target.value })}
+          />
+          <Input
+            size="small"
+            style={{ width: 130 }}
+            value={st.color}
+            maxLength={32}
+            placeholder="цвет Tag"
+            aria-label={`Цвет этапа ${st.key}`}
+            onChange={(e) => patch(i, { color: e.target.value })}
+          />
+          <Switch
+            size="small"
+            checked={st.enabled !== false}
+            aria-label={`Виден в формах: ${st.key}`}
+            onChange={(v) => patch(i, { enabled: v })}
+          />
+          <Button
+            size="small"
+            type="text"
+            icon={<ArrowUpOutlined />}
+            disabled={i === 0}
+            aria-label={`Поднять этап ${st.key}`}
+            onClick={() => move(i, -1)}
+          />
+          <Button
+            size="small"
+            type="text"
+            icon={<ArrowDownOutlined />}
+            disabled={i === stages.length - 1}
+            aria-label={`Опустить этап ${st.key}`}
+            onClick={() => move(i, 1)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LifecycleCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
+  const [saving, setSaving] = useState(false);
+  const [ci, setCi] = useState(null);
+  const [it, setIt] = useState(null);
+  // save() читает свежие списки через ref: под jsdom зафиксирован кейс,
+  // когда замыкание обработчика отстаёт от последнего коммита (в браузере
+  // безвредно, но надёжнее опираться на ref)
+  const ciRef = useRef(null);
+  const itRef = useRef(null);
+  ciRef.current = ci;
+  itRef.current = it;
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => api('/api/admin/integrations/lifecycle', { signal }),
+    [],
+    { initial: null },
+  );
+
+  useEffect(() => {
+    if (data && !ci) {
+      setCi(data.ci.map((st) => ({ ...st })));
+      setIt(data.it.map((st) => ({ ...st })));
+    }
+  }, [data, ci]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      // order не отправляем: порядок = позиция в списке (бэк нормализует)
+      const trim = (list) =>
+        list.map(({ key, label, color, hex, enabled }) => ({ key, label, color, hex, enabled }));
+      await api('/api/admin/integrations/lifecycle', {
+        method: 'PUT',
+        body: { ci: trim(ciRef.current), it: trim(itRef.current) },
+      });
+      message.success('Этапы жизненного цикла сохранены');
+      await bootstrapLifecycle(true); // витрина применится сразу, без F5
+      reload();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card title="Этапы жизненного цикла" loading={loading || !ci} style={{ marginTop: 16 }}>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : (
+        ci && (
+          <>
+            <Typography.Paragraph type="secondary">
+              Настройка не меняет коды этапов (они в данных) — правятся
+              подпись, цвет и порядок. Скрытый этап не предлагается в формах,
+              но старые записи с ним находятся фильтрами.
+            </Typography.Paragraph>
+            <LifecycleSection title="КЕ (статусы)" stages={ci} setStages={setCi} />
+            <LifecycleSection title="ИТ-Активы (статусы)" stages={it} setStages={setIt} />
+            <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
+              Сохранить этапы
+            </Button>
+          </>
+        )
+      )}
+    </Card>
+  );
+}
+
 export default function Settings() {
   useDocumentTitle('Настройки');
   return (
@@ -820,6 +969,7 @@ export default function Settings() {
           <AdCard />
           <InventoryCard />
           <QrCard />
+          <LifecycleCard />
         </Col>
       </Row>
     </>

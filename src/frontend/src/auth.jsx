@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import { api, clearToken, getToken, setToken } from './api';
+import { bootstrapLifecycle, useLifecycle } from './lifecycle';
 import useAsyncList from './hooks/useAsyncList';
 
 const AuthContext = createContext(null);
@@ -39,6 +40,12 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('cmdb:unauthorized', onUnauthorized);
   }, []);
   const user = manualUser !== undefined ? manualUser : restored;
+  // витрина этапов жизненного цикла (настройка `lifecycle`): грузим при
+  // сессии, перерисовываем всё дерево после применения
+  useLifecycle();
+  useEffect(() => {
+    if (user) bootstrapLifecycle();
+  }, [user]);
   // как и раньше: без токена восстановление не «грузит» (нет мигания Spin)
   const loading = restoring && Boolean(getToken());
 

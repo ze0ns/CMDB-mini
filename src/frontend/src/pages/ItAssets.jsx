@@ -25,6 +25,7 @@ import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import GroupedTable from '../components/GroupedTable';
 import IdentityQr from '../components/IdentityQr';
+import { visibleStatuses } from '../lifecycle';
 import PageHeader from '../components/PageHeader';
 import SearchSelect from '../components/SearchSelect';
 import useAsyncList from '../hooks/useAsyncList';
@@ -41,12 +42,10 @@ import { highlight } from '../utils/highlight';
 // ИТ-Активы (ITAM): контейнер, в состав которого входят несколько КЕ и ПО.
 
 const CATEGORY_LABELS = ASSET_CATEGORY_LABELS;
-const STATUS_LABELS = Object.fromEntries(
-  Object.entries(ASSET_STATUS_META).map(([code, meta]) => [code, meta.label]),
-);
-const STATUS_COLORS = Object.fromEntries(
-  Object.entries(ASSET_STATUS_META).map(([code, meta]) => [code, meta.color]),
-);
+// Подписи/цвета этапов читаем из ASSET_STATUS_META в момент рендера:
+// витрина `lifecycle` мутит карту асинхронно, снапшот на ините устарел бы
+const statusLabel = (code) => ASSET_STATUS_META[code]?.label ?? code;
+const statusColor = (code) => ASSET_STATUS_META[code]?.color ?? 'default';
 
 // ---------------------------------------------------------------------------
 // Модалка создания/редактирования
@@ -129,12 +128,7 @@ function AssetModal({ open, asset, onClose, onSaved }) {
           <Input maxLength={256} />
         </Form.Item>
         <Form.Item name="status" label="Статус">
-          <Select
-            options={Object.entries(STATUS_LABELS).map(([value, label]) => ({
-              value,
-              label,
-            }))}
-          />
+          <Select options={visibleStatuses('it')} />
         </Form.Item>
         <Space size="middle" style={{ display: 'flex' }}>
           <Form.Item name="purchase_date" label="Дата покупки" style={{ flex: 1 }}>
@@ -599,7 +593,7 @@ export default function ItAssets() {
       width: 140,
       sorter: true,
       sortOrder: sortOrderFor('status'),
-      render: (s) => <Tag color={STATUS_COLORS[s]}>{STATUS_LABELS[s] || s}</Tag>,
+      render: (st) => <Tag color={statusColor(st)}>{statusLabel(st)}</Tag>,
     },
     {
       title: 'Стоимость, ₽',
@@ -688,7 +682,7 @@ export default function ItAssets() {
           style={{ width: 180 }}
           value={status}
           onChange={(v) => setQuery({ status: v, page: 1 })}
-          options={Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+          options={Object.entries(ASSET_STATUS_META).map(([value, m]) => ({ value, label: m.label }))}
         />
         <Select
           allowClear

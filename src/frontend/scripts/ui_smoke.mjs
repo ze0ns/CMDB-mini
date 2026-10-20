@@ -742,10 +742,18 @@ await waitFor(() => doc.querySelector('.ci-node-dim'), 'topology dim nodes');
 if (!doc.querySelector('.ci-node-matched'))
   throw new Error('совпавший узел не подсвечен (ci-node-matched)');
 if (!text().includes('найдено:')) throw new Error('счётчик «найдено:» не отрисован');
-// очистка поиска узла: навигация на URL без q (q-sync в Topology сбросит
-// qInput → qNorm='' → dims исчезнут). Детерминированный путь.
+// очистка поиска узла: даём debounce улечься (qDeb-эффект мог бы вернуть
+// ?q= после навигации), затем чистим поле как пользователь и уходим на URL
+// без q — dims исчезнут детерминированно.
+await sleep(400);
 goto('/topology?status=in_service');
+// гонка debounced-поиска: goto может прийти раньше, чем отработает таймер,
+// и q-restorer вернёт ?q= в URL. Чистим поле как пользователь — путь тот же,
+// что в бою, и он детерминирован (setInput пере-заряжает debounce на '').
+const topoQ = doc.querySelector('input[placeholder="Поиск узла…"]');
+if (topoQ && (topoQ.value || doc.querySelector('.ci-node-dim'))) setInput(topoQ, '');
 await waitFor(() => !doc.querySelector('.ci-node-dim'), 'topology dim cleared');
+await waitFor(() => !new URLSearchParams(window.location.search).has('q'), 'topology q cleared in URL');
 console.log('OK: топология — фильтр по статусу, поиск с подсветкой, легенда связей, полный экран');
 
 // 9. «Лицензии и ПО» (ТЗ 4.5/6.5: утилизация, экспирация, CRUD)
@@ -1592,6 +1600,78 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       method: 'PUT',
       headers: H,
       body: JSON.stringify({ fields: before.fields }),
+    });
+  }
+}
+
+// 13m. Жизненные циклы: карточка в настройках — переименование этапа
+// (UI-путь Input -> PUT -> витрина в фильтре реестра) и скрытие этапа
+// (вкл/выкл проверяется отдельным PUT: click по antd Switch в jsdom
+// нестабилен, API-семантика закрыта pytest-ом). finally — возврат набора.
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const before = await (
+    await nodeFetch(BASE + '/api/admin/integrations/lifecycle', { headers: H })
+  ).json();
+  const trim = (list) =>
+    list.map(({ key, label, color, hex, enabled }) => ({ key, label, color, hex, enabled }));
+  const newName = `ПИЛОТ-${String(Date.now()).slice(-6)}`;
+  try {
+    goto('/admin/settings');
+    await waitFor(() => doc.title.includes('Настройки'), '13m: настройки');
+    const card = await waitFor(() => {
+      const c = [...doc.querySelectorAll('.ant-card')].find((x) =>
+        (x.textContent || '').includes('Этапы жизненного цикла'),
+      );
+      return c && (c.textContent || '').includes('КЕ (статусы)') ? c : null;
+    }, '13m: карточка этапов не загрузилась');
+    const labelInput = card.querySelector('[aria-label="Название этапа deployment"]');
+    if (!labelInput) throw new Error('13m: нет строки этапа deployment');
+    setInput(labelInput, newName);
+    // скрыть archive переключателем в карточке (тот путь, что у пользователя)
+    const sw = card.querySelector('[aria-label="Виден в формах: archive"]');
+    if (!sw) throw new Error('13m: нет переключателя archive');
+    sw.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () =>
+        card.querySelector('[aria-label="Виден в формах: archive"]')?.getAttribute('aria-checked') ===
+        'false',
+      '13m: переключатель archive не переключился',
+    );
+    [...card.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Сохранить этапы'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Этапы жизненного цикла сохранены'),
+      '13m: сохранение этапов не прошло',
+    );
+    const after = await (
+      await nodeFetch(BASE + '/api/admin/integrations/lifecycle', { headers: H })
+    ).json();
+    if (after.ci.find((st) => st.key === 'deployment')?.label !== newName)
+      throw new Error('13m: подпись этапа не сохранилась');
+    goto('/ci');
+    await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего:'), '13m: реестр');
+    const statusSel = [...doc.querySelectorAll('.ant-select')].find((el) =>
+      (el.textContent || '').includes('Статус'),
+    );
+    statusSel
+      .querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].some((o) =>
+          o.textContent.includes(newName),
+        ),
+      '13m: новый этап не виден в фильтре реестра',
+    );
+    console.log('OK: 13m — этапы жизненного цикла редактируются из настроек');
+  } finally {
+    await nodeFetch(BASE + '/api/admin/integrations/lifecycle', {
+      method: 'PUT',
+      headers: H,
+      body: JSON.stringify({ ci: trim(before.ci), it: trim(before.it) }),
     });
   }
 }

@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app import export as csvx
+from app import lifecycle
 from app.audit import log_action, log_model_changes
 from app.db import SessionLocal
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
@@ -480,12 +481,14 @@ def export_cis(
             if type:
                 stmt = stmt.where(CIType.code == type)
             stmt = stmt.order_by(*order_clauses).offset((page - 1) * page_size).limit(page_size)
+            # подписи этапов — из настройки `lifecycle` (дефолт = export.py)
+            status_labels = lifecycle.labels(s, "ci")
             return [
                 [
                     r.id,
                     r.name,
                     r.type_name,
-                    csvx.CI_STATUS_LABELS.get(
+                    status_labels.get(
                         r.status.value if hasattr(r.status, "value") else str(r.status),
                         str(r.status),
                     ),
