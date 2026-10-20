@@ -101,10 +101,51 @@ workflow-коммит `2243338` прошёл — текущий PAT уже со 
 
 ---
 
+## Session Handoff — 2026‑10‑20: Пакет — UI-usability P2 (все 5 пунктов) — ВЫПОЛНЕНО (`3c33750`)
+
+Реализован весь P2 обзора (коммит `3c33750`; P1-пакет к этому моменту уже запушен — origin на `8216e16`):
+
+1. **Live-preview инвентарных номеров**: новый GET
+   `/api/admin/integrations/inventory/preview?template=…` — рендерит пример тем
+   же `inventory.render_number` (seq = last_seq+1, тип-пример «server»), без {seq}
+   → `{ok:false, error}`; счётчик не двигается (тест). InventoryCard: Form.useWatch
+   + debounce 350 мс → «Пример: ИВ-…».
+2. **Этапы ЖЦ — ColorPicker + сброс**: в LifecycleSection рядом с «цвет Tag» —
+   antd ColorPicker (`format=hex, disabledAlpha, showText`), пишет `st.hex`
+   (onChangeComplete); Tag-превью красится по hex. Кнопка «К значениям по
+   умолчанию» ← новый GET `/integrations/lifecycle/defaults` (копия DEFAULTS с
+   order/enabled; копия обязательна — иначе mutate модуля). Сброс = только правка
+   формы, dirty-тег подсказывает сохранить.
+3. **Якоря CICard**: Space из Typography.Link (`#ci-main/attrs/rels/sw/alarms/
+   history/moves`) после тулбара; у карточек `id` + `scrollMarginTop:8`. Без
+   antd Anchor — в 5.29 он vertical-only; ссылки ловятся клавиатурой и не
+   конфликтуют с R4-2 (не кнопки).
+4. **Топология — легенда статусов**: блок `.graph-legend` дополнен чипами точек
+   статуса (в data узлов есть только statusLabel/statusColor — дедуп по метке).
+5. **Настройка колонок (бывш. U18)**: новый компонент `ColumnSettings`
+   (Popover+Checkbox.Group, контролируемый). В CIList 7 опциональных колонок
+   помечены `colKey`; `hiddenCols` → localStorage `cmdb:ci-hidden-cols`;
+   `visibleColumns`Feed в GroupedTable/DataTable. «Имя»/«Действия» — всегда.
+
+**Хarness-уроки (jsdom/smoke/antd)**: antd ColorPicker — в /admin/settings
+безопасен (R4-2 сканирует 7 других экранов); шаг 13m не трогает новые контролы —
+совместимость сохранена. В CIList `columns` пересоздаётся каждый рендер —
+useMemo от него бесполезен (линт warn), обычный filter честнее.
+
+**Чужой WIP (важно!)**: CICard/Settings/Topology содержали чужие правки
+empty-text'ов, а в CICard часть моих и чужих правок слиплась в ОДИН hunk —
+поханковый фильтр теряет мои строки. Надёжный приём: stage содержимого
+«worktree − чужие строки» через `git hash-object -w` + `git update-index
+--cacheinfo` (чужое остаётся в worktree как unstaged). Проверка после:
+`git diff --cached | grep -c <чужие маркеры>` = 0, мои id в индексе = 7.
+
+**Проверено**: pytest **237** (+2: preview/defaults), vitest **14**, lint **0**,
+vite build; admin + viewer smoke ALL PASSED; задеплоено (backend restart,
+frontend rebuild).
+
 ## Session Handoff — 2026‑10‑20: Пакет — UI-usability P1 (все 6 пунктов) — ВЫПОЛНЕНО (`4a68c1e`)
 
-По итогам UI-обзора реализован весь список P1 (коммит `4a68c1e`, 12-й в
-локальном `main` после пуша `0285c89`):
+По итогам UI-обзора реализован весь список P1 (коммит `4a68c1e`, впоследствии запушен — origin содержит `8216e16`):
 
 1. **Полоса выбора** (CIList): antd Alert «КЕ выбрано: N · учитываются и строки
    вне текущей страницы» + кнопки «Снять выбор»/«Переместить на сотрудника» —
