@@ -1541,6 +1541,61 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 13l. QR-коды: карточка настроек — набор кодируемых полей (tags-Select).
+// Сам QR на карточке КЕ проверяется шагом 6c; здесь — UI-путь сохранения
+// настройки + отражение в API (finally — возврат исходного набора).
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const before = await (
+    await nodeFetch(BASE + '/api/admin/integrations/qr', { headers: H })
+  ).json();
+  try {
+    goto('/admin/settings');
+    await waitFor(() => doc.title.includes('Настройки'), '13l: настройки');
+    const card = await waitFor(() => {
+      const c = [...doc.querySelectorAll('.ant-card')].find((x) =>
+        (x.textContent || '').includes('QR-коды'),
+      );
+      return c && (c.textContent || '').includes('Поля КЕ в QR-коде') ? c : null;
+    }, '13l: карточка «QR-коды» не загрузилась');
+    card.querySelector('.ant-select .ant-select-selector').dispatchEvent(
+      new window.MouseEvent('mousedown', { bubbles: true }),
+    );
+    const opt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes('ID КЕ') &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '13l: опция «ID КЕ» не нашлась',
+    );
+    opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    [...card.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Сохранить'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Настройки QR-кода сохранены'),
+      '13l: сохранение не прошло',
+    );
+    const after = await (
+      await nodeFetch(BASE + '/api/admin/integrations/qr', { headers: H })
+    ).json();
+    if (!after.fields.includes('id')) throw new Error('13l: поле id не сохранилось через UI');
+    // реестр с новым набором рендерится (после смены настройки падений нет)
+    goto('/ci');
+    await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего:'), '13l: реестр');
+    console.log('OK: 13l — поля QR-кода настраиваются из панели и сохраняются');
+  } finally {
+    await nodeFetch(BASE + '/api/admin/integrations/qr', {
+      method: 'PUT',
+      headers: H,
+      body: JSON.stringify({ fields: before.fields }),
+    });
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

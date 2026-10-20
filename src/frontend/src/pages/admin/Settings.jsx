@@ -25,6 +25,7 @@ import ErrorState from '../../components/ErrorState';
 import PageHeader from '../../components/PageHeader';
 import useAsyncList from '../../hooks/useAsyncList';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
+import { CI_QR_FIELD_OPTIONS } from '../../qrFields';
 
 // ---------------------------------------------------------------------------
 // Загрузка одной карточки настроек (R0-3, D3): GET с повтором и запрет PUT,
@@ -731,6 +732,69 @@ function InventoryCard() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// QR-коды: какие поля КЕ кодируются в идентификационный QR (настройка `qr`)
+// ---------------------------------------------------------------------------
+function QrCard() {
+  const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+  const { loading, error, loaded, retry } = useSettingsLoader(
+    '/api/admin/integrations/qr',
+    form,
+  );
+
+  const onFinish = async (values) => {
+    setSaving(true);
+    try {
+      await api('/api/admin/integrations/qr', {
+        method: 'PUT',
+        body: { fields: values.fields },
+      });
+      message.success('Настройки QR-кода сохранены');
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card title="QR-коды" loading={loading} style={{ marginTop: 16 }}>
+      {error ? (
+        <ErrorState error={error} onRetry={retry} />
+      ) : (
+        <Form form={form} layout="vertical" onFinish={onFinish}>
+          <Form.Item
+            name="fields"
+            label="Поля КЕ в QR-коде"
+            extra="Порядок = порядок строк в QR. Можно ввести ключ любого атрибута (например, rack) и нажать Enter. Пустые значения не кодируются."
+            rules={[{ required: true, message: 'Выберите хотя бы одно поле' }]}
+          >
+            <Select
+              mode="tags"
+              style={{ width: '100%' }}
+              placeholder="ID, Имя, Тип, Инвентарный номер…"
+              optionFilterProp="label"
+              tokenSeparators={[',']}
+              options={CI_QR_FIELD_OPTIONS}
+            />
+          </Form.Item>
+          <Button
+            type="primary"
+            htmlType="submit"
+            icon={<SaveOutlined />}
+            loading={saving}
+            disabled={!loaded}
+          >
+            Сохранить
+          </Button>
+        </Form>
+      )}
+    </Card>
+  );
+}
+
 export default function Settings() {
   useDocumentTitle('Настройки');
   return (
@@ -755,6 +819,7 @@ export default function Settings() {
         <Col xs={24} lg={12}>
           <AdCard />
           <InventoryCard />
+          <QrCard />
         </Col>
       </Row>
     </>

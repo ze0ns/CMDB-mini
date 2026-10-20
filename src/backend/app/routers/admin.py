@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app import inventory
+from app import qr as qr_sync
 from app.integrations import ad as ad_sync
 from app.integrations import org as org_sync
 from app.integrations import zabbix as zabbix_sync
@@ -541,6 +542,44 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
     return InventoryGenerateOut(
         assigned=assigned, last_seq=seq, dry_run=payload.dry_run
     )
+
+
+# ---------------------------------------------------------------------------
+# QR-коды: какие поля КЕ кодируются (настройка `qr`)
+# ---------------------------------------------------------------------------
+class QrSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[str]
+
+
+@router.get(
+    "/integrations/qr",
+    summary="QR-коды: поля КЕ, кодируемые в identification-qr",
+)
+def get_qr_settings(db: DbSession):
+    return qr_sync.get_settings(db)
+
+
+@router.put(
+    "/integrations/qr",
+    response_model=QrSettings,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить набор полей QR-кода",
+)
+def put_qr_settings(payload: QrSettings, db: DbSession, user: CurrentUser):
+    try:
+        fields = qr_sync.clean_fields(payload.fields)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    value = qr_sync.save_fields(db, fields)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="qr_fields", new_value=", ".join(fields),
+    )
+    db.commit()
+    return QrSettings(fields=fields)
 
 
 # ---------------------------------------------------------------------------

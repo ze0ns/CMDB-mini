@@ -46,6 +46,7 @@ import { fmtDate, fmtDateTime, fmtDateTimeSec, toISODate } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
+import { CI_QR_ATTR_LABELS, CI_QR_DEFAULT_FIELDS } from '../qrFields';
 import { copyText } from '../utils/clipboard';
 
 const REL_OPTIONS = [
@@ -400,6 +401,11 @@ export default function CICard() {
     initial: [],
   });
   const types = typesList.data ?? [];
+  // набор полей QR настраивается в «Настройки → QR-коды»; при сбое загрузки —
+  // исторический дефолтный список (CI_QR_DEFAULT_FIELDS)
+  const qrConfList = useAsyncList((signal) => api('/api/admin/integrations/qr', { signal }), [], {
+    initial: null,
+  });
 
   const removeCi = async () => {
     try {
@@ -446,17 +452,34 @@ export default function CICard() {
   const definedKeys = new Set(defs.map((d) => d.key));
   const extraAttrs = Object.keys(ci.attributes || {}).filter((k) => !definedKeys.has(k));
 
-  // Данные для QR: у КЕ нет отдельного поля «инвентарный номер», поэтому берём
-  // подходящий атрибут (если задан), иначе — ID КЕ; серийный номер — атрибут serial.
+  // Данные для QR: набор полей берётся из настройки `qr` (карточка «QR-коды»
+  // в админ-настройках). Стандартные ключи — из полей КЕ; прочие — атрибуты
+  // (подпись из конструктора типа, иначе CI_QR_ATTR_LABELS, иначе сам ключ).
+  // Пустые значения отбрасывает IdentityQr при сборке payload.
   const attrs = ci.attributes || {};
-  const invNo = attrs.inventory_no ?? attrs.inv_no ?? ci.id;
-  const qrItems = [
-    { label: 'Инвентарный номер', value: invNo },
-    { label: 'Имя', value: ci.name },
-    { label: 'Описание', value: ci.description },
-    { label: 'Ответственный', value: ci.managed_by },
-    { label: 'Серийный номер', value: attrs.serial },
-  ];
+  const qrFields = qrConfList.data?.fields ?? CI_QR_DEFAULT_FIELDS;
+  const stdQr = {
+    id: { label: 'ID КЕ', value: ci.id },
+    name: { label: 'Имя', value: ci.name },
+    type: { label: 'Тип КЕ', value: ci.ci_type?.name },
+    status: { label: 'Статус', value: statusMeta.label },
+    description: { label: 'Описание', value: ci.description },
+    managed_by: { label: 'Ответственный', value: ci.managed_by },
+    inventory_no: {
+      label: 'Инвентарный номер',
+      // инв. номера отдельным полем нет: атрибут, иначе — ID КЕ (как исторически)
+      value: attrs.inventory_no ?? attrs.inv_no ?? ci.id,
+    },
+  };
+  const qrItems = qrFields.map((k) =>
+    k in stdQr
+      ? stdQr[k]
+      : {
+          label:
+            defs.find((d) => d.key === k)?.label || CI_QR_ATTR_LABELS[k] || k,
+          value: attrs[k],
+        },
+  );
 
   const relColumns = [
     { title: 'Тип связи', dataIndex: 'rel_type', width: 170 },
