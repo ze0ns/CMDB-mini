@@ -399,6 +399,111 @@ await waitFor(() => !doc.querySelector('.grouped-table-group') && text().include
   console.log(`OK: 5c — фильтр-кнопки по группам («${groupLabel}» → ?type=, «Все» → снятие)`);
 }
 
+// 5d. Глобальный фильтр «Локация»: сначала локация, затем тип КЕ (сценарий
+// пользователя). Options — из /api/ci/meta; фильтр серверный (?location=),
+// exact match по атрибуту locations.
+if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — только админ/инженер
+  const nav5d = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const mfu = typesNow.find((t) => t.code === 'mfu') || typesNow[0];
+  const loc = 'СПб'; // в живой базе эта локация пока свободна → ровно одна КЕ
+  const made = await nodeFetch(BASE + '/api/ci', {
+    method: 'POST',
+    headers: H,
+    body: JSON.stringify({
+      name: `SMOKE-LOC-${ts}`,
+      ci_type_id: mfu.id,
+      status: 'in_service',
+      attributes: { locations: loc },
+    }),
+  });
+  if (made.status !== 201) throw new Error(`5d: создание КЕ — ${made.status}`);
+  const ciId = (await made.json()).id;
+  try {
+    nav5d('/employees');
+    await waitFor(() => doc.title.includes('Сотрудники'), '5d: чистый старт');
+    nav5d('/ci');
+    await waitFor(() => text().includes('Реестр') || doc.querySelector('.ant-pagination-total-text'), '5d: реестр загружен');
+    smokeReqs.length = 0;
+    const sel = await waitFor(
+      () => doc.querySelector('.ci-location-filter .ant-select'),
+      '5d: селект «Локация» не отрисован',
+    );
+    sel.querySelector('.ant-select-selector').dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const opt = await waitFor(
+      () =>
+        [
+          ...doc.querySelectorAll(
+            '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+          ),
+        ].find((o) => o.textContent === loc),
+      '5d: локации нет в options (/api/ci/meta)',
+    );
+    opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => window.location.search.includes('location='), '5d: клик не проставил ?location=');
+    await waitFor(
+      () => smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('location=')),
+      '5d: фильтр локации не ушёл на сервер',
+    );
+    // точная проверка тотала (не подстрока: «Всего: 1» внутри «Всего: 12»!)
+    await waitFor(
+      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === `Всего: 1`,
+      '5d: фильтр по локации не оставил ровно одну КЕ',
+    );
+    // шаг два: тип поверх локации — сегмент «<mfu name>»
+    smokeReqs.length = 0;
+    const seg = [...doc.querySelectorAll('.ant-segmented-item')].find((i) =>
+      i.textContent.includes(mfu.name),
+    );
+    if (!seg) throw new Error('5d: нет кнопки-группы для типа mfu');
+    seg.querySelector('input').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => window.location.search.includes('location=') && window.location.search.includes('type='),
+      '5d: комбинация location+type не в URL',
+    );
+    await waitFor(
+      () =>
+        smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('location=') && r.includes('type=')),
+      '5d: связка location+type не ушла на сервер одним запросом',
+    );
+    await waitFor(
+      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === `Всего: 1`,
+      '5d: связка «локация + тип» потеряла строку',
+    );
+    // снятие локации крестиком → фильтр уходит, строки возвращаются (>1)
+    const clear = await waitFor(
+      () => sel.querySelector('.ant-select-clear'),
+      '5d: нет иконки очистки селекта',
+    );
+    // rc-select вешает onClear на mousedown/mouseup — одиночный click игнорируется
+    for (const t of ['mousedown', 'mouseup', 'click']) {
+      clear.dispatchEvent(new window.MouseEvent(t, { bubbles: true, cancelable: true }));
+    }
+    await waitFor(() => !window.location.search.includes('location='), '5d: очистка не сняла ?location=');
+    await waitFor(
+      () => {
+        const t = doc.querySelector('.ant-pagination-total-text')?.textContent.trim() || '';
+        return t.startsWith('Всего:') && t !== 'Всего: 1';
+      },
+      '5d: после снятия фильтра строки не вернулись',
+    );
+    // не протекаем в следующий шаг: снимаем тип
+    [...doc.querySelectorAll('.ant-segmented-item')][0]
+      .querySelector('input')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => !window.location.search.includes('type='), '5d: «Все» не снял ?type=');
+    console.log('OK: 5d — глобальный фильтр «Локация»: options из meta, локация → тип, снятие');
+  } finally {
+    await nodeFetch(BASE + `/api/ci/${ciId}`, { method: 'DELETE', headers: H });
+  }
+}
+
 // 6. карточка КЕ (первый столбец — ссылка на КЕ).
 // Клик по <Link> в jsdom иногда теряется: список успевает перерисоваться, и
 // узел отсоединяется до всплытия события — тогда навигация не происходит
@@ -645,18 +750,34 @@ console.log('OK: карточка КЕ — кнопки действий (ред
 // заново (transitionName='' — мгновенно), ДО того как модалка связи создаст
 // свой wrap: тогда её обёртка будет второй, а условие «первая скрыта» снова
 // заработает детерминированно.
+const gsWrapVisible = () =>
+  [...doc.querySelectorAll('.ant-modal-wrap')].some(
+    (w) =>
+      (w.textContent || '').includes('Глобальный поиск') &&
+      !((w.getAttribute('style') || '').includes('none')),
+  );
+const gsPassCloser = () => {
+  [...doc.querySelectorAll('.ant-modal-wrap')]
+    .filter((w) => (w.textContent || '').includes('Глобальный поиск'))
+    .forEach((w) =>
+      w.querySelector('.ant-modal-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })),
+    );
+};
 window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-await waitFor(() => doc.querySelector('input.global-search-input'), 'gs anchor reopen');
-{
-  const gsModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
-    (m.textContent || '').includes('Глобальный поиск'),
-  );
-  gsModal?.querySelector('.ant-modal-close')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await waitFor(
-    () => [...doc.querySelectorAll('.ant-modal-wrap')].some((w) => (w.getAttribute('style') || '').includes('none')),
-    'gs anchor hidden',
-  );
+// ждём ВИДИМОГО wrap GS (прежний wait по 'input' проходил вакуумно: после
+// transitionName='' закрытия контент остаётся смонтированным скрытым)
+await waitFor(gsWrapVisible, 'gs anchor reopen (visible)');
+gsPassCloser();
+await waitFor(() => !gsWrapVisible(), 'gs anchor hidden');
+// поздний onOpen (установочный эффект/таймеры) может приоткрыть GS снова —
+// закрываем, пока не будет стабильно скрыт 300 мс
+for (let i = 0; i < 3; i += 1) {
+  await new Promise((r) => setTimeout(r, 150));
+  if (!gsWrapVisible()) break;
+  gsPassCloser();
+  await waitFor(() => !gsWrapVisible(), `gs anchor hidden (pass ${i + 2})`);
 }
+if ((doc.activeElement?.className || '').includes('global-search-input')) doc.activeElement.blur();
 const relBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Связь');
 if (relBtn) {
   relBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -676,6 +797,15 @@ if (relBtn) {
   );
   const relInput = relField && relField.querySelector('input');
   if (!relInput) throw new Error('R2-2: не найден input пикера «Связанная КЕ»');
+  relInput
+    .closest('.ant-select')
+    .querySelector('.ant-select-selector')
+    ?.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+  if (gsWrapVisible()) {
+    // GS приоткрылся повторно — гасим перед набором (FocusLock тасует фокус)
+    gsPassCloser();
+    await waitFor(() => !gsWrapVisible(), 'gs anchor hidden (pre-type)');
+  }
   setInput(relInput, relQ);
   await waitFor(
     () =>
@@ -689,6 +819,10 @@ if (relBtn) {
   );
   relCancel?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => {
+    // исторический контракт: ПЕРВЫЙ wrap = скрытый «якорь» GS (ритуал выше
+    // гарантирует его наличие перед модалкой связи). scope-by-title сюда
+    // нельзя: leave-анимация ant-zoom в jsdom не завершается, wrap модалки
+    // остаётся видимым вечно — проверка была бы вечно ложной.
     const wrap = doc.querySelector('.ant-modal-wrap');
     return !wrap || (wrap.getAttribute('style') || '').includes('none');
   }, 'модалка связи закрыта');
@@ -942,6 +1076,23 @@ if (swList?.items?.length) {
 }
 
 // 9k. R1-6: «назад» восстанавливает состояние реестра (URL — источник истины)
+{
+  // фикстура самовосстановления: шаг опирался на «a-pc» в живой базе; если
+  // данные поменялись — создаём (idempotent: только когда ничего не найдено)
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const found = await (await nodeFetch(BASE + '/api/ci?q=a-pc&page_size=1', { headers: H })).json();
+  if (!found.total) {
+    const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+    const wsT = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+    const mk = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({ name: 'a-pc', ci_type_id: wsT.id, status: 'in_service', attributes: {} }),
+    });
+    if (mk.status !== 201) throw new Error(`9k: фикстура a-pc — ${mk.status}`);
+  }
+}
 goto('/ci?q=a-pc&page=1');
 await waitFor(
   () => doc.querySelector('input[placeholder*="имя, IP"]')?.value === 'a-pc',

@@ -398,3 +398,48 @@ def test_delete_ci_attribute_validation(client, auth, create_ci):
                         json={"required": False}, headers=auth("admin")).status_code == 200
     assert client.delete(f"/api/ci/{ci2['id']}/attributes/req_attr",
                          headers=auth("engineer")).status_code == 204
+
+
+# ---------------------------------------------------------------------------
+# Глобальный фильтр «Локация» в реестре (attr locations / legacy location)
+# ---------------------------------------------------------------------------
+
+def test_ci_location_filter(client, auth, create_ci):
+    ws = next(
+        t for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "workstation"
+    )
+    if not any(d["key"] == "locations" for d in ws["attribute_defs"]):
+        r = client.post(
+            f"/api/ci/types/{ws['id']}/attributes",
+            json={"key": "locations", "label": "Локация", "field_type": "select",
+                  "options": {"values": ["Краснодар", "Астрахань"]}},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 201, r.text
+
+    a1 = create_ci("LOC-A", type_code="workstation", attributes={"locations": "Краснодар"})
+    create_ci("LOC-B", type_code="workstation", attributes={"locations": "Астрахань"})
+
+    items = client.get("/api/ci", params={"location": "Краснодар"}, headers=auth("viewer")).json()
+    assert items["total"] == 1 and items["items"][0]["id"] == a1["id"]
+
+    # точное значение, не подстрока
+    assert client.get("/api/ci", params={"location": "Краснода"},
+                      headers=auth("viewer")).json()["total"] == 0
+    # неизвестная локация — пусто
+    assert client.get("/api/ci", params={"location": "Сочи"},
+                      headers=auth("viewer")).json()["total"] == 0
+
+    # комбинация с типом: сначала локация, потом тип
+    grp = client.get("/api/ci/grouped", params={"location": "Краснодар"},
+                     headers=auth("viewer")).json()
+    assert grp["total"] == 1
+    assert grp["groups"][0]["type_code"] == "workstation"
+    combo = client.get("/api/ci", params={"location": "Краснодар", "type": "server"},
+                       headers=auth("viewer")).json()
+    assert combo["total"] == 0  # серверов в Краснодаре нет
+
+    # справочник значений для options фильтра
+    meta = client.get("/api/ci/meta", headers=auth("viewer")).json()
+    assert {"Краснодар", "Астрахань"} <= set(meta["locations"])

@@ -512,6 +512,8 @@ class UIMetaOut(BaseModel):
     graph_types: list[GraphTypeMeta]
     edge_types: list[EdgeTypeMeta]
     field_types: list[FieldTypeMeta]
+    # distinct значений атрибута Локация — источник options глобального фильтра
+    locations: list[str] = []
 
 
 class GraphOut(BaseModel):

@@ -113,7 +113,7 @@ def _ci_attr_like(key: str, value: str):
     return CI.attributes[key].astext.ilike(f"%{value}%")
 
 
-def _ci_conditions(q, status, os_=None, ip=None) -> list:
+def _ci_conditions(q, status, os_=None, ip=None, location=None) -> list:
     conditions = []
     if q:
         pattern = f"%{q}%"
@@ -137,6 +137,15 @@ def _ci_conditions(q, status, os_=None, ip=None) -> list:
         conditions.append(_ci_attr_like("ip", ip))
     if os_:
         conditions.append(_ci_attr_like("os", os_))
+    if location:
+        # глобальный фильтр «Локация»: точное значение рабочего ключа locations
+        # (исторический location — fallback)
+        conditions.append(
+            or_(
+                CI.attributes["locations"].astext == location,
+                CI.attributes["location"].astext == location,
+            )
+        )
     return conditions
 
 
@@ -462,10 +471,11 @@ def export_cis(
     status: CIStatus | None = None,
     os: str | None = None,
     ip: str | None = None,
+    location: str | None = Query(default=None, max_length=128),
     sort: str | None = None,
     order: Literal["asc", "desc"] = "asc",
 ):
-    conds = _ci_conditions(q, status, os, ip)
+    conds = _ci_conditions(q, status, os, ip, location)
     order_clauses = _ci_order(sort, order)
 
     def make_rows(page: int, page_size: int):
@@ -522,9 +532,10 @@ def list_cis_grouped(
     q: str | None = None,
     type: str | None = Query(default=None, description="code типа КЕ"),
     status: CIStatus | None = None,
+    location: str | None = Query(default=None, max_length=128),
     per_group: int = Query(default=50, ge=1, le=200, description="Строк на группу"),
 ):
-    conds = _ci_conditions(q, status)
+    conds = _ci_conditions(q, status, location=location)
     rn = func.row_number().over(partition_by=CI.ci_type_id, order_by=CI.id).label("rn")
     subq = select(CI.id.label("id"), CI.ci_type_id.label("ci_type_id"), rn)
     if type:
@@ -599,12 +610,17 @@ def get_ui_meta(db: DbSession):
         )
         for code in GRAPH_TYPE_CODES
     ]
+    # глобальный фильтр «Локация» в реестре: distinct фактических значений
+    # рабочего ключа locations + исторического location
+    locs = set(db.scalars(select(CI.attributes["locations"].astext).distinct()).all())
+    locs |= set(db.scalars(select(CI.attributes["location"].astext).distinct()).all())
     return UIMetaOut(
         graph_types=graph_types,
         edge_types=[EdgeTypeMeta(key=k, **v) for k, v in EDGE_TYPE_META.items()],
         field_types=[
             FieldTypeMeta(value=v, label=l) for v, l in FIELD_TYPE_LABELS.items()
         ],
+        locations=sorted(v for v in locs if v),
     )
 
 
@@ -621,6 +637,9 @@ def list_cis(
     status: CIStatus | None = None,
     os: str | None = Query(default=None, description="фильтр по атрибуту OS"),
     ip: str | None = Query(default=None, description="фильтр по атрибуту IP"),
+    location: str | None = Query(
+        default=None, max_length=128, description="фильтр по атрибуту Локация"
+    ),
     sort: str | None = Query(
         default=None,
         description="Серверная сортировка (P1-4): name, status, ci_type_id, managed_by, created_at, updated_at",
@@ -628,7 +647,7 @@ def list_cis(
     order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
     # R2: единый набор фильтров/сортировки со списком и экспортом
-    conditions = _ci_conditions(q, status, os, ip)
+    conditions = _ci_conditions(q, status, os, ip, location)
 
     count_stmt = select(func.count(CI.id))
     stmt = select(CI)

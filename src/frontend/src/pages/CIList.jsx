@@ -55,6 +55,7 @@ export default function CIList() {
     q: '',
     type: undefined,
     status: undefined,
+    location: undefined,
     sort: undefined,
     order: 'asc',
   });
@@ -63,6 +64,7 @@ export default function CIList() {
   const q = st.q;
   const type = st.type;
   const status = st.status;
+  const location = st.location;
   const sort = st.sort;
   const order = st.order;
 
@@ -81,12 +83,16 @@ export default function CIList() {
     initial: [],
   });
   const types = typesList.data ?? [];
+  // глобальный фильтр «Локация»: options — distinct фактических значений из /meta
+  const metaList = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], {
+    initial: null,
+  });
 
-  const filters = { q, type, status, sort, order };
+  const filters = { q, type, status, location, sort, order };
   Object.entries(filters).forEach(([k, v]) => {
     if (!v) delete filters[k];
   });
-  const groupFilters = { q, type, status };
+  const groupFilters = { q, type, status, location };
   Object.entries(groupFilters).forEach(([k, v]) => {
     if (!v) delete groupFilters[k];
   });
@@ -108,7 +114,7 @@ export default function CIList() {
             })}`,
             { signal },
           ),
-    [page, pageSize, q, type, status, sort, order, grouped],
+    [page, pageSize, q, type, status, location, sort, order, grouped],
     { initial: null },
   );
 
@@ -117,7 +123,7 @@ export default function CIList() {
   const [loadingGroup, setLoadingGroup] = useState(null);
   useEffect(() => {
     setFullGroups({});
-  }, [q, type, status, grouped]);
+  }, [q, type, status, location, grouped]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -142,6 +148,7 @@ export default function CIList() {
         const gf = { type: grp.type_code };
         if (q) gf.q = q;
         if (status) gf.status = status;
+        if (location) gf.location = location;
         const all = await apiAll('/api/ci', gf, { pageSize: 500, cap: 5000 });
         setFullGroups((prev) => ({ ...prev, [typeId]: all.items }));
         if (all.truncated) {
@@ -154,7 +161,7 @@ export default function CIList() {
       }
     },
     // message — стейбллен within App-контекста, но правило требует в deps
-    [data, q, status, message],
+    [data, q, status, location, message],
   );
 
   const typeName = (id) => types.find((t) => t.id === id)?.name || `#${id}`;
@@ -231,7 +238,7 @@ export default function CIList() {
   const exportRows = async () => {
     setExporting(true);
     try {
-      await downloadCsv('/api/ci/export', { q, type, status, sort, order }, 'cmdb_ci');
+      await downloadCsv('/api/ci/export', { q, type, status, location, sort, order }, 'cmdb_ci');
     } catch (e) {
       message.error(`Не удалось выгрузить CSV: ${e.message}`);
     } finally {
@@ -352,7 +359,7 @@ export default function CIList() {
 
   const resetFilters = () => {
     setQInput('');
-    setSt({ q: undefined, type: undefined, status: undefined, page: 1 });
+    setSt({ q: undefined, type: undefined, status: undefined, location: undefined, page: 1 });
   };
 
   return (
@@ -371,6 +378,17 @@ export default function CIList() {
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
         />
+        <span className="ci-location-filter">
+          <Select
+            allowClear
+            showSearch
+            placeholder="Локация"
+            style={{ width: 180 }}
+            value={location}
+            onChange={(v) => setSt({ location: v || undefined, page: 1 })}
+            options={(metaList.data?.locations ?? []).map((v) => ({ value: v, label: v }))}
+          />
+        </span>
         <Select
           allowClear
           placeholder="Тип КЕ"
