@@ -777,3 +777,70 @@ class CartridgeMetaOut(BaseModel):
     statuses: list[dict]
     allowed_transitions: dict[str, list[str]]
     mfu_models: list[dict] = []
+
+
+# ---------------------------------------------------------------------------
+# Заявки на закупку картриджей (B3)
+# ---------------------------------------------------------------------------
+class PurchaseRequestItemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cart_model_id: int
+    qty: int = Field(gt=0, le=1000)
+
+
+class PurchaseRequestItemOut(ORMModel):
+    id: int
+    cart_model_id: int
+    model: str
+    color: CartridgeColor
+    qty: int
+    received_qty: int
+
+
+class PurchaseRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    comment: str | None = Field(default=None, max_length=2000)
+    items: list[PurchaseRequestItemIn] = Field(default_factory=list, max_length=30)
+
+
+class PurchaseRequestPatch(BaseModel):
+    """Только для draft: комментарий и полная замена позиций."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    comment: str | None = Field(default=None, max_length=2000)
+    items: list[PurchaseRequestItemIn] | None = Field(default=None, max_length=30)
+
+
+class PurchaseRequestOut(ORMModel):
+    id: int
+    number: str
+    status: str
+    comment: str | None = None
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    items: list[PurchaseRequestItemOut] = []
+    units_created: int = 0  # уже оприходовано единиц из этой заявки
+
+
+class ReceiveLineIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_id: int
+    qty: int = Field(gt=0, le=1000)
+
+
+class ReceiveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[ReceiveLineIn] = Field(min_length=1, max_length=30)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class RequestTransitionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to: str = Field(min_length=1, max_length=16)  # ordered | cancelled

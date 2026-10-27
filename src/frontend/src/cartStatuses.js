@@ -36,6 +36,18 @@ export function cartColorMeta(color) {
   return CART_COLOR_META[color] || { label: color, color: 'default' };
 }
 
+// Статусы заявок на закупку (ключи = enum бэкенда).
+export const REQ_STATUS_META = {
+  draft: { label: 'В закупку', color: 'blue' },
+  ordered: { label: 'В закупке', color: 'gold' },
+  received: { label: 'Принято', color: 'green' },
+  cancelled: { label: 'Отменена', color: 'default' },
+};
+
+export function reqStatusMeta(key) {
+  return REQ_STATUS_META[key] || { label: key, color: 'default' };
+}
+
 export function cartActionLabel(action) {
   return CART_ACTION_LABELS[action] || action;
 }

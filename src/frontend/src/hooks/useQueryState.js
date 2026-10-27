@@ -42,8 +42,12 @@ export default function useQueryState(defaults) {
   const setState = useCallback(
     (patch, { replace = false } = {}) => {
       setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
+        () => {
+          // Берём строку запроса из фактического URL, а не из prev-аргумента:
+          // React Router передаёт prev из внутреннего состояния, которое может
+          // отставать от history на один рендер. Два setSt подряд (снял ✕ ->
+          // клик «Все» в сегменте) на старом prev «оживляли» удалённый фильтр.
+          const next = new URLSearchParams(window.location.search);
           for (const [name, value] of Object.entries(patch)) {
             if (value === undefined || value === null || value === '') {
               next.delete(name);

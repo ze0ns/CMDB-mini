@@ -23,6 +23,7 @@ const EmployeeReport = lazy(() => import('./pages/EmployeeReport'));
 const MovementJournal = lazy(() => import('./pages/MovementJournal'));
 const Licenses = lazy(() => import('./pages/Licenses'));
 const CartModels = lazy(() => import('./pages/CartModels'));
+const Requests = lazy(() => import('./pages/Requests'));
 const Cartridges = lazy(() => import('./pages/Cartridges'));
 const Login = lazy(() => import('./pages/Login'));
 const Users = lazy(() => import('./pages/admin/Users'));
@@ -128,6 +129,7 @@ export default function App() {
               <Route path="/licenses" element={<Licenses />} />
               <Route path="/cartridges" element={<Cartridges />} />
               <Route path="/cart-models" element={<CartModels />} />
+              <Route path="/requests" element={<Requests />} />
               <Route
                 path="/admin/users"
                 element={

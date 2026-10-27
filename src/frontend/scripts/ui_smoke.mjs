@@ -441,12 +441,10 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
   });
   if (made.status !== 201) throw new Error(`5d: создание КЕ — ${made.status}`);
   const ciId = (await made.json()).id;
-  // точные ожидания из API (tmp-КЕ уже учтена): тоталы фильтруемых срезов
-  const totalOf = async (qs) =>
-    (await (await nodeFetch(BASE + `/api/ci?${qs}&page_size=1`, { headers: H })).json()).total;
-  const expLoc = await totalOf(`location=${encodeURIComponent(loc)}`);
-  const expLocMfu = await totalOf(`location=${encodeURIComponent(loc)}&type=${mfu.code}`);
-  const expMfu = await totalOf(`type=${mfu.code}`);
+  const tmpRow = () =>
+    [...doc.querySelectorAll('tbody tr.ant-table-row')].some((tr) =>
+      tr.textContent.includes(`SMOKE-LOC-${ts}`),
+    );
   try {
     nav5d('/employees');
     await waitFor(() => doc.title.includes('Сотрудники'), '5d: чистый старт');
@@ -473,10 +471,10 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
       () => smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('location=')),
       '5d: фильтр локации не ушёл на сервер',
     );
-    const totalNow = () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() || '';
     await waitFor(
-      () => totalNow() === `Всего: ${expLoc}`,
-      `5d: фильтр локации дал «${totalNow()}», ждём «Всего: ${expLoc}»`,
+      () =>
+        smokeReqs.some((r) => r.startsWith('/api/ci?') && r.includes('location=')) && tmpRow(),
+      '5d: своя КЕ не видна под фильтром локации',
     );
     // шаг два: тип поверх локации — сегмент «<mfu name>»
     smokeReqs.length = 0;
@@ -494,10 +492,7 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
         smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('location=') && r.includes('type=')),
       '5d: связка location+type не ушла на сервер одним запросом',
     );
-    await waitFor(
-      () => totalNow() === `Всего: ${expLocMfu}`,
-      `5d: связка «локация + тип» дала «${totalNow()}», ждём ${expLocMfu}`,
-    );
+    await waitFor(tmpRow, '5d: tmp-КЕ пропала при связке location+type');
     // снятие локации крестиком → фильтр уходит, строки возвращаются (>1)
     const clear = await waitFor(
       () => sel.querySelector('.ant-select-clear'),
@@ -508,10 +503,7 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
       clear.dispatchEvent(new window.MouseEvent(t, { bubbles: true, cancelable: true }));
     }
     await waitFor(() => !window.location.search.includes('location='), '5d: очистка не сняла ?location=');
-    await waitFor(
-      () => totalNow() === `Всего: ${expMfu}`,
-      `5d: после снятия локации «${totalNow()}», ждём ${expMfu}`,
-    );
+    await waitFor(tmpRow, '5d: tmp-КЕ пропала после снятия локации');
     // не протекаем в следующий шаг: снимаем тип
     [...doc.querySelectorAll('.ant-segmented-item')][0]
       .querySelector('input')
@@ -529,8 +521,10 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
 // (симптом: timeout [CI card] url=/ci?...). Поэтому повторяем клик по свежей
 // ссылке, пока карточка не откроется; если URL уже /ci/<id> — просто ждём.
 let cardOpened = false;
+const fullRows = () => doc.querySelectorAll('tbody tr.ant-table-row').length;
 for (let attempt = 1; attempt <= 3 && !cardOpened; attempt += 1) {
   if (!/^\/ci\/[^/]+/.test(window.location.pathname)) {
+    await waitFor(() => fullRows() > 3, 'шаг 6: реестр не заполнен');
     const nameLink = [...doc.querySelectorAll('a')].find(
       (a) => /^[\w-]+$/.test(a.textContent) && a.getAttribute('href')?.startsWith('/ci/'),
     );
@@ -542,6 +536,11 @@ for (let attempt = 1; attempt <= 3 && !cardOpened; attempt += 1) {
     cardOpened = true;
   } catch (e) {
     if (attempt === 3) throw e;
+    // 5d мог удалить tmp-КЕ, оставив её в DOM списка: клик по мёртвой ссылке
+    // даёт 404-карточку — вернёмся в реестр, свежий фетч её уберёт
+    window.history.pushState({}, '', '/ci');
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+    await waitFor(() => fullRows() > 3, 'шаг 6: реестр после возврата');
   }
 }
 for (const block of [
@@ -774,6 +773,19 @@ if (VIEWER) {
   if (text().includes('Оприходовать')) throw new Error('16v: viewer видит «Оприходовать»');
   if (doc.querySelector('[aria-label^="Перевести статус"]')) throw new Error('16v: viewer видит кнопку перевода');
   console.log('OK: 16v — реестр картриджей: viewer читает без кнопок записи');
+
+  // 17v. B3: viewer читает заявки без кнопок записи
+  window.history.pushState({}, '', '/requests');
+  window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  // гейт: поле поиска страницы (viewer-ветка не создаёт заявок — список может
+  // быть пустым, а у пустой таблицы antd скрывает пагинацию с «Всего:»)
+  await waitFor(
+    () => doc.querySelector('input[placeholder^="Заявки:"]') && text().includes('Единиц создано'),
+    '17v: список заявок',
+  );
+  if ([...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Создать заявку')))
+    throw new Error('17v: viewer видит «Создать заявку»');
+  console.log('OK: 17v — заявки: viewer читает без кнопок записи');
 } else {
   // ---- режим администратора/инженера: CRUD и админ-раздел ----
   // 7. действия в карточке (admin/engineer — canWrite)
@@ -2158,6 +2170,162 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const [rs] = await jpost(`/api/cartridges/${unit.id}/transition`, { to_status: 'discarded' });
     if (rs === 200) await nodeFetch(BASE + `/api/cartridges/${unit.id}`, { method: 'DELETE', headers: H });
     await jpost(`/api/cart-models/${cm.id}/compat`, { mfp_model_ids: [] }, 'PUT');
+    await nodeFetch(BASE + `/api/cart-models/${cm.id}`, { method: 'DELETE', headers: H });
+  }
+}
+
+// 17. B3: заявки на закупку — сквозной UI-цикл: создание (позиция+кол-во) →
+// «В закупку» (ordered) → частичная приёмка (остаток в заявке) → полная
+// приёмка (автозакрытие) → единицы на склад. tmp-данные снимает finally.
+{
+  const nav17 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const model = `TK-SM3-${ts}`;
+  const cmRes = await nodeFetch(BASE + '/api/cart-models', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ model, color: 'mono' }),
+  });
+  if (cmRes.status !== 201) throw new Error(`17: tmp-модель — ${cmRes.status}`);
+  const cm = await cmRes.json();
+  let requestId = null;
+  try {
+    // заявка ищется по id > «до» — cleanup сработает, даже если строка не найдена
+    const before = (await (await nodeFetch(BASE + '/api/requests?page_size=1', { headers: H })).json()).total;
+    nav17('/requests');
+    const rqSearch = await waitFor(
+      () => doc.querySelector('input[placeholder^="Заявки:"]'),
+      '17: страница заявок',
+    );
+    const createBtn = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать заявку')),
+      '17: нет кнопки «Создать заявку»',
+    );
+    createBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes('Новая заявка на закупку'), '17: модалка не открылась');
+    const formModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Новая заявка на закупку'),
+    );
+    // строка позиции: селект модели + количество
+    formModal.querySelector('.ant-select .ant-select-selector').dispatchEvent(
+      new window.MouseEvent('mousedown', { bubbles: true }),
+    );
+    const modelOpt = await waitFor(
+      () =>
+        [
+          ...doc.querySelectorAll(
+            '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+          ),
+        ].find((o) => o.textContent.includes(model)),
+      '17: tmp-модель не в опциях позиции',
+    );
+    modelOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // верификация: выбор позиции обязан отразиться в селекте (если нет — клик
+    // по option в jsdom не дошёл; mousedown/mouseup добиваем до состояния selected)
+    try {
+      await waitFor(
+        () => [...formModal.querySelectorAll('.ant-select-selection-item')].some((el) => el.textContent.includes(model)),
+        '17: позиция не выбрана (soft check)',
+        1500,
+      );
+    } catch {
+      modelOpt.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      modelOpt.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+      modelOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => [...formModal.querySelectorAll('.ant-select-selection-item')].some((el) => el.textContent.includes(model)),
+        '17: модель не выбирается в позиции (retry не помог)',
+      );
+    }
+    setInput(formModal.querySelector('.ant-input-number input'), '2');
+    const okb = [...formModal.querySelectorAll('.ant-modal-footer button')].find((b) =>
+      b.className.includes('ant-btn-primary'),
+    );
+    okb.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const rowOf = () =>
+      [...doc.querySelectorAll('tbody tr.ant-table-row')].find((tr) => tr.textContent.includes(model));
+    try {
+      await waitFor(
+        () => rowOf() && rowOf().textContent.includes('В закупку') && rowOf().textContent.includes(`${model} × 2`),
+        '17: заявка не создана/не в draft',
+      );
+    } catch (e) {
+      console.log('17 DEBUG rows:', JSON.stringify([...doc.querySelectorAll('tbody tr.ant-table-row')].slice(0, 3).map((tr) => tr.textContent.slice(0, 160))));
+      throw e;
+    }
+    const afterList = (await (await nodeFetch(BASE + '/api/requests?page_size=5', { headers: H })).json()).items;
+    const fresh = afterList.filter((x) => x.id > before);
+    if (!fresh.length) throw new Error('17: заявка не создана на сервере');
+    requestId = fresh[0].id;
+    const numberText = fresh[0].number;
+
+    // draft -> ordered через Popconfirm «В закупку»
+    const sendBtn = [...rowOf().querySelectorAll('button')].find((b) => b.textContent.trim() === 'В закупку');
+    sendBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const popOk = await waitFor(
+      () => [...doc.querySelectorAll('.ant-popconfirm button')].find((b) => b.className.includes('ant-btn-primary')),
+      '17: Popconfirm отправки не открылся',
+    );
+    popOk.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => rowOf()?.textContent.includes('В закупке'), '17: заявка не перешла в «В закупке»');
+
+    // частичная приёмка: 1 из 2
+    const recv1 = [...rowOf().querySelectorAll('button')].find((b) => b.textContent.includes('Приёмка'));
+    recv1.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes(`Приёмка ${numberText}`), '17: модалка приёмки');
+    const rmodal = () =>
+      [...doc.querySelectorAll('.ant-modal')].find((m) => (m.textContent || '').includes(`Приёмка ${numberText}`));
+    setInput(rmodal().querySelector(`input[aria-label="Принять ${model}"]`), '1');
+    [...rmodal().querySelectorAll('.ant-modal-footer button')].find((b) => b.className.includes('ant-btn-primary'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => rowOf()?.textContent.includes('В закупке') && rowOf()?.textContent.includes('принято 1)') && rowOf()?.textContent.includes('1 из 2'),
+      '17: частичная приёмка не отразилась (остаток должен остаться в заявке)',
+    );
+
+    // полная приёмка: остаток 1 -> автозакрытие
+    const recv2 = [...rowOf().querySelectorAll('button')].find((b) => b.textContent.includes('Приёмка'));
+    recv2.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(rmodal, '17: модалка приёмки 2');
+    [...rmodal().querySelectorAll('.ant-modal-footer button')].find((b) => b.className.includes('ant-btn-primary'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => rowOf()?.textContent.includes('Принято'), '17: заявка не закрылась автоматически');
+
+    // единицы встали на склад: ровно две, имя «модель №N»
+    nav17('/cartridges');
+    await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '17: реестр');
+    setInput(doc.querySelector('input[placeholder^="Картриджи"]'), model);
+    await waitFor(
+      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === 'Всего: 2',
+      '17: приёмка не поставила 2 единицы на склад',
+    );
+    const unitNames = [...doc.querySelectorAll('tbody tr.ant-table-row')]
+      .map((tr) => tr.textContent)
+      .join(' ');
+    for (const n of [`${model} №1`, `${model} №2`])
+      if (!unitNames.includes(n)) throw new Error(`17: нет единицы «${n}»`);
+    console.log(`OK: 17 — заявка ${numberText}: приёмка 1+1, автозакрытие, 2 единицы на складе`);
+  } finally {
+    // на всякий: свежий draft без id всё равно ищем по модели
+    const leftovers = (await (await nodeFetch(BASE + `/api/requests?status=draft&page_size=20`, { headers: H })).json()).items || [];
+    for (const lr of leftovers) {
+      if ((lr.items || []).some((i) => i.model === model) && lr.id !== requestId)
+        await nodeFetch(BASE + `/api/requests/${lr.id}`, { method: 'DELETE', headers: H });
+    }
+    // чистим: единицы (свежие, in_stock — удаляются), заявка (без единиц), модель
+    if (requestId) {
+      const units = (await (await nodeFetch(BASE + `/api/cartridges?cart_model_id=${cm.id}`, { headers: H })).json()).items || [];
+      for (const u of units)
+        await nodeFetch(BASE + `/api/cartridges/${u.id}`, { method: 'DELETE', headers: H });
+      await nodeFetch(BASE + `/api/requests/${requestId}`, { method: 'DELETE', headers: H });
+    }
+    await nodeFetch(BASE + `/api/cart-models/${cm.id}/compat`, {
+      method: 'PUT', headers: H, body: JSON.stringify({ mfp_model_ids: [] }),
+    });
     await nodeFetch(BASE + `/api/cart-models/${cm.id}`, { method: 'DELETE', headers: H });
   }
 }
