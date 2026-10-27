@@ -58,6 +58,42 @@ def is_valid_template(template: str) -> bool:
     )
 
 
+# --- B5: отдельная лента инвентарных номеров картриджей --------------------
+# Свой ключ настройки и свой счётчик: шаблоны КЕ и картриджей не должны
+# пересекаться значениями (разные префиксы, независимый прогресс).
+DEFAULT_CART_INVENTORY_SETTINGS = {
+    "template": "КАРТ-{yyyy}-{seq:4}",
+    "last_seq": 0,
+}
+
+
+def get_cart_settings(db) -> dict:
+    row = db.get(IntegrationSetting, "cart_inventory")
+    merged = dict(DEFAULT_CART_INVENTORY_SETTINGS)
+    if row and row.value:
+        merged.update(row.value)
+    return merged
+
+
+def _store_cart(db, value: dict) -> dict:
+    row = db.get(IntegrationSetting, "cart_inventory")
+    if row is None:
+        db.add(IntegrationSetting(key="cart_inventory", value=value))
+    else:
+        row.value = value
+    return value
+
+
+def save_cart_template(db, template: str) -> dict:
+    current = get_cart_settings(db)
+    return _store_cart(db, {"template": template, "last_seq": current["last_seq"]})
+
+
+def set_cart_last_seq(db, last_seq: int) -> None:
+    current = get_cart_settings(db)
+    _store_cart(db, {"template": current["template"], "last_seq": int(last_seq)})
+
+
 def render_number(
     template: str, seq: int, type_code: str | None, now: datetime
 ) -> str:

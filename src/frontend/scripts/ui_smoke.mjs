@@ -2362,6 +2362,47 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   console.log('OK: 18 — счётчик страниц: карточка в настройках и ручной сбор отвечают');
 }
 
+// 19. B5: витрина статусов картриджей + лента инвентарных номеров + CSV-экспорт
+{
+  const nav19 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  nav19('/admin/settings');
+  await waitFor(() => doc.querySelector('.ant-tabs-tab'), '19: настройки не открылись');
+  antTab('Система');
+  await waitFor(() => text().includes('Статусы картриджей'), '19: карточка статусов картриджей не отрисована');
+  if (!text().includes('Инвентарные номера картриджей'))
+    throw new Error('19: карточка инвентарных номеров картриджей не отрисована');
+  // только чтение: dry-run выдачи (в dev нет непрослеженных картриджей -> «Будет выдано: 0»)
+  const dryBtn = await waitFor(() => {
+    const b = [...doc.querySelectorAll('button')].find((x) => x.textContent.includes('Предпросмотр выдачи'));
+    return b && !b.disabled ? b : null;
+  }, '19: кнопка предпросмотра выдачи недоступна');
+  smokeReqs.length = 0;
+  dryBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(
+    () => smokeReqs.some((r) => r.startsWith('/api/admin/cart-inventory/generate')),
+    '19: dry-run выдачи не обратился к серверу',
+  );
+  await waitFor(() => text().includes('Будет выдано'), '19: результат dry-run не отрисован');
+  // реестр: серверный CSV-экспорт (наследует фильтры, скачивается ссылкой)
+  nav19('/cartridges');
+  await waitFor(() => doc.querySelector('input[placeholder*="Картриджи"]'), '19: реестр картриджей не открылся');
+  const expBtn = [...doc.querySelectorAll('button')].find((b) =>
+    b.textContent.includes('Экспорт CSV'),
+  );
+  if (!expBtn) throw new Error('19: кнопка «Экспорт CSV» не найдена в реестре картриджей');
+  smokeReqs.length = 0;
+  expBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const dlCart = await waitFor(() => doc.querySelector('a[download]'), '19: CSV картриджей не скачивается');
+  if (!dlCart.getAttribute('download').startsWith('cmdb_cartridges_'))
+    throw new Error(`19: имя CSV-файла картриджей: ${dlCart.getAttribute('download')}`);
+  if (!smokeReqs.some((r) => r.startsWith('/api/cartridges/export')))
+    throw new Error('19: экспорт картриджей не ходит на сервер');
+  console.log('OK: 19 — B5: статусы картриджей, предпросмотр выдачи номеров, CSV-экспорт');
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

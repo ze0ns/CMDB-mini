@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { ASSET_STATUS_META, STATUS_META } from './status';
+import { CART_STATUS_META } from './cartStatuses';
 
 // Глобальная витрина этапов жизненного цикла (настройка `lifecycle`).
 //
@@ -10,9 +11,9 @@ import { ASSET_STATUS_META, STATUS_META } from './status';
 // AuthProvider). Пока настройка ни разу не сохранялась (saved=false), карты
 // НЕ трогаем — их дефолты принадлежат status.js.
 
-const MAPS = { ci: STATUS_META, it: ASSET_STATUS_META };
+const MAPS = { ci: STATUS_META, it: ASSET_STATUS_META, cart: CART_STATUS_META };
 
-let state = { saved: false, ci: [], it: [] };
+let state = { saved: false, ci: [], it: [], cart: [] };
 let bootstrapped = false;
 
 function applyList(kind, list) {
@@ -39,13 +40,19 @@ function applyList(kind, list) {
 export function bootstrapLifecycle(force = false) {
   if (bootstrapped && !force) return Promise.resolve();
   bootstrapped = true;
-  return api('/api/admin/integrations/lifecycle')
-    .then((data) => {
-      state = data;
+  // B5: статусы картриджей — отдельная настройка cart_lifecycle, но тот же
+  // механизм: мутация карты CART_STATUS_META + событие перерисовки.
+  return Promise.all([
+    api('/api/admin/integrations/lifecycle'),
+    api('/api/admin/integrations/cart-lifecycle').catch(() => null),
+  ])
+    .then(([data, cdata]) => {
+      state = { ...data, cart: cdata?.cart ?? [] };
       if (data?.saved) {
         applyList('ci', data.ci);
         applyList('it', data.it);
       }
+      if (cdata?.saved) applyList('cart', cdata.cart);
       window.dispatchEvent(new Event('cmdb:lifecycle'));
     })
     .catch(() => {

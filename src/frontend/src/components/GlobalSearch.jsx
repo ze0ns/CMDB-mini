@@ -10,6 +10,7 @@ import {
   STATUS_META,
   SW_TYPE_LABELS,
 } from '../status';
+import { CART_STATUS_META } from '../cartStatuses';
 import { highlight } from '../utils/highlight';
 
 // Глобальный поиск (P2-1, U17): единая точка входа в CMDB — по КЕ, ИТ-активам
@@ -18,14 +19,27 @@ import { highlight } from '../utils/highlight';
 // в норматив ТЗ «поиск/фильтр ≤ 0.5 с» на типовом объёме (~5000 КЕ).
 
 const PAGE_SIZE = 5;
-const KIND_ORDER = ['ci', 'asset', 'software'];
+const KIND_ORDER = ['ci', 'asset', 'software', 'cart'];
 const KIND_LABELS = {
   ci: 'Конфигурационные единицы',
   asset: 'ИТ-активы',
   software: 'ПО',
+  cart: 'Картриджи',
 };
 
 function toItem(kind, row) {
+  if (kind === 'cart') {
+    const st = CART_STATUS_META[row.status] || { label: row.status, color: 'default' };
+    return {
+      key: `cart-${row.id}`,
+      kind,
+      title: row.name,
+      subtitle: [row.inv_no, row.mfp_name].filter(Boolean).join(' · ') || `#${row.id}`,
+      path: `/cartridges?q=${encodeURIComponent(row.name)}`,
+      tag: st.label,
+      tagColor: st.color,
+    };
+  }
   if (kind === 'ci') {
     const st = STATUS_META[row.status] || { label: row.status, color: 'default' };
     return {
@@ -101,23 +115,25 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
   // ответы, пришедшие не по порядку, могли перезаписать более новый поиск.
   const { data: results, loading } = useAsyncList(
     async (signal) => {
-      const empty = { ci: [], asset: [], software: [] };
+      const empty = { ci: [], asset: [], software: [], cart: [] };
       if (!open || !qDeb) return empty;
       const params = (entity) =>
         `/api/${entity}?${new URLSearchParams({ q: qDeb, page_size: String(PAGE_SIZE) })}`;
-      const [ciPage, assetPage, swPage] = await Promise.allSettled([
+      const [ciPage, assetPage, swPage, cartPage] = await Promise.allSettled([
         api(params('ci'), { signal }),
         api(params('it-assets'), { signal }),
         api(params('assets/software'), { signal }),
+        api(params('cartridges'), { signal }),
       ]);
       return {
         ci: ciPage.status === 'fulfilled' ? ciPage.value.items : [],
         asset: assetPage.status === 'fulfilled' ? assetPage.value.items : [],
         software: swPage.status === 'fulfilled' ? swPage.value.items : [],
+        cart: cartPage.status === 'fulfilled' ? cartPage.value.items : [],
       };
     },
     [qDeb, open],
-    { initial: { ci: [], asset: [], software: [] } },
+    { initial: { ci: [], asset: [], software: [], cart: [] } },
   );
 
   useEffect(() => {
@@ -178,7 +194,7 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
         size="large"
         allowClear
         prefix={<SearchOutlined />}
-        placeholder="КЕ, ИТ-активы, ПО… (Enter — переход)"
+        placeholder="КЕ, ИТ-активы, ПО, картриджи… (Enter — переход)"
         value={qInput}
         onChange={(e) => setQInput(e.target.value)}
         onKeyDown={onKeyDown}
@@ -208,7 +224,7 @@ export default function GlobalSearch({ open, onOpen, onClose }) {
         {empty ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={qDeb ? 'Ничего не найдено' : 'Введите запрос — ищите по КЕ, ИТ-активам и ПО'}
+            description={qDeb ? 'Ничего не найдено' : 'Введите запрос — ищите по КЕ, ИТ-активам, ПО и картриджам'}
           />
         ) : (
           (() => {

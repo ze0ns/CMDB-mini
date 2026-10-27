@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
+from app import cartlifecycle
 from app import inventory
 from app import lifecycle
 from app import qr as qr_sync
@@ -636,6 +637,170 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
 
 
 # ---------------------------------------------------------------------------
+# B5: инвентарные номера картриджей (настройка `cart_inventory`) — отдельная
+# лента-счётчик, чтобы шаблоны КЕ и картриджей не пересекались значениями.
+# ---------------------------------------------------------------------------
+class CartInventorySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    template: str = ""
+
+
+class CartInventoryGenerateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    count: int = Field(default=50, ge=1, le=2000)
+    model_contains: str | None = Field(default=None, max_length=128)
+    dry_run: bool = False
+
+
+class CartInventoryAssignOut(BaseModel):
+    cartridge_id: int
+    name: str
+    inv_no: str
+
+
+class CartInventoryGenerateOut(BaseModel):
+    assigned: list[CartInventoryAssignOut]
+    last_seq: int
+    dry_run: bool
+
+
+@router.get(
+    "/integrations/cart-inventory",
+    summary="Инвентарные номера картриджей: шаблон и счётчик",
+)
+def get_cart_inventory_settings(db: DbSession):
+    return inventory.get_cart_settings(db)
+
+
+@router.get(
+    "/integrations/cart-inventory/preview",
+    response_model=InventoryPreviewOut,
+    summary="Пример номера по шаблону картриджа (без сохранения)",
+)
+def preview_cart_inventory(
+    db: DbSession,
+    template: str = Query(..., min_length=1, max_length=128),
+):
+    t = template.strip()
+    if not inventory.is_valid_template(t):
+        return InventoryPreviewOut(
+            ok=False, error="Шаблон обязан содержать плейсхолдер {seq}"
+        )
+    settings = inventory.get_cart_settings(db)
+    example = inventory.render_number(
+        t, int(settings["last_seq"]) + 1, None, datetime.now(timezone.utc)
+    )
+    return InventoryPreviewOut(ok=True, example=example)
+
+
+@router.put(
+    "/integrations/cart-inventory",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить шаблон инвентарных номеров картриджей",
+)
+def put_cart_inventory_settings(
+    payload: CartInventorySettings, db: DbSession, user: CurrentUser
+):
+    template = payload.template.strip()
+    if not inventory.is_valid_template(template):
+        raise HTTPException(
+            422,
+            "Шаблон обязан содержать плейсхолдер {seq} (например: КАРТ-{yyyy}-{seq:4})",
+        )
+    value = inventory.save_cart_template(db, template)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="cart_inventory_template", new_value=template,
+    )
+    db.commit()
+    return value
+
+
+@router.post(
+    "/cart-inventory/generate",
+    response_model=CartInventoryGenerateOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Выдать инвентарные номера картриджам без них",
+)
+def generate_cart_inventory(
+    payload: CartInventoryGenerateIn, db: DbSession, user: CurrentUser
+):
+    """Выдаёт inv_no картриджам, у которых его нет (dry_run — только показать).
+
+    Кандидатов фильтрует подстрока модели; счётчик продолжается с last_seq и
+    пропускает занятые значения — номера уникальны по всей ленте картриджей.
+    """
+    from app.models import CartModel, Cartridge
+
+    settings = inventory.get_cart_settings(db)
+    template = settings["template"]
+    if not inventory.is_valid_template(template):
+        raise HTTPException(
+            422, "Сначала задайте корректный шаблон (с {seq}) в настройках"
+        )
+    stmt = (
+        select(Cartridge.id, Cartridge.name)
+        .join(CartModel, CartModel.id == Cartridge.cart_model_id)
+        .where(Cartridge.inv_no.is_(None))
+        .order_by(Cartridge.id)
+        .limit(5000)
+    )
+    if payload.model_contains:
+        stmt = stmt.where(CartModel.model.ilike(f"%{payload.model_contains}%"))
+    candidates = db.execute(stmt).all()
+
+    used: set[str] = {
+        no
+        for (no,) in db.execute(
+            select(Cartridge.inv_no).where(Cartridge.inv_no.isnot(None))
+        ).all()
+    }
+    now = datetime.now(timezone.utc)
+    seq = int(settings.get("last_seq") or 0)
+    assigned: list[CartInventoryAssignOut] = []
+    for cid, name in candidates:
+        if len(assigned) >= payload.count:
+            break
+        seq += 1
+        number = inventory.render_number(template, seq, None, now)
+        while number in used:
+            seq += 1
+            number = inventory.render_number(template, seq, None, now)
+        used.add(number)
+        assigned.append(
+            CartInventoryAssignOut(cartridge_id=cid, name=name, inv_no=number)
+        )
+
+    if not payload.dry_run and assigned:
+        by_id = {
+            c.id: c
+            for c in db.scalars(
+                select(Cartridge).where(
+                    Cartridge.id.in_([a.cartridge_id for a in assigned])
+                )
+            ).all()
+        }
+        for a in assigned:
+            cart = by_id[a.cartridge_id]
+            cart.inv_no = a.inv_no
+            log_action(
+                db, action=AuditAction.UPDATE, entity_type="cartridge",
+                entity_id=cart.id, username=user.username,
+                field_name="inv_no", new_value=a.inv_no,
+            )
+        inventory.set_cart_last_seq(db, seq)
+        db.commit()
+    else:
+        db.rollback()  # dry-run/пустой прогон: ничего не фиксируем
+    return CartInventoryGenerateOut(
+        assigned=assigned, last_seq=seq, dry_run=payload.dry_run
+    )
+
+
+# ---------------------------------------------------------------------------
 # QR-коды: какие поля КЕ кодируются (настройка `qr`)
 # ---------------------------------------------------------------------------
 class QrSettings(BaseModel):
@@ -732,6 +897,47 @@ def put_lifecycle_settings(payload: LifecycleSettings, db: DbSession, user: Curr
     )
     db.commit()
     return lifecycle.get_settings(db)
+
+
+# ---------------------------------------------------------------------------
+# B5: статусы картриджей (настройка `cart_lifecycle`) — паттерн lifecycle,
+# отдельный ключ: сохранение этапов КЕ никогда не задевает домен картриджей.
+# ---------------------------------------------------------------------------
+class CartLifecycleSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cart: list[LifecycleStage]
+
+
+@router.get(
+    "/integrations/cart-lifecycle",
+    summary="Статусы картриджей: подписи, цвета, вкл/выкл",
+)
+def get_cart_lifecycle_settings(db: DbSession):
+    return cartlifecycle.get_settings(db)
+
+
+@router.put(
+    "/integrations/cart-lifecycle",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить статусы картриджей",
+)
+def put_cart_lifecycle_settings(
+    payload: CartLifecycleSettings, db: DbSession, user: CurrentUser
+):
+    try:
+        stages = cartlifecycle.clean_stages([s.model_dump() for s in payload.cart])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    cartlifecycle.save_settings(db, stages)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="cart_lifecycle",
+        new_value=", ".join(s["label"] for s in stages),
+    )
+    db.commit()
+    return cartlifecycle.get_settings(db)
 
 
 # ---------------------------------------------------------------------------

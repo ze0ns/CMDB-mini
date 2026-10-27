@@ -18,9 +18,11 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
 
-from app import cartmodels
+from app import cartlifecycle, cartmodels
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
+from app import export as csvx
+from app.db import SessionLocal
 from app.models import (
     AuditAction,
     CartModel,
@@ -58,12 +60,15 @@ ALLOWED: dict[CartridgeStatus, set[CartridgeStatus]] = {
     CartridgeStatus.DISCARDED: set(),
 }
 
-STATUS_META = [
-    {"key": "in_stock", "label": "На складе", "color": "geekblue"},
-    {"key": "in_use", "label": "В работе", "color": "green"},
-    {"key": "service", "label": "На заправку", "color": "orange"},
-    {"key": "discarded", "label": "Списан", "color": "default"},
-]
+# Подписи цветов — зеркало frontend cartStatuses.js (для серверного CSV).
+CART_COLOR_LABELS = {
+    "k": "Чёрный (K)",
+    "c": "Голубой (C)",
+    "m": "Пурпурный (M)",
+    "y": "Жёлтый (Y)",
+    "mono": "Моно",
+    "waste": "Отработка",
+}
 
 
 def _status(key: str) -> CartridgeStatus:
@@ -206,13 +211,129 @@ def list_cartridges(
     )
 
 
+@router.get(
+    "/api/cartridges/export",
+    summary="Экспорт картриджей в CSV (серверный, наследует фильтры)",
+)
+def export_cartridges(
+    db: DbSession,
+    q: str | None = Query(default=None, max_length=64),
+    status: list[str] | None = Query(default=None),
+    mfp: int | None = None,
+    cart_model_id: int | None = None,
+    location: str | None = Query(default=None, max_length=128),
+    sort: str | None = None,
+    order: str = Query(default="asc", pattern="^(asc|desc)$"),
+):
+    """R2-4-паттерн: весь отфильтрованный набор, порядок = сортировке списка;
+    подписи статусов — из витрины ``cart_lifecycle`` (B5)."""
+    conds = []
+    if q:
+        like = f"%{q}%"
+        conds.append(
+            or_(
+                Cartridge.name.ilike(like),
+                Cartridge.inv_no.ilike(like),
+                Cartridge.sn.ilike(like),
+                CartModel.model.ilike(like),
+            )
+        )
+    if status:
+        conds.append(Cartridge.status.in_([_status(k) for k in status]))
+    if mfp:
+        conds.append(Cartridge.mfp_id == mfp)
+    if cart_model_id:
+        conds.append(Cartridge.cart_model_id == cart_model_id)
+    if location:
+        conds.append(Cartridge.location.ilike(f"%{location}%"))
+
+    sort_map = {
+        "name": Cartridge.name,
+        "status": Cartridge.status,
+        "inv_no": Cartridge.inv_no,
+        "created_at": Cartridge.created_at,
+        "updated_at": Cartridge.updated_at,
+    }
+    col = sort_map.get(sort or "", Cartridge.id)
+    order_clauses = [col.desc() if order == "desc" else col.asc()]
+
+    def make_rows(page: int, page_size: int):
+        with SessionLocal() as s:
+            stmt = (
+                select(
+                    Cartridge.inv_no,
+                    Cartridge.name,
+                    CartModel.model,
+                    Cartridge.color,
+                    Cartridge.status,
+                    CI.name,
+                    Cartridge.location,
+                    CartModel.resource_pages,
+                    Cartridge.installed_counter,
+                    Cartridge.refill_count,
+                    Cartridge.sn,
+                    Cartridge.created_at,
+                )
+                .join(CartModel, CartModel.id == Cartridge.cart_model_id)
+                .outerjoin(CI, CI.id == Cartridge.mfp_id)
+            )
+            for cond in conds:
+                stmt = stmt.where(cond)
+            stmt = (
+                stmt.order_by(*order_clauses)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            status_labels = cartlifecycle.labels(s)
+            rows = []
+            for r in s.execute(stmt).all():
+                color_val = r.color.value if hasattr(r.color, "value") else str(r.color)
+                status_val = r.status.value if hasattr(r.status, "value") else str(r.status)
+                rows.append(
+                    [
+                        r.inv_no or "",
+                        r.name,
+                        r.model,
+                        CART_COLOR_LABELS.get(color_val, color_val),
+                        status_labels.get(status_val, status_val),
+                        r[5] or "",
+                        r.location or "",
+                        r.resource_pages or "",
+                        r.installed_counter if r.installed_counter is not None else "",
+                        r.refill_count or 0,
+                        r.sn or "",
+                        csvx.fmt_dt(r.created_at),
+                    ]
+                )
+            return rows
+
+    return csvx.csv_stream_response(
+        [
+            "Инвентарный №",
+            "Наименование",
+            "Модель",
+            "Цвет",
+            "Статус",
+            "МФУ",
+            "Расположение",
+            "Ресурс, стр.",
+            "Счётчик установки",
+            "Заправок",
+            "Серийный №",
+            "Создан",
+        ],
+        make_rows,
+        "cmdb_cartridges",
+    )
+
+
 @router.get("/api/cartridges/meta", response_model=CartridgeMetaOut, summary="Автомат/справочники для UI")
 def cartridges_meta(db: DbSession):
     mfus = db.scalars(
         select(MfpModel).order_by(MfpModel.display)
     ).all()
     return CartridgeMetaOut(
-        statuses=STATUS_META,
+        statuses=cartlifecycle.get_settings(db)["cart"],
         allowed_transitions={
             s.value: sorted(t.value for t in ts) for s, ts in ALLOWED.items()
         },

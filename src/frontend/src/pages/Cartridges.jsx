@@ -1,5 +1,6 @@
 import {
   DeleteOutlined,
+  DownloadOutlined,
   SearchOutlined,
   EditOutlined,
   PlusOutlined,
@@ -27,6 +28,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { cartActionLabel, cartColorMeta, cartStatusMeta } from '../cartStatuses';
+import { downloadCsv } from '../utils/csv';
+import { useLifecycle } from '../lifecycle';
 import DataTable from '../components/DataTable';
 import ErrorState from '../components/ErrorState';
 import PageHeader from '../components/PageHeader';
@@ -82,10 +85,17 @@ function TransitionModal({ unit, meta, onClose, onDone }) {
   const [mfpOptions, setMfpOptions] = useState(null);
   const target = Form.useWatch('to_status', form);
 
-  const allowed = (meta?.allowed_transitions?.[unit.status] || []).map((key) => ({
-    value: key,
-    label: cartStatusMeta(key).label,
-  }));
+  // B5: статусы, скрытые витриной cart_lifecycle, не предлагаются как цель
+  // перевода (старые записи с ними остаются видны в реестре и фильтрах).
+  const hidden = new Set(
+    (meta?.statuses || []).filter((st) => st.enabled === false).map((st) => st.key),
+  );
+  const allowed = (meta?.allowed_transitions?.[unit.status] || [])
+    .filter((key) => !hidden.has(key))
+    .map((key) => ({
+      value: key,
+      label: cartStatusMeta(key).label,
+    }));
 
   // список МФУ подгружаем при выборе цели «В работе»
   useEffect(() => {
@@ -328,11 +338,13 @@ function DetailDrawer({ unitId, onClose }) {
 // ---------------------------------------------------------------------------
 export default function Cartridges() {
   useDocumentTitle('Картриджи');
+  useLifecycle(); // витрина cart_lifecycle: перерисовка тегов после сохранения настроек
   const { message } = AntdApp.useApp();
   const { canWrite, isAdmin } = useAuth();
   const [formState, setFormState] = useState({ open: false });
   const [transitionFor, setTransitionFor] = useState(null);
   const [detailId, setDetailId] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const [st, setSt] = useQueryState({
     page: 1,
@@ -350,6 +362,25 @@ export default function Cartridges() {
   const modelsList = useAsyncList((signal) => api('/api/cart-models?active=true', { signal }), [], {
     initial: [],
   });
+
+  // R2-4-паттерн (B5): серверный CSV наследует фильтры и сортировку — весь набор.
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      const p = {};
+      if (q) p.q = q;
+      if (status) p.status = status;
+      if (sort) {
+        p.sort = sort;
+        p.order = order;
+      }
+      await downloadCsv('/api/cartridges/export', p, 'cmdb_cartridges');
+    } catch (e) {
+      message.error(`Не удалось выгрузить CSV: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
@@ -499,11 +530,16 @@ export default function Cartridges() {
         title="Картриджи"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Картриджи' }]}
         extra={
-          canWrite && (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setFormState({ open: true })}>
-              Оприходовать
+          <Space wrap>
+            <Button icon={<DownloadOutlined />} loading={exporting} onClick={exportRows}>
+              Экспорт CSV
             </Button>
-          )
+            {canWrite && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => setFormState({ open: true })}>
+                Оприходовать
+              </Button>
+            )}
+          </Space>
         }
       />
 
