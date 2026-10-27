@@ -7,16 +7,19 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -83,6 +86,55 @@ class ItAssetStatus(str, enum.Enum):
     PLANNED = "planned"  # Планируется
     IN_USE = "in_use"    # В эксплуатации
     RETIRED = "retired"  # Выведен из эксплуатации / списан
+
+
+class CartridgeColor(str, enum.Enum):
+    """Слот/цвет картриджа. WASTE — блок отработанного тонера
+    (ведётся как отдельный «цвет» в том же контуре учёта)."""
+
+    K = "k"
+    C = "c"
+    M = "m"
+    Y = "y"
+    MONO = "mono"
+    WASTE = "waste"
+
+
+# PG-тип enum создаётся один раз (первой таблицей), вторая использует его же.
+CARTRIDGE_COLOR_ENUM = Enum(
+    CartridgeColor, name="cartridge_color", native_enum=True
+)
+
+
+class CartridgeStatus(str, enum.Enum):
+    """Складской контур картриджей. Закупочные статусы живут на заявке
+    (PurchaseRequestStatus), не на единице."""
+
+    IN_STOCK = "in_stock"    # На складе
+    IN_USE = "in_use"        # В работе (установлен в МФУ)
+    SERVICE = "service"      # На заправку
+    DISCARDED = "discarded"  # Списан (терминальный)
+
+
+class CartridgeAction(str, enum.Enum):
+    """Тип события журнала картриджа."""
+
+    CREATED = "created"
+    INSTALLED = "installed"
+    REMOVED = "removed"
+    REFILLED = "refilled"
+    DISPOSED = "disposed"
+    EDITED = "edited"
+    STATUS_CHANGED = "status_changed"
+
+
+class PurchaseRequestStatus(str, enum.Enum):
+    """Заявка на закупку: В закупку → В закупке → Принято (или Отменена)."""
+
+    DRAFT = "draft"          # В закупку (сформирована)
+    ORDERED = "ordered"      # В закупке
+    RECEIVED = "received"    # Принято (полная приёмка)
+    CANCELLED = "cancelled"  # Отменена
 
 
 # ---------------------------------------------------------------------------
@@ -632,3 +684,205 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
+
+# ---------------------------------------------------------------------------
+# Картриджи: справочники моделей, совместимость, units, журнал, заявки (B1)
+# ---------------------------------------------------------------------------
+class MfpModel(Base):
+    """Каноническая модель МФУ. Живые значения атрибутов модельного поля
+    разноформатны (пробелы, кириллические буквы) — сырые строки заносятся
+    в aliases, а вся бизнес-логика (совместимость) оперирует canonical."""
+
+    __tablename__ = "mfp_model"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    canonical: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    display: Mapped[str] = mapped_column(String(128), nullable=False)
+    aliases: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class CartModel(Base):
+    """Модель картриджа (TK-…): цвет/слот, паспортный ресурс, активность."""
+
+    __tablename__ = "cart_model"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    model: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    manufacturer: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    color: Mapped[CartridgeColor] = mapped_column(
+        CARTRIDGE_COLOR_ENUM, nullable=False
+    )
+    resource_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    mfp_models: Mapped[list["MfpModel"]] = relationship(
+        secondary="cart_compat", lazy="selectin", backref="cart_models"
+    )
+
+
+class CartCompat(Base):
+    """Жёсткая матрица совместимости: модель картриджа ↔ модель МФУ."""
+
+    __tablename__ = "cart_compat"
+    __table_args__ = (
+        UniqueConstraint("cart_model_id", "mfp_model_id", name="uq_cart_compat_pair"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cart_model_id: Mapped[int] = mapped_column(
+        ForeignKey("cart_model.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    mfp_model_id: Mapped[int] = mapped_column(
+        ForeignKey("mfp_model.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+
+class Cartridge(Base):
+    """Штучная единица картриджа. Совместимость и слоты проверяет сервис
+    (B2); инвариант «не более одного in_use на (МФУ, слот)» дублируется
+    частичным уникальным индексом на уровне БД."""
+
+    __tablename__ = "cartridge"
+    __table_args__ = (
+        Index(
+            "uq_cartridge_mfp_slot",
+            "mfp_id",
+            "color",
+            unique=True,
+            postgresql_where=text("status = 'IN_USE'"),
+        ),
+        Index("ix_cartridge_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cart_model_id: Mapped[int] = mapped_column(
+        ForeignKey("cart_model.id"), nullable=False, index=True
+    )
+    color: Mapped[CartridgeColor] = mapped_column(
+        CARTRIDGE_COLOR_ENUM, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    inv_no: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    sn: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[CartridgeStatus] = mapped_column(
+        Enum(CartridgeStatus, name="cartridge_status", native_enum=True),
+        nullable=False,
+        default=CartridgeStatus.IN_STOCK,
+    )
+    mfp_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ci.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    location: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    installed_counter: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_removed_counter: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    refill_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    purchase_request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("purchase_request.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    cart_model: Mapped["CartModel"] = relationship(lazy="joined", foreign_keys=[cart_model_id])
+    mfp: Mapped["CI | None"] = relationship(lazy="joined", foreign_keys=[mfp_id])
+
+
+class CartridgeEvent(Base):
+    """Журнал событий единицы. mfp_id — снапшот без FK: история живёт
+    дольше МФУ."""
+
+    __tablename__ = "cartridge_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cartridge_id: Mapped[int] = mapped_column(
+        ForeignKey("cartridge.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    action: Mapped[CartridgeAction] = mapped_column(
+        Enum(CartridgeAction, name="cartridge_action", native_enum=True), nullable=False
+    )
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    mfp_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
+class PurchaseRequest(Base):
+    """Заявка на закупку. Номер «ЗК-ГГГГ-NNNN» выдаёт сервисный счётчик
+    (настройка purchase_counter, паттерн inventory)."""
+
+    __tablename__ = "purchase_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    status: Mapped[PurchaseRequestStatus] = mapped_column(
+        Enum(PurchaseRequestStatus, name="purchase_request_status", native_enum=True),
+        nullable=False,
+        default=PurchaseRequestStatus.DRAFT,
+        index=True,
+    )
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    items: Mapped[list["PurchaseRequestItem"]] = relationship(
+        back_populates="request",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="PurchaseRequestItem.id",
+    )
+
+
+class PurchaseRequestItem(Base):
+    """Позиция заявки: модель картриджа + количество. Приёмка частичная:
+    received_qty растёт, остаток остаётся в заявке (ordered)."""
+
+    __tablename__ = "purchase_request_item"
+    __table_args__ = (
+        UniqueConstraint("request_id", "cart_model_id", name="uq_request_model"),
+        CheckConstraint("qty > 0", name="ck_request_qty"),
+        CheckConstraint("received_qty >= 0", name="ck_request_received_qty"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("purchase_request.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    cart_model_id: Mapped[int] = mapped_column(
+        ForeignKey("cart_model.id"), nullable=False, index=True
+    )
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    received_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    request: Mapped["PurchaseRequest"] = relationship(back_populates="items")
+    cart_model: Mapped["CartModel"] = relationship(lazy="joined")

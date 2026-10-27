@@ -734,6 +734,18 @@ if (VIEWER) {
   if (text().includes('Создать актив'))
     throw new Error('read-only: «Создать актив» видна хелпдеску');
   console.log('OK: D4-страж — ролевой гейт кнопок записи в активах и лицензиях');
+
+  // 15v. B1: viewer читает справочник моделей картриджей без кнопок записи
+  window.history.pushState({}, '', '/cart-models');
+  window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  await waitFor(() => doc.body.textContent.includes('Модели картриджей'), '15v: страница');
+  await waitFor(
+    () => text().includes('Модели картриджей') && text().includes('Модели МФУ'),
+    '15v: вкладки справочника',
+  );
+  for (const label of ['Создать модель', 'Найти по живым данным', 'Добавить модель'])
+    if (text().includes(label)) throw new Error(`15v: viewer видит кнопку «${label}»`);
+  console.log('OK: 15v — модели картриджей: viewer читает справочник без кнопок записи');
 } else {
   // ---- режим администратора/инженера: CRUD и админ-раздел ----
   // 7. действия в карточке (admin/engineer — canWrite)
@@ -1897,6 +1909,50 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     console.log('OK: 13n — удаление атрибута из карточки КЕ (Popconfirm → DELETE → обновление)');
   } finally {
     await nodeFetch(BASE + `/api/ci/${ciId}`, { method: 'DELETE', headers: H });
+  }
+}
+
+// 15. B1: страница «Модели картриджей» (справочники домена картриджей).
+// admin: UI-создание модели + вкладка канона; viewer: чтение без кнопок записи.
+{
+  const nav15 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const ts = String(Date.now()).slice(-7);
+  const model = `TK-SM-${ts}`;
+  nav15('/cart-models');
+  await waitFor(() => doc.body.textContent.includes('Модели картриджей'), '15: страница не открылась');
+  {
+    const createBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать модель'));
+    if (!createBtn) throw new Error('15: нет кнопки «Создать модель»');
+    createBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => doc.body.textContent.includes('Новая модель картриджа'), '15: модалка не открылась');
+    const modal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Новая модель картриджа'),
+    );
+    const input = modal.querySelector('.ant-form-item input');
+    if (!input) throw new Error('15: нет поля модели');
+    setInput(input, model);
+    const ok = [...modal.querySelectorAll('.ant-modal-footer button')].find((b) =>
+      b.className.includes('ant-btn-primary'),
+    );
+    ok.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => text().includes(model), '15: модель не появилась в списке');
+    // вкладка канонических моделей МФУ
+    const tab = [...doc.querySelectorAll('.ant-tabs-tab')].find((t) => t.textContent.includes('Модели МФУ'));
+    tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => [...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Найти по живым данным')),
+      '15: нет кнопки discover на вкладке канона',
+    );
+    console.log(`OK: 15 — модели картриджей: UI-создание ${model} + вкладка канона МФУ`);
+    // tmp-модель убираем (dev-база живая)
+    const all = await (await nodeFetch(BASE + '/api/cart-models', { headers: H })).json();
+    const created = all.find((x) => x.model === model);
+    if (created) await nodeFetch(BASE + `/api/cart-models/${created.id}`, { method: 'DELETE', headers: H });
   }
 }
 

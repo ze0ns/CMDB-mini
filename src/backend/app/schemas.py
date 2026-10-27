@@ -7,6 +7,7 @@ from typing import Generic, Literal, TypeVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import (
+    CartridgeColor,
     AlarmSeverity,
     AlarmState,
     AuditAction,
@@ -598,3 +599,93 @@ class ItAssetSoftwareAttach(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     software_id: int
+
+
+# ---------------------------------------------------------------------------
+# Картриджи: справочники моделей/МФУ (B1)
+# ---------------------------------------------------------------------------
+class MfpModelRef(BaseModel):
+    id: int
+    canonical: str
+    display: str
+
+
+class MfpModelOut(BaseModel):
+    id: int
+    canonical: str
+    display: str
+    aliases: dict = {}
+    mfp_count: int = 0          # сколько КЕ типа mfu маппятся на канон
+    cart_models_count: int = 0  # совместимых моделей картриджей
+
+
+class MfpModelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display: str = Field(min_length=1, max_length=128)
+    canonical: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class MfpModelPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display: str | None = Field(default=None, min_length=1, max_length=128)
+    canonical: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class MfpAliasesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    aliases: list[str] = Field(default_factory=list, max_length=64)
+
+
+class MfpModelDiscoverItem(BaseModel):
+    raw: str
+    count: int
+    canonical: str
+    mapped: bool
+    model_id: int | None = None
+
+
+class CartModelOut(BaseModel):
+    id: int
+    model: str
+    manufacturer: str | None = None
+    color: CartridgeColor
+    resource_pages: int | None = None
+    active: bool
+    mfp_models: list[MfpModelRef] = []
+    units_total: int = 0
+    units_in_stock: int = 0
+    units_in_use: int = 0
+
+
+class CartModelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=64)
+    color: CartridgeColor
+    manufacturer: str | None = Field(default=None, max_length=64)
+    resource_pages: int | None = Field(default=None, gt=0, le=10_000_000)
+
+
+class CartModelPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = Field(default=None, min_length=1, max_length=64)
+    color: CartridgeColor | None = None
+    manufacturer: str | None = Field(default=None, max_length=64)
+    resource_pages: int | None = Field(default=None, gt=0, le=10_000_000)
+    active: bool | None = None
+
+
+class CompatIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mfp_model_ids: list[int] = Field(default_factory=list, max_length=100)
+
+
+class CompatSuggestion(BaseModel):
+    mfp_model_id: int
+    display: str
+    reason: str
