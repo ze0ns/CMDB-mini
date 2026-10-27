@@ -689,3 +689,91 @@ class CompatSuggestion(BaseModel):
     mfp_model_id: int
     display: str
     reason: str
+
+
+# ---------------------------------------------------------------------------
+# Картриджи: единицы (B2)
+# ---------------------------------------------------------------------------
+class CartridgeOut(ORMModel):
+    id: int
+    name: str
+    cart_model_id: int
+    model: str
+    manufacturer: str | None = None
+    color: CartridgeColor
+    inv_no: str | None = None
+    sn: str | None = None
+    status: str
+    location: str | None = None
+    mfp_id: int | None = None
+    mfp_name: str | None = None
+    mfp_model_canonical: str | None = None
+    mfp_pages_total: int | None = None
+    installed_counter: int | None = None
+    last_removed_counter: int | None = None
+    refill_count: int = 0
+    used_pages: int | None = None
+    resource_pages: int | None = None
+    compatible_mfp_model_ids: list[int] = []
+    comment: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CartridgeEventOut(ORMModel):
+    id: int
+    action: str
+    from_status: str | None = None
+    to_status: str | None = None
+    mfp_id: int | None = None
+    username: str | None = None
+    comment: str | None = None
+    created_at: datetime
+
+
+class CartridgeDetailOut(CartridgeOut):
+    events: list[CartridgeEventOut] = []
+
+
+class CartridgeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cart_model_id: int
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    inv_no: str | None = Field(default=None, max_length=64)
+    sn: str | None = Field(default=None, max_length=64)
+    location: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class CartridgePatch(BaseModel):
+    """Только описательные поля. Статус — исключительно /transition,
+    модель/цвет/МФУ — через переходы (иначе обходятся инварианты)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    inv_no: str | None = Field(default=None, max_length=64)
+    sn: str | None = Field(default=None, max_length=64)
+    location: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class CartridgeTransitionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to_status: str = Field(min_length=1, max_length=32)
+    mfp_id: int | None = None
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+class MfpCartridgesOut(BaseModel):
+    is_mfu: bool
+    current: list[CartridgeOut] = []
+    recent: list[CartridgeEventOut] = []
+
+
+class CartridgeMetaOut(BaseModel):
+    statuses: list[dict]
+    allowed_transitions: dict[str, list[str]]
+    mfu_models: list[dict] = []

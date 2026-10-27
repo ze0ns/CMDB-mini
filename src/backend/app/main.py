@@ -18,6 +18,7 @@ from app.routers import (
     audit,
     auth,
     cart_models,
+    cartridges,
     ci,
     dashboard,
     employees,
@@ -81,6 +82,7 @@ async def _data_error_handler(request, _exc):
 
 # ТЗ 7.3: весь API требует аутентификации (логин открыт; /healthz и docs — нет)
 app.include_router(cart_models.router, dependencies=[Depends(require_auth)])
+app.include_router(cartridges.router, dependencies=[Depends(require_auth)])
 app.include_router(ci.router, dependencies=[Depends(require_auth)])
 app.include_router(assets.router, dependencies=[Depends(require_auth)])
 app.include_router(it_assets.router, dependencies=[Depends(require_auth)])

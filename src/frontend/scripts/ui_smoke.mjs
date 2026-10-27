@@ -330,9 +330,19 @@ if (expQs.get('sort') !== 'name' || !expQs.has('order'))
 console.log(`OK: реестр КЕ — серверный экспорт CSV (${dl.getAttribute('download')}, ${expQs.get('sort')}/${expQs.get('order')})`);
 
 // 5. фильтр по типу через query-параметр
-window.history.pushState({}, '', '/ci?type=server');
-window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
-await waitFor(() => text().includes('Всего:'), 'filtered list');
+{
+  const nav5 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  nav5('/employees');
+  await waitFor(() => doc.title.includes('Сотрудники'), '5: ре-маунт через сотрудников');
+  nav5('/ci?type=server');
+  await waitFor(
+    () => doc.title.includes('Реестр КЕ') && text().includes('Всего:'),
+    'filtered list',
+  );
+}
 console.log('OK: фильтрация реестра работает');
 
 // 5b. группировка по типу в реестре КЕ
@@ -340,7 +350,13 @@ const ciGroupSwitch = doc.querySelector('.ant-switch');
 if (!ciGroupSwitch) throw new Error('переключатель «Группировать по типу» не найден');
 smokeReqs.length = 0;
 ciGroupSwitch.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await waitFor(() => doc.querySelectorAll('.grouped-table-group').length, 'grouped CI table');
+try {
+  await waitFor(() => doc.querySelectorAll('.grouped-table-group').length, 'grouped CI table');
+} catch (e) {
+  console.log('5b DEBUG reqs:', JSON.stringify(smokeReqs.slice(-6)));
+  console.log('5b DEBUG snippet:', text().slice(0, 300));
+  throw e;
+}
 await waitFor(() => smokeReqs.some((r) => r.startsWith('/api/ci/grouped?')), 'R2-5: запрос /api/ci/grouped');
 // R2-5: DOM ограничен — нет общей пагинации реестра (группы пагинируются внутри)
 const strayPag = [...doc.querySelectorAll('.ant-pagination')].filter(
@@ -412,7 +428,7 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
   const ts = String(Date.now()).slice(-7);
   const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
   const mfu = typesNow.find((t) => t.code === 'mfu') || typesNow[0];
-  const loc = 'СПб'; // в живой базе эта локация пока свободна → ровно одна КЕ
+  const loc = 'СПб'; // значение из select-дефа mfu; считаем baseline, а не верим, что пусто
   const made = await nodeFetch(BASE + '/api/ci', {
     method: 'POST',
     headers: H,
@@ -425,6 +441,12 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
   });
   if (made.status !== 201) throw new Error(`5d: создание КЕ — ${made.status}`);
   const ciId = (await made.json()).id;
+  // точные ожидания из API (tmp-КЕ уже учтена): тоталы фильтруемых срезов
+  const totalOf = async (qs) =>
+    (await (await nodeFetch(BASE + `/api/ci?${qs}&page_size=1`, { headers: H })).json()).total;
+  const expLoc = await totalOf(`location=${encodeURIComponent(loc)}`);
+  const expLocMfu = await totalOf(`location=${encodeURIComponent(loc)}&type=${mfu.code}`);
+  const expMfu = await totalOf(`type=${mfu.code}`);
   try {
     nav5d('/employees');
     await waitFor(() => doc.title.includes('Сотрудники'), '5d: чистый старт');
@@ -451,10 +473,10 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
       () => smokeReqs.some((r) => /^\/api\/ci\?/.test(r) && r.includes('location=')),
       '5d: фильтр локации не ушёл на сервер',
     );
-    // точная проверка тотала (не подстрока: «Всего: 1» внутри «Всего: 12»!)
+    const totalNow = () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() || '';
     await waitFor(
-      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === `Всего: 1`,
-      '5d: фильтр по локации не оставил ровно одну КЕ',
+      () => totalNow() === `Всего: ${expLoc}`,
+      `5d: фильтр локации дал «${totalNow()}», ждём «Всего: ${expLoc}»`,
     );
     // шаг два: тип поверх локации — сегмент «<mfu name>»
     smokeReqs.length = 0;
@@ -473,8 +495,8 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
       '5d: связка location+type не ушла на сервер одним запросом',
     );
     await waitFor(
-      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === `Всего: 1`,
-      '5d: связка «локация + тип» потеряла строку',
+      () => totalNow() === `Всего: ${expLocMfu}`,
+      `5d: связка «локация + тип» дала «${totalNow()}», ждём ${expLocMfu}`,
     );
     // снятие локации крестиком → фильтр уходит, строки возвращаются (>1)
     const clear = await waitFor(
@@ -487,11 +509,8 @@ if (!VIEWER) { // 5d требует записи (создаёт tmp-КЕ) — �
     }
     await waitFor(() => !window.location.search.includes('location='), '5d: очистка не сняла ?location=');
     await waitFor(
-      () => {
-        const t = doc.querySelector('.ant-pagination-total-text')?.textContent.trim() || '';
-        return t.startsWith('Всего:') && t !== 'Всего: 1';
-      },
-      '5d: после снятия фильтра строки не вернулись',
+      () => totalNow() === `Всего: ${expMfu}`,
+      `5d: после снятия локации «${totalNow()}», ждём ${expMfu}`,
     );
     // не протекаем в следующий шаг: снимаем тип
     [...doc.querySelectorAll('.ant-segmented-item')][0]
@@ -740,12 +759,21 @@ if (VIEWER) {
   window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
   await waitFor(() => doc.body.textContent.includes('Модели картриджей'), '15v: страница');
   await waitFor(
-    () => text().includes('Модели картриджей') && text().includes('Модели МФУ'),
+    () => text().includes('Модели МФУ'),
     '15v: вкладки справочника',
   );
   for (const label of ['Создать модель', 'Найти по живым данным', 'Добавить модель'])
     if (text().includes(label)) throw new Error(`15v: viewer видит кнопку «${label}»`);
   console.log('OK: 15v — модели картриджей: viewer читает справочник без кнопок записи');
+
+  // 16v. B2: viewer читает реестр картриджей без кнопок записи
+  window.history.pushState({}, '', '/cartridges');
+  window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16v: страница');
+  // чипы статусов в Segmented — не кнопки; проверяем именно элементы записи
+  if (text().includes('Оприходовать')) throw new Error('16v: viewer видит «Оприходовать»');
+  if (doc.querySelector('[aria-label^="Перевести статус"]')) throw new Error('16v: viewer видит кнопку перевода');
+  console.log('OK: 16v — реестр картриджей: viewer читает без кнопок записи');
 } else {
   // ---- режим администратора/инженера: CRUD и админ-раздел ----
   // 7. действия в карточке (admin/engineer — canWrite)
@@ -1924,10 +1952,14 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   const ts = String(Date.now()).slice(-7);
   const model = `TK-SM-${ts}`;
   nav15('/cart-models');
-  await waitFor(() => doc.body.textContent.includes('Модели картриджей'), '15: страница не открылась');
+  // гейт — элемент страницы: тексты «Модели картриджей»/«Картриджи» есть и в
+  // меню, waitFor по тексту проходил бы вакуумно до коммита lazy-маршрута
+  await waitFor(() => doc.querySelector('.ant-tabs-tab'), '15: страница не открылась');
   {
-    const createBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать модель'));
-    if (!createBtn) throw new Error('15: нет кнопки «Создать модель»');
+    const createBtn = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать модель')),
+      '15: нет кнопки «Создать модель»',
+    );
     createBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await waitFor(() => doc.body.textContent.includes('Новая модель картриджа'), '15: модалка не открылась');
     const modal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
@@ -1953,6 +1985,180 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const all = await (await nodeFetch(BASE + '/api/cart-models', { headers: H })).json();
     const created = all.find((x) => x.model === model);
     if (created) await nodeFetch(BASE + `/api/cart-models/${created.id}`, { method: 'DELETE', headers: H });
+  }
+}
+
+// 16. B2: реестр картриджей — полный цикл: оприходование → установка в МФУ
+// (жёсткая совместимость проверяется сервером), блок карточки МФУ, съём на
+// заправку, возврат на склад. tmp-данные снимает finally.
+{
+  const nav16 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jget = async (path) => (await nodeFetch(BASE + path, { headers: H })).json();
+  const jpost = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, { method, headers: H, body: JSON.stringify(body || {}) });
+    return [r.status, r.status === 204 ? null : await r.json()];
+  };
+  const ts = String(Date.now()).slice(-7);
+  const model = `TK-SM2-${ts}`;
+  await jpost('/api/mfp-models/discover?apply=true', {});
+  const mmList = await jget('/api/mfp-models');
+  let mm2040 = mmList.find((m) => m.canonical === 'm2040dn');
+  if (!mm2040) mm2040 = (await jpost('/api/mfp-models', { display: 'M2040dn' }))[1];
+  const mfus = (await jget('/api/ci?type=mfu&page_size=100')).items;
+  const mfp = mfus.find((x) => (x.attributes?.model || '').trim().toLowerCase() === 'm2040dn')
+    || mfus.find((x) => x.attributes?.model);
+  if (!mfp) throw new Error('16: в dev-БД нет ни одного МФУ с моделью');
+  const [cmStatus, cm] = await jpost('/api/cart-models', { model, color: 'mono', resource_pages: 1000 });
+  if (cmStatus !== 201) throw new Error(`16: tmp-модель — ${cmStatus}`);
+  await jpost(`/api/cart-models/${cm.id}/compat`, { mfp_model_ids: [mm2040.id] }, 'PUT');
+  const [uStatus, unit] = await jpost('/api/cartridges', { cart_model_id: cm.id });
+  if (uStatus !== 201) throw new Error(`16: tmp-единица — ${uStatus}`);
+  const unitName = unit.name;
+  try {
+    // установка в МФУ через UI
+    nav16('/cartridges');
+    await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16: нет поля поиска');
+    setInput(doc.querySelector('input[placeholder^="Картриджи"]'), model);
+    await waitFor(
+      () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === 'Всего: 1',
+      '16: фильтр по модели не сузил до 1',
+    );
+    const trOf = () =>
+      [...doc.querySelectorAll('tbody tr.ant-table-row')].find((tr) =>
+        tr.textContent.includes(unitName),
+      );
+    const btnTr = () => {
+      const b = doc.querySelector(`button[aria-label="Перевести статус ${unitName}"]`);
+      // disabled пока /meta не загружен (allowed_transitions пуст) — не жмём глухую
+      return b && !b.disabled ? b : null;
+    };
+    const modalTr = () =>
+      [...doc.querySelectorAll('.ant-modal')].find((m) =>
+        (m.textContent || '').includes('Перевести:'),
+      );
+    // узел строки пересоздаётся ре-рендерами (meta/models догружаются) —
+    // кликаем заново, пока модалка не откроется (тот же паттерн, что шаг 6)
+    let opened = false;
+    for (let attempt = 0; attempt < 3 && !opened; attempt += 1) {
+      const b = await waitFor(btnTr, '16: нет кнопки перевода');
+      b.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      try {
+        await waitFor(modalTr, `16: модалка перевода не открылась (попытка ${attempt + 1})`, 3000);
+        opened = true;
+      } catch {
+        /* кнопка могла отделиться при ре-рендере — повторим */
+      }
+    }
+    if (!opened) throw new Error('16: модалка перевода не открылась за 3 попытки');
+    const modal = modalTr();
+    const radio = await waitFor(
+      () =>
+        [...modal.querySelectorAll('.ant-radio-button-wrapper')].find((l) =>
+          l.textContent.includes('В работе'),
+        ),
+      '16: нет цели «В работу» (meta.allowed_transitions не дошла?)',
+    );
+    radio.querySelector('input').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const mfpSelect = await waitFor(
+      () => [...modal.querySelectorAll('.ant-select')].at(-1),
+      '16: селектор МФУ не появился',
+    );
+    mfpSelect
+      .querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const opt = await waitFor(
+      () =>
+        [
+          ...doc.querySelectorAll(
+            '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+          ),
+        ].find((o) => o.textContent.includes(`(#${mfp.id})`) && !o.textContent.includes('занят')),
+      '16: нужный МФУ не подсказан пикером',
+    );
+    opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const okBtn = [...modal.querySelectorAll('.ant-modal-footer button')].find((b) =>
+      b.className.includes('ant-btn-primary'),
+    );
+    okBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => {
+        const tr = trOf();
+        return tr && tr.textContent.includes('В работе') && tr.textContent.includes(mfp.name);
+      },
+      '16: установка не отразилась в реестре',
+    );
+
+    // блок карточки МФУ
+    nav16(`/ci/${mfp.id}`);
+    await waitFor(() => text().includes('История изменений'), '16: карточка МФУ');
+    await waitFor(
+      () => doc.querySelector('#ci-carts') && doc.body.textContent.includes(model),
+      '16: в карточке МФУ нет блока картриджей',
+    );
+
+    // съём на заправку и возврат на склад — через UI
+    nav16('/cartridges');
+    await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16: реестр');
+    setInput(doc.querySelector('input[placeholder^="Картриджи"]'), model);
+    await waitFor(() => trOf(), '16: строка после возврата');
+    const doTransition = async (label) => {
+      let op = false;
+      for (let i = 0; i < 3 && !op; i += 1) {
+        const b = await waitFor(btnTr, `16: кнопка перевода (${label})`);
+        b.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        try {
+          await waitFor(modalTr, `16: модалка (${label}) попытка ${i + 1}`, 3000);
+          op = true;
+        } catch {
+          /* узел мог отделиться при ре-рендере строки — повторный клик */
+        }
+      }
+      if (!op) throw new Error(`16: модалка перевода «${label}» не открылась`);
+      const mod = modalTr();
+      const rad = await waitFor(
+        () =>
+          [...mod.querySelectorAll('.ant-radio-button-wrapper')].find((l) =>
+            l.textContent.includes(label),
+          ),
+        `16: нет цели «${label}»`,
+      );
+      rad.querySelector('input').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      const okb = [...mod.querySelectorAll('.ant-modal-footer button')].find((x) =>
+        x.className.includes('ant-btn-primary'),
+      );
+      okb.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    };
+    await doTransition('На заправку');
+    await waitFor(
+      () => {
+        const tr = trOf();
+        return tr && tr.textContent.includes('На заправку');
+      },
+      '16: съём на заправку не отразился',
+    );
+    await doTransition('На складе');
+    await waitFor(
+      () => {
+        const tr = trOf();
+        return tr && tr.textContent.includes('На складе');
+      },
+      '16: возврат с заправки не отразился',
+    );
+    const detail = await jget(`/api/cartridges/${unit.id}`);
+    if (detail.refill_count !== 1)
+      throw new Error(`16: refill_count=${detail.refill_count}, ждём 1`);
+    console.log('OK: 16 — реестр картриджей: установка в МФУ, слот-контроль, цикл заправки');
+  } finally {
+    // hard-cleanup: списать и удалить единицу, снять совместимость, удалить модель
+    const [rs] = await jpost(`/api/cartridges/${unit.id}/transition`, { to_status: 'discarded' });
+    if (rs === 200) await nodeFetch(BASE + `/api/cartridges/${unit.id}`, { method: 'DELETE', headers: H });
+    await jpost(`/api/cart-models/${cm.id}/compat`, { mfp_model_ids: [] }, 'PUT');
+    await nodeFetch(BASE + `/api/cart-models/${cm.id}`, { method: 'DELETE', headers: H });
   }
 }
 

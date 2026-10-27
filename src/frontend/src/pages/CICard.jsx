@@ -22,6 +22,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Progress,
   Row,
   Select,
   Space,
@@ -45,6 +46,7 @@ import useTypeaheadSearch from '../hooks/useTypeaheadSearch';
 import { fmtDate, fmtDateTime, fmtDateTimeSec, toISODate } from '../lib/format';
 import PageHeader from '../components/PageHeader';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import { cartActionLabel, cartColorMeta } from '../cartStatuses';
 import { ACTION_LABELS, SEVERITY_META, STATUS_META } from '../status';
 import { CI_QR_ATTR_LABELS, CI_QR_DEFAULT_FIELDS } from '../qrFields';
 import { copyText } from '../utils/clipboard';
@@ -379,6 +381,74 @@ function MoveModal({ open, ci, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 // Карточка КЕ
 // ---------------------------------------------------------------------------
+function MfpCartridgesBlock({ ciId }) {
+  // B2: картриджи этого МФУ — текущие по слотам + последние события.
+  const { data, loading, error, reload } = useAsyncList(
+    (signal) => api(`/api/ci/${ciId}/cartridges`, { signal }),
+    [ciId],
+    { initial: null },
+  );
+  const usage = (c) => {
+    if (c.used_pages == null) return c.mfp_pages_total == null ? 'счётчик недоступен' : '';
+    const res = c.resource_pages;
+    const pct = res ? Math.min(Math.round((c.used_pages / res) * 100), 100) : null;
+    return (
+      <Space size={6}>
+        <span style={{ fontSize: 12 }}>{c.used_pages.toLocaleString('ru-RU')} стр.</span>
+        {pct != null && (
+          <Progress percent={pct} size="small" style={{ width: 90, marginBottom: 0 }}
+            status={pct >= 100 ? 'exception' : pct >= 90 ? 'warning' : 'normal'} />
+        )}
+      </Space>
+    );
+  };
+  return (
+    <Card id="ci-carts" title="Картриджи" loading={loading} style={{ scrollMarginTop: 8 }}>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : (
+        data && (
+          <>
+            {data.current.length === 0 && (
+              <Typography.Text type="secondary">Установленных картриджей нет</Typography.Text>
+            )}
+            {data.current.map((c) => (
+              <div
+                key={c.id}
+                style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}
+              >
+                <Tag color={cartColorMeta(c.color).color} style={{ marginInlineEnd: 0 }}>
+                  {cartColorMeta(c.color).label}
+                </Tag>
+                <Link to={`/cartridges?mfp=${ciId}`}>{c.name}</Link>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {c.model}
+                  {c.resource_pages ? ` · ресурс ${c.resource_pages.toLocaleString('ru-RU')}` : ''}
+                </Typography.Text>
+                {usage(c)}
+              </div>
+            ))}
+            {!!data.recent.length && (
+              <div style={{ marginTop: 8 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  История по этому МФУ
+                </Typography.Text>
+                {data.recent.slice(0, 5).map((e) => (
+                  <div key={e.id} style={{ fontSize: 12, color: 'var(--cmdb-text-secondary, #888)' }}>
+                    {cartActionLabel(e.action)} · {new Date(e.created_at).toLocaleString('ru-RU')}
+                    {e.username ? ` · ${e.username}` : ''}
+                    {e.comment ? ` — ${e.comment}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      )}
+    </Card>
+  );
+}
+
 export default function CICard() {
   const { message } = AntdApp.useApp(); // R3-4: antd <App> вместо статических message.*
   const { id } = useParams();
@@ -728,6 +798,7 @@ export default function CICard() {
         {[
           ['#ci-main', 'Основное'],
           ['#ci-attrs', 'Атрибуты'],
+          ...(ci.ci_type?.code === 'mfu' ? [['#ci-carts', 'Картриджи']] : []),
           ['#ci-rels', 'Зависимости'],
           ['#ci-sw', 'ПО'],
           ['#ci-alarms', 'Аварии'],
@@ -825,6 +896,12 @@ export default function CICard() {
             </Descriptions>
           </Card>
         </Col>
+
+        {ci.ci_type?.code === 'mfu' && (
+          <Col xs={24}>
+            <MfpCartridgesBlock ciId={ci.id} />
+          </Col>
+        )}
 
         <Col xs={24} md={12}>
           <Card id="ci-rels" style={{ scrollMarginTop: 8 }}
