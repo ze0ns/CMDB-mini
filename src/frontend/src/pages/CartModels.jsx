@@ -1,7 +1,7 @@
 import {
   ThunderboltOutlined,
   DeleteOutlined,
-  DisconnectOutlined,
+  LinkOutlined,
   EditOutlined,
   PlusOutlined,
   RadarChartOutlined,
@@ -85,14 +85,28 @@ function CartModelsTab({ cart, mfpModels, canWrite, isAdmin, refreshAll }) {
       {
         title: 'Совместимость',
         dataIndex: 'mfp_models',
-        render: (list) =>
-          list.length ? (
+        render: (list, r) => {
+          const tag = list.length ? (
             <Tooltip title={list.map((m) => m.display).join(', ')}>
               <Tag>{list.length} мод. МФУ</Tag>
             </Tooltip>
           ) : (
             <Tag color="orange">не задана</Tag>
-          ),
+          );
+          if (!canWrite) return tag;
+          return (
+            <span
+              style={{ cursor: 'pointer' }}
+              role="presentation"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCompatFor(r);
+              }}
+            >
+              {tag}
+            </span>
+          );
+        },
       },
       {
         title: 'Единиц (склад/в работе)',
@@ -118,13 +132,15 @@ function CartModelsTab({ cart, mfpModels, canWrite, isAdmin, refreshAll }) {
                 aria-label={`Изменить модель ${r.model}`}
                 onClick={() => setFormState({ open: true, model: r })}
               />
-              <Button
-                size="small"
-                type="text"
-                icon={<DisconnectOutlined />}
-                aria-label={`Совместимость модели ${r.model}`}
-                onClick={() => setCompatFor(r)}
-              />
+              <Tooltip title="Совместимость с моделями МФУ">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<LinkOutlined />}
+                  aria-label={`Совместимость модели ${r.model}`}
+                  onClick={() => setCompatFor(r)}
+                />
+              </Tooltip>
               {isAdmin && (
                 <Popconfirm
                   title={`Удалить модель ${r.model}?`}
@@ -180,6 +196,7 @@ function CartModelsTab({ cart, mfpModels, canWrite, isAdmin, refreshAll }) {
         mfpModels={mfpModels}
         canWrite={canWrite}
         isAdmin={isAdmin}
+        refreshAll={refreshAll}
         onClose={() => setCompatFor(null)}
         onSaved={() => {
           setCompatFor(null);
@@ -277,11 +294,13 @@ function CartModelFormModal({ state, onClose, onSaved }) {
   );
 }
 
-function CompatDrawer({ model, mfpModels, canWrite, isAdmin, onClose, onSaved }) {
+function CompatDrawer({ model, mfpModels, canWrite, isAdmin, onClose, onSaved, refreshAll }) {
   const { message } = AntdApp.useApp();
   const [selected, setSelected] = useState(null); // null = не инициализирован
   const [saving, setSaving] = useState(false);
   const [suggestions, setSuggestions] = useState(null);
+  const [newMfp, setNewMfp] = useState('');
+  const [adding, setAdding] = useState(false);
 
   const open = !!model;
   const ids = selected ?? (model ? model.mfp_models.map((m) => m.id) : []);
@@ -289,6 +308,23 @@ function CompatDrawer({ model, mfpModels, canWrite, isAdmin, onClose, onSaved })
     value: m.id,
     label: `${m.display} — ${m.canonical} (${m.mfp_count} устр.)`,
   }));
+
+  const addMfp = async () => {
+    const display = newMfp.trim();
+    if (!display) return;
+    setAdding(true);
+    try {
+      const created = await api('/api/mfp-models', { method: 'POST', body: { display } });
+      setSelected([...ids, created.id]);
+      setNewMfp('');
+      message.success(`Модель «${created.display}» заведена в реестр и выбрана в матрице`);
+      refreshAll();
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setAdding(false);
+    }
+  };
 
   const suggest = async () => {
     try {
@@ -326,19 +362,36 @@ function CompatDrawer({ model, mfpModels, canWrite, isAdmin, onClose, onSaved })
     >
       <Typography.Paragraph type="secondary">
         Установка картриджа этой модели разрешена только на перечисленные модели
-        МФУ (жёсткая проверка при установке). Подсказки по сериям — эвристика,
-        сверяйте с каталогом производителя.
+        МФУ (жёсткая проверка при установке). Если нужной модели МФУ нет в
+        списке — заведите её здесь же (кнопка «Завести»), она сразу попадёт в
+        матрицу. Подсказки по сериям — эвристика, сверяйте с каталогом
+        производителя.
       </Typography.Paragraph>
       <Select
         mode="multiple"
         style={{ width: '100%', marginBottom: 12 }}
-        placeholder="Модели МФУ"
+        placeholder={mfpModels.length ? 'Модели МФУ' : 'Реестр пуст — заведите модель ниже'}
         disabled={!canWrite}
         value={ids}
         onChange={(v) => setSelected(v)}
         options={options}
         optionFilterProp="label"
       />
+      {canWrite && (
+        <Space.Compact style={{ width: '100%', marginBottom: 12 }}>
+          <Input
+            placeholder="Нужной модели МФУ нет в реестре? Например: Kyocera TASKalfa 8335ci"
+            aria-label="Новая модель МФУ"
+            maxLength={128}
+            value={newMfp}
+            onChange={(e) => setNewMfp(e.target.value)}
+            onPressEnter={addMfp}
+          />
+          <Button icon={<PlusOutlined />} loading={adding} disabled={!newMfp.trim()} onClick={addMfp}>
+            Завести
+          </Button>
+        </Space.Compact>
+      )}
       {isAdmin && !!suggestions?.length && (
         <Space wrap style={{ marginBottom: 12 }}>
           {suggestions.map((s) => (

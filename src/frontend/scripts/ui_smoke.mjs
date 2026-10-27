@@ -2403,6 +2403,110 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   console.log('OK: 19 — B5: статусы картриджей, предпросмотр выдачи номеров, CSV-экспорт');
 }
 
+// 20. Фикс тупика совместимости: drawer открывается кликом по тегу колонки,
+// недостающая модель МФУ заводится прямо в drawer и сразу выбирается, матрица
+// сохраняется. tmp-данные (модель+канон) снимаются в finally.
+{
+  const nav20 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jget = async (path) => (await nodeFetch(BASE + path, { headers: H })).json();
+  const jcall = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, await r.json().catch(() => null)];
+  };
+  const ts = String(Date.now()).slice(-7);
+  const model = `TK-SM-D${ts}`;
+  const canon = `TASKalfa SM-D${ts}`;
+  let cmId = null;
+  try {
+    const [cmS, cm] = await jcall('/api/cart-models', { model, color: 'k', resource_pages: 1000 });
+    if (cmS !== 201) throw new Error(`20: tmp-модель — ${cmS}`);
+    cmId = cm.id;
+    nav20('/cart-models');
+    await waitFor(() => doc.querySelector('.ant-tabs-tab'), '20: /cart-models не открылся');
+    const rowOf = () =>
+      [...doc.querySelectorAll('tbody tr.ant-table-row')].find((tr) =>
+        tr.textContent.includes(model),
+      );
+    await waitFor(rowOf, '20: tmp-модель не видна в таблице');
+    // 1) drawer открывается КЛИКОМ ПО ТЕГУ КОЛОНКИ (discoverability-фикс)
+    const drawerOf = () =>
+      [...doc.querySelectorAll('.ant-drawer')].find((d) =>
+        (d.textContent || '').includes(`Совместимость: ${model}`),
+      );
+    let opened = false;
+    for (let i = 0; i < 3 && !opened; i += 1) {
+      const tr = await waitFor(rowOf, '20: строка пропала');
+      const clickable = tr.querySelector('span[style*="cursor"]');
+      if (!clickable) throw new Error('20: тег совместимости некликабелен');
+      clickable.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      try {
+        await waitFor(drawerOf, `20: drawer не открылся (попытка ${i + 1})`, 3000);
+        opened = true;
+      } catch {
+        /* строка могла перерисоваться до коммита состояния — повторим клик */
+      }
+    }
+    if (!opened) throw new Error('20: drawer совместимости не открылся за 3 попытки');
+    const drawer = drawerOf();
+    // 2) недостающий канон заводим ПРЯМО в drawer (главный фикс) — он
+    //    должен добавиться в матрицу автоматически
+    const inp = drawer.querySelector('input[aria-label="Новая модель МФУ"]');
+    if (!inp) throw new Error('20: нет поля инлайн-создания канона');
+    setInput(inp, canon);
+    const addBtn = [...drawer.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('Завести'),
+    );
+    addBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('заведена в реестр и выбрана'),
+      '20: инлайн-создание канона не сработало',
+    );
+    await waitFor(
+      () =>
+        [...drawer.querySelectorAll('.ant-select-selection-item')].some((t) =>
+          t.textContent.includes(canon),
+        ),
+      '20: новый канон не попал в выбранную матрицу',
+    );
+    // 3) сохраняем матрицу — тост (портал!) и тег строки «1 мод. МФУ»
+    const saveBtn = [...drawer.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('Сохранить матрицу'),
+    );
+    saveBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Матрица совместимости сохранена'),
+      '20: сохранение матрицы не подтверждено',
+    );
+    await waitFor(
+      () => {
+        const tr = rowOf();
+        return tr && tr.textContent.includes('1 мод. МФУ');
+      },
+      '20: тег строки не показал 1 мод. МФУ',
+    );
+    console.log(`OK: 20 — совместимость: drawer с инлайн-созданием канона «${canon}»`);
+  } finally {
+    // dev-база живая: чистим tmp-канон и tmp-модель (порядок важен: сначала
+    // снять compat, иначе DELETE модели даст 409)
+    if (cmId != null) {
+      await jcall(`/api/cart-models/${cmId}/compat`, { mfp_model_ids: [] }, 'PUT');
+      await jcall(`/api/cart-models/${cmId}`, undefined, 'DELETE');
+    }
+    const mfps = await jget('/api/mfp-models');
+    const created = mfps.find((m) => m.display === canon);
+    if (created) await jcall(`/api/mfp-models/${created.id}`, undefined, 'DELETE');
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');
