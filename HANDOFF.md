@@ -128,6 +128,43 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: B3 домена картриджей — заявки на закупку — ВЫПОЛНЕНО (`e0de1f7`)
+
+`/api/requests` (requests.py): CRUD + автомат DRAFT(«В закупку»)→ORDERED(«В
+закупке»)→RECEIVED/CANCELLED; номер ЗК‑ГГГГ‑NNNN — счётчик в
+integration_setting["purchase_counter"] (смена года = рестарт). Приёмка
+`POST /{id}/receive {lines:[{item_id,qty}]}` — частичная: per‑line
+received_qty, каждая единица приёмки = новый Cartridge in_stock «модель №N»
+(N от ФАКТИЧЕСКОГО числа единиц модели) + purchase_request_id; полное покрытие
+— автозакрытие RECEIVED. Cancel — ADMIN, только пока не было приёмки (409
+иначе). Delete — draft/cancelled свободно; received — только когда все
+созданные единицы удалены (защита трассировки). Frontend /requests: Segmented
+статусов, редактор позиций (Select+InputNumber), модалка приёмки с
+остатками/строкой, drawer с позициями и ссылками на склад; меню «Закупки
+(картриджи)». Тесты +7, smoke 17/17v сквозные (tmp‑данные + hard‑cleanup в
+finally).
+
+**Два реальных бага найдены smoke'ами (важнее самого B3):**
+1. useQueryState: сетевой setState базировался на `prev` из React Router —
+   при двух быстрых setSt (снял ✕ фильтр → клик сегмента «Все») второй патч
+   мерджелился с устаревшим prev и ВОЗВРАШАЛ снятый фильтр в URL. Исправлено:
+   база — фактический window.location.search. Симптом в smoke: «Всего: 2/388»
+   после снятия фильтра; в UI — «фильтр воскресает».
+2. antd скрывает пагинацию на пустом списке: гейты waitFor по 'Всего:'
+   нестабильны для viewer/пустых реестров — использовать уникальные элементы
+   страницы (placeholder поиска + заголовок колонки). Так же requestId/number
+   для cleanup брать из API‑дифа (id > before), а не из DOM.
+3. (вспомнили) Параллельные smoke+rebuild в одном сообщении — взаимошум
+   (R2‑4/5d «флейки» этой сессии были они). Правило: ОДИН инструмент с smoke
+   или docker‑up на сообщение, всегда.
+
+**Проверено**: pytest **269** (+7), vitest 14, lint 0, build; admin+viewer
+smoke ALL PASSED. Задеплоено. Dev‑БД вычищена от leftover'ов прерванных
+ прогонов (пустые заявки/TK‑SM модели удалены; canonical‑модели МФУ на месте).
+
+B4 (ресурс/Zabbix‑job «Page count total», плитки дашборда, recommended‑заявки
+по alarms) и B5 (статусы в Settings, CSV, инв.номера, GlobalSearch) —следующий шаг.
+
 ## Session Handoff — 2026‑10‑27: B2 домена картриджей — реестр, автомат, установка в МФУ — ВЫПОЛНЕНО (`d1971b2`)
 
 `app/routers/cartridges.py` + `/api/cartridges` (list/detail/create/patch/
