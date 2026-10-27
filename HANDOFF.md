@@ -128,6 +128,47 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: B2 домена картриджей — реестр, автомат, установка в МФУ — ВЫПОЛНЕНО (`d1971b2`)
+
+`app/routers/cartridges.py` + `/api/cartridges` (list/detail/create/patch/
+transition/delete/meta) и `/api/ci/{id}/cartridges`. Автомат
+IN_STOCK<->IN_USE<->SERVICE->DISCARDED (терминальный) с жёсткими правилами:
+установка только в mfu, канон модели обязан быть в реестре (canonical/alias,
+иначе 422 с подсказкой про discover) И в матрице cart_compat; слот (mfp,color)
+не занят (409 + partial-unique uq_cartridge_mfp_slot как страховка);
+SERVICE->IN_STOCK = возврат (refill_count+1); каждое изменение — cartridge_event.
+installed/last_removed_counter — снапшоты attributes.pages_total (для B4).
+
+Frontend: страница /cartridges (Segmented статусов + поиск + модалки
+оприходования/перевода с пикером МФУ и пометкой занятых слотов + drawer с
+историей), блок #ci-carts в карточке МФУ, витрина src/cartStatuses.js,
+меню «Картриджи»/«Модели картриджей».
+
+**Harness-уроки B2 (дороже кода):**
+- НЕ ЗАПУСКАТЬ ДВА SMOKE ПАРАЛЛЕЛЬНО — ни в каком виде, даже «быстрый viewer
+  рядом с lint». Оба процесса пишут в одну dev-БД (tmp-КЕ/модели/QR-настройки),
+  взаимно ломают waitFor-тоталы; три «мистических» падения (5b last=0,
+  13h без результата, 16 Всего:388) были именно этим. Один прогон — одна команда.
+- waitFor по ТЕКСТУ страницы, который есть и в меню («Картриджи», «Модели
+  картриджей»), вакуумный после добавления пунктов в меню — гейты только по
+  элементам страницы (.ant-tabs-tab, input[placeholder^=...]). Тот же класс,
+  что GS-якорь 27.10.
+- Кнопка, disabled до загрузки /meta: dispatchEvent('click') на disabled
+  button в jsdom всё равно вызывает обработчик (модалка открылась с пустым
+  allowed) — ждать !disabled в selector-fn waitFor.
+- Клик по кнопке в строке таблицы: узел пересоздаётся ре-рендерами
+  (meta/models подгружаются) — клик по отделившемуся узлу не доходит;
+  паттерн «повторять клик пока модалка не появилась» (как шаг 6 со ссылками).
+- Числовые тоталы в живой БД невалидны как константы: baseline берётся из
+  API-замеров ДО действий (expLoc/expLocMfu/expMfu) или проверяется наличие
+  своей строки/события, не «Всего: 1».
+- Итог smoke-гейтов: 15v/16v гейт «нет aria-label Перевести статус», не
+  text('В работу') — подписи фильтров попадают в body.
+
+**Проверено**: pytest **255** (+8 test_cartidges.py), vitest 14, lint 0,
+build; admin+viewer smoke ALL PASSED (шаги 15v/16/16v). Задеплоено.
+tmp-данные шагов 15/16 вычищаются finally (проверено: cartridge=0).
+
 ## Session Handoff — 2026‑10‑27: B1 домена картриджей — справочники моделей/канон МФУ/совместимость — ВЫПОЛНЕНО (`28ebb30`)
 
 Спецификация — в истории чата (v3, решения пользователя: «Списан» терминальный;
