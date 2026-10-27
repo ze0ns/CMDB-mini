@@ -128,6 +128,52 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: B1 домена картриджей — справочники моделей/канон МФУ/совместимость — ВЫПОЛНЕНО (`28ebb30`)
+
+Спецификация — в истории чата (v3, решения пользователя: «Списан» терминальный;
+жёсткая совместимость модель↔модель; закупка заявками (модель+кол-во); частичная
+приёмка остаётся в заявке; ресурс+страницы из Zabbix item «Page count total»;
+приёмка = N единиц сразу; WASTE отдельным «цветом»). B1 реализована, впереди B2–B5.
+
+**Что есть после B1:**
+- миграция `c4a71c9e2b10` (накатана на dev): mfp_model, cart_model, cart_compat,
+  cartridge, cartridge_event, purchase_request/item. Native-enum метки — ИМЕНА
+  участников (K/IN_USE/DRAFT…), как у ci_status; partial-unique
+  `uq_cartridge_mfp_slot(mfp_id,color) WHERE status='IN_USE'` — «один картридж
+  в слот МФУ» гарантирован БД.
+- `app/cartmodels.py`: normalize_model (NFKC+casefold+кириллические омоглифы+
+  выброс «kyocera»+дефисный канон) и suggest_mfp_canonicals (TK-1/5/8 → подстроки
+  канона; эвристика!).
+- API `/api/mfp-models`, `/api/cart-models` (RBAC: чтение всем; модели
+  ENG+ADMIN; канон-манипуляции discover/rename/aliases/delete/suggest-apply
+  ADMIN; защита 409).
+- UI `/cart-models` (вкладка моделей + вкладка канона с discover; в меню после
+  ИТ-Активов; кнопки по canWrite/isAdmin).
+- Dev-БД: канон 5 моделей МФУ засеян discover-apply (aliases покрыли
+  « TASKalfa 2554ci» и «M5521сdn» с кириллицей). Каталог картриджей пуст —
+  админ заводит модели/совместимость в UI (ресурсы из каталога производителя!).
+
+**B2 (следующая фаза) контракты:** CartridgeService с ALLOWED-автоматом
+(in_stock↔in_use↔service→discarded), переходы install/remove (жёсткая
+совместимость + занятость слота + installed_counter из attributes.pages_total),
+реестр /cartridges + фильтры + CICard-блок слотов + smoke 16. Таблицы уже есть.
+
+**Harness-уроки этого захода:**
+- Тестовая БД (cmdb_test) переживает правку миграции, которая уже применена
+  (alembic_version в head) — при изменении unfinalized ревизии нужен
+  `DROP DATABASE cmdb_test WITH (FORCE)`, conftest пересоздаёт и накатывает заново.
+  Иначе — ложные DataError «значение не помещается» из-за старых меток enum.
+- Alembic-enum: sqlalchemy.Enum(PyEnum) пишет в native-enum ИМЕНА — pg-типы в
+  миграции должны быть в тех же метках (регистр ВАЖЕН).
+- Проверка «модалка закрыта» scope-by-title невозможна: leave-анимация antd
+  в jsdom не завершается — оставить трюк с первым скрытым GS-wrap (см. урок 27.10).
+- В ui_smoke точка вставки перед «// 14. R3-2» — это admin-территория; для
+  viewer-проверок нужен блок внутри viewer-ветки (15v).
+
+**Проверено:** pytest **247** (+6), vitest 14, lint 0, build; admin+viewer smoke
+ALL PASSED (шаги 15/15v); задеплоено (backend restart, alembic upgrade dev,
+frontend rebuild).
+
 ## Session Handoff — 2026‑10‑27: Фича — глобальный фильтр «Локация» в реестре КЕ — ВЫПОЛНЕНО (`eb83e8d`)
 
 Сценарий: сначала сузить по локации, затем выбирать тип. Серверный exact-фильтр
