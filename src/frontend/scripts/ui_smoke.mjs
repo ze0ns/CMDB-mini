@@ -203,7 +203,7 @@ userInput
 
 // 3. дашборд (ТЗ 6.1: сводка по ИТ-активам, лицензии, критичные алармы)
 await waitFor(() => text().includes('Всего ИТ-активов'), 'dashboard');
-for (const block of ['ИТ-активы по статусам', 'Проблемы с лицензиями', 'Zabbix: критичные алармы']) {
+for (const block of ['ИТ-активы по статусам', 'Проблемы с лицензиями', 'Zabbix: критичные алармы', 'Учёт картриджей']) {
   if (!text().includes(block)) throw new Error(`блок дашборда не отрисован: ${block}`);
 }
 console.log('OK: дашборд — все блоки отрисованы');
@@ -2328,6 +2328,38 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     });
     await nodeFetch(BASE + `/api/cart-models/${cm.id}`, { method: 'DELETE', headers: H });
   }
+}
+
+// 18. B4: карточка 'Zabbix: страницы печати' в Настройках + ручной сбор
+// (в dev сбор выключен настройкой cart_pages -> ожидаем честный 'skipped').
+{
+  const nav18 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  nav18('/admin/settings');
+  await waitFor(() => doc.querySelector('.ant-tabs-tab'), '18: настройки не открылись');
+  await waitFor(
+    () => text().includes('Страницы печати') || text().includes('страницы печати'),
+    '18: карточка страниц не отрисована',
+  );
+  const syncBtn = await waitFor(
+    () => {
+      const b = [...doc.querySelectorAll('button')].find((x) => x.textContent.includes('Собрать сейчас'));
+      return b && !b.disabled ? b : null;
+    },
+    '18: кнопка ручного сбора недоступна',
+  );
+  syncBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  // toast рендерится порталом ВНЕ #root — проверять body, а не text()
+  await waitFor(
+    () =>
+      doc.body.textContent.includes('Пропущено') ||
+      doc.body.textContent.includes('обновлено') ||
+      doc.body.textContent.includes('Ошибка'),
+    '18: нет ответа на ручной сбор',
+  );
+  console.log('OK: 18 — счётчик страниц: карточка в настройках и ручной сбор отвечают');
 }
 
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),

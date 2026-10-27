@@ -25,9 +25,17 @@ class FakeZabbix:
         def get(self, **kwargs):
             return self._data
 
-    def __init__(self, hosts, triggers):
+    class _Items:
+        def __init__(self, data):
+            self._data = data
+
+        def get(self, **kwargs):
+            return self._data
+
+    def __init__(self, hosts, triggers, items=None):
         self.host = self._Hosts(hosts)
         self.trigger = self._Triggers(triggers)
+        self.item = self._Items(items or [])
 
     def login(self, **kwargs):
         pass
@@ -156,4 +164,23 @@ def fake_employee_entries():
              "userAccountControl": "514",
              "distinguishedName": "CN=Petrova Anna,OU=Users,DC=corp",
          }},
+    ]
+
+
+def fake_items():
+    return [
+        {
+            "itemid": "20001", "hostid": "10001",
+            "name": "Page count total", "lastvalue": "12345",
+        },
+        {
+            # подстрока вместо exact — фолбэк матчинга
+            "itemid": "20002", "hostid": "10002",
+            "name": "Device Page count total (color)", "lastvalue": "777",
+        },
+        {
+            # мусор в значении — хост пропускается без падения
+            "itemid": "20003", "hostid": "10004",
+            "name": "Page count total", "lastvalue": "n/a",
+        },
     ]

@@ -14,6 +14,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.db import SessionLocal
 from app.integrations import ad as ad_sync
+from app.integrations import cartpages as cartpages_sync
 from app.integrations import zabbix as zabbix_sync
 
 log = logging.getLogger("cmdb.scheduler")
@@ -44,6 +45,19 @@ def _job_zabbix_alarms() -> None:
         db.close()
 
 
+def _job_cart_pages() -> None:
+    """B4: счётчик страниц печати МФУ из Zabbix (item «Page count total»)."""
+    db = SessionLocal()
+    try:
+        result = cartpages_sync.sync_pages(db)
+        if result["status"] != "skipped":
+            log.info("cart pages: %s", result)
+    except Exception:
+        log.exception("cart pages sync failed")
+    finally:
+        db.close()
+
+
 def _job_ad() -> None:
     db = SessionLocal()
     try:
@@ -65,6 +79,7 @@ def _schedule_from_settings() -> None:
     try:
         zset = zabbix_sync.get_settings(db)
         aset = ad_sync.get_settings(db)
+        cset = cartpages_sync.get_settings(db)
     finally:
         db.close()
 
@@ -85,6 +100,17 @@ def _schedule_from_settings() -> None:
         for job_id in ("zabbix_hosts", "zabbix_alarms"):
             if scheduler.get_job(job_id):
                 scheduler.remove_job(job_id)
+
+    # cart_pages — отдельный переключатель (B4), но требует url/token Zabbix
+    if cset.get("enabled") and zset.get("url") and zset.get("api_token"):
+        scheduler.add_job(
+            _job_cart_pages,
+            IntervalTrigger(hours=max(int(cset.get("interval_hours") or 3), 1)),
+            id="cart_pages",
+            replace_existing=True,
+        )
+    elif scheduler.get_job("cart_pages"):
+        scheduler.remove_job("cart_pages")
 
     if (
         aset.get("enabled")

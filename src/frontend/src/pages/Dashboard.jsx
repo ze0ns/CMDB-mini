@@ -23,6 +23,7 @@ import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { fmtDate, fmtDateTime, fmtTime } from '../lib/format';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_META, SEVERITY_META } from '../status';
+import { CART_STATUS_META } from '../cartStatuses';
 
 function daysTag(days) {
   const color = days <= 7 ? 'red' : days <= 14 ? 'orange' : 'blue';
@@ -179,7 +180,7 @@ export default function Dashboard() {
               { title: 'Осталось', dataIndex: 'days_left', render: daysTag },
             ]}
           />
-          <Typography.Text strong>Дефицит (превышена утилизация)</Typography.Text>
+          <Typography.Text strong>Нехватка лицензий (назначено больше, чем куплено)</Typography.Text>
           <DataTable
             size="small"
             rowKey="software_id"
@@ -231,6 +232,64 @@ export default function Dashboard() {
               },
             ]}
           />
+        </Card>
+      </Col>
+
+      <Col xs={24} md={12}>
+        <Card title="Учёт картриджей">
+          {(() => {
+            const cg = data.cartridges || {};
+            const bs = cg.by_status || {};
+            const pages = cg.pages || {};
+            return (
+              <>
+                <Space wrap size={6} style={{ marginBottom: 8 }}>
+                  {['in_stock', 'in_use', 'service', 'discarded'].map((k) => {
+                    const meta = CART_STATUS_META[k];
+                    return (
+                      <Link key={k} to={`/cartridges?status=${k}`} title="Открыть реестр с фильтром">
+                        <Tag color={meta.color}>
+                          {meta.label}: {bs[k] ?? 0}
+                        </Tag>
+                      </Link>
+                    );
+                  })}
+                  <Link to="/requests" title="Заявки на закупку">
+                    <Tag color="purple">
+                      Заявки: {cg.requests?.draft ?? 0} в закупку · {cg.requests?.ordered ?? 0} в закупке
+                    </Tag>
+                  </Link>
+                </Space>
+                {cg.recommended?.length ? (
+                  <div>
+                    <Typography.Text strong style={{ fontSize: 13 }}>
+                      Рекомендуем докупить
+                    </Typography.Text>
+                    <div style={{ marginTop: 4 }}>
+                      {cg.recommended.map((r) => (
+                        <div key={`${r.model}-${r.mfp_id}`} style={{ fontSize: 13 }}>
+                          <Link to={`/requests?q=${encodeURIComponent(r.model || '')}`}>
+                            {r.model || '—'}
+                          </Link>{' '}
+                          <Typography.Text type="secondary">
+                            {r.mfp_name} · {r.reason}
+                          </Typography.Text>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <Typography.Text type="secondary">Рекомендаций нет — ресурс и аварии в норме</Typography.Text>
+                )}
+                <div style={{ marginTop: 8 }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    Счётчик страниц: {pages.with_pages ?? 0}/{pages.mfu_total ?? 0} МФУ
+                    {pages.sync_enabled ? '' : ' · сбор выключен (Настройки → Zabbix)'}
+                  </Typography.Text>
+                </div>
+              </>
+            );
+          })()}
         </Card>
       </Col>
       </Row>

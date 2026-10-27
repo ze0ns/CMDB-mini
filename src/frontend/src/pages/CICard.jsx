@@ -381,7 +381,7 @@ function MoveModal({ open, ci, onClose, onSaved }) {
 // ---------------------------------------------------------------------------
 // Карточка КЕ
 // ---------------------------------------------------------------------------
-function MfpCartridgesBlock({ ciId }) {
+function MfpCartridgesBlock({ ciId, pagesTotal, pagesSyncedAt }) {
   // B2: картриджи этого МФУ — текущие по слотам + последние события.
   const { data, loading, error, reload } = useAsyncList(
     (signal) => api(`/api/ci/${ciId}/cartridges`, { signal }),
@@ -409,6 +409,13 @@ function MfpCartridgesBlock({ ciId }) {
       ) : (
         data && (
           <>
+            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 6 }}>
+              {pagesTotal != null
+                ? `Всего напечатано страниц: ${Number(pagesTotal).toLocaleString('ru-RU')}${
+                    pagesSyncedAt ? ` · обновлено ${new Date(pagesSyncedAt).toLocaleString('ru-RU')}` : ''
+                  }`
+                : 'Счётчик страниц не собран (интеграция Zabbix — в настройках)'}
+            </Typography.Text>
             {data.current.length === 0 && (
               <Typography.Text type="secondary">Установленных картриджей нет</Typography.Text>
             )}
@@ -899,7 +906,7 @@ export default function CICard() {
 
         {ci.ci_type?.code === 'mfu' && (
           <Col xs={24}>
-            <MfpCartridgesBlock ciId={ci.id} />
+            <MfpCartridgesBlock ciId={ci.id} pagesTotal={ci.attributes?.pages_total} pagesSyncedAt={ci.attributes?.pages_synced_at} />
           </Col>
         )}
 

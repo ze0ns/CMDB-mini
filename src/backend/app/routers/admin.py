@@ -16,6 +16,7 @@ from app import lifecycle
 from app import qr as qr_sync
 from app.integrations import ad as ad_sync
 from app.integrations import org as org_sync
+from app.integrations import cartpages as cartpages_sync
 from app.integrations import zabbix as zabbix_sync
 from app.models import (
     AttributeDef,
@@ -342,6 +343,65 @@ def trigger_zabbix_sync(db: DbSession, user: CurrentUser):
 )
 def trigger_zabbix_alarms(db: DbSession, user: CurrentUser):
     return zabbix_sync.sync_alarms(db)
+
+
+# ---------------------------------------------------------------------------
+# B4: счётчик страниц печати МФУ (Zabbix item «Page count total»)
+# ---------------------------------------------------------------------------
+class CartPagesSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    item_name_pattern: str = Field(default="Page count total", min_length=1, max_length=128)
+    interval_hours: int = Field(default=3, ge=1, le=168)
+
+
+@router.get(
+    "/integrations/cart-pages",
+    response_model=CartPagesSettings,
+    summary="Настройки счётчика страниц МФУ",
+)
+def get_cart_pages_settings(db: DbSession):
+    v = cartpages_sync.get_settings(db)
+    return CartPagesSettings(
+        enabled=bool(v.get("enabled")),
+        item_name_pattern=v.get("item_name_pattern") or "Page count total",
+        interval_hours=int(v.get("interval_hours") or 3),
+    )
+
+
+@router.put(
+    "/integrations/cart-pages",
+    dependencies=[require_role(Role.ADMIN)],
+    response_model=CartPagesSettings,
+    summary="Сохранить настройки счётчика страниц",
+)
+def put_cart_pages_settings(payload: CartPagesSettings, db: DbSession, user: CurrentUser):
+    from app.integrations.scheduler import reload_scheduler
+
+    value = {
+        "enabled": payload.enabled,
+        "item_name_pattern": payload.item_name_pattern.strip(),
+        "interval_hours": payload.interval_hours,
+    }
+    cartpages_sync.save_settings(db, value)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username if user else None,
+        field_name="cart_pages", new_value=value,
+    )
+    db.commit()
+    reload_scheduler()
+    return CartPagesSettings(**value)
+
+
+@router.post(
+    "/integrations/cart-pages/sync",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Собрать счётчик страниц с Zabbix сейчас",
+)
+def trigger_cart_pages_sync(db: DbSession, user: CurrentUser):
+    return cartpages_sync.sync_pages(db)
 
 
 @router.post(
