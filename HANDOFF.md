@@ -128,6 +128,59 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: B5 домена картриджей — витрина статусов, инв. номера, CSV, поиск — ВЫПОЛНЕНО (`adab826`)
+
+Домен картриджей (B1–B5) завершён целиком.
+
+**Бэкенд.** `app/cartlifecycle.py` — настройка `cart_lifecycle` (паттерн
+lifecycle.py, отдельный ключ: сохранение этапов КЕ не затирает картриджные и
+наоборот; hex проходит сквозняком — ради ColorPicker в переиспользованном
+редакторе). `inventory.py` — отдельная лента `cart_inventory` (свой template +
+last_seq, КЕ-номера и картриджные не конфликтуют значениями). admin:
+GET/PUT /integrations/cart-lifecycle (PUT ADMIN; clean_stages требует ПОЛНЫЙ
+набор из 4 статусов — неизвестный/пустой/неполный 422), GET/preview/PUT
+/integrations/cart-inventory, POST /cart-inventory/generate (ADMIN;
+dry_run ничего не фиксирует через db.rollback(), боевая выдача: inv_no только
+пустым, занятые значения пропускаются, счётчик продолжается, model_contains).
+cartridges: meta.statuses строится из витрины (подписи/цвета/enabled сразу
+видны во всех потребителях), GET /api/cartridges/export — серверный CSV
+(BOM+';', фильтры/сортировка как у списка, метки из витрины, OWASP-escape).
+Миграций нет: inv_no существовал с B1.
+
+**Фронт.** lifecycle.js: bootstrap тянет ОБЕ настройки (Promise.all;
+cart-lifecycle со resilient .catch(null)) и мутирует CART_STATUS_META — одна
+витрина на реестр/модалку/карточку/дашборд/GlobalSearch. Settings→Система:
+CartLifecycleCard (LifecycleSection переиспользован 1-й секцией; «не
+сохранено»-снимок как у LifecycleCard) и CartInventoryCard (шаблон +
+live-preview 350 мс + «Предпросмотр выдачи» (dry_run) + Popconfirm-выдача +
+Alert-результат). Cartridges.jsx: «Экспорт CSV» всем ролям (downloadCsv →
+a[download]), useLifecycle()-подписка, скрытые витриной статусы исключены из
+целей перевода (реестр/фильтры остаются полными — CI-прецедент).
+GlobalSearch: 4-я сущность «Картриджи» (KIND_ORDER/KIND_LABELS/toItem —
+путь /cartridges?q=имя; серверный q уже покрывал inv_no).
+
+**Уроки:**
+- Глобальная витрина-мутация общего модуля-загрузчика (lifecycle.js) — самый
+  дешёвый способ приковать серверные подписи к ВСЕМ потребителям сразу:
+  ни один компонент не правится кроме подписки на событие.
+- eslint НЕ поднимает no-undef для пропущенного импорта иконки в этом
+  конфиге — vite build тоже компилирует. SearchOutlined «улетел» бы только
+  в рантайме. Проверка: grep импортов на КАЖДЫЙ новый символ из чужих
+  библиотек (или `npx eslint --rule no-undef`).
+- Smoke 9c-паттерн экспорта (smokeReqs.length=0 → клик → a[download] →
+  префикс имени файла) переиспользован за 5 строк; saveCsv чистит <a>
+  через 1 c — stale-ссылка из более раннего шага не врёт (имя проверяется).
+
+**Проверено**: pytest exit=0 (весь набор, +6 тестов), vitest 14, lint 0,
+build; admin smoke ALL PASSED (шаг 19: карточки + dry-run + экспорт),
+viewer ALL PASSED; dev-БД чистая после смоков (cartridge/purchase_request=0,
+cart_lifecycle/cart_inventory настроек нет — дефолты). Деплой: backend
+restart, frontend пересобран.
+
+**Внедрение в prod (памятка пользователю):** заполнить каталог cart_model +
+совместимость (/cart-models), включить счётчик страниц (B4), при необходимости
+настроить подписи статусов и шаблон номеров (карточки на вкладке «Система»).
+
 ## Session Handoff — 2026‑10‑27: B4 домена картриджей — счётчик страниц (Zabbix) + дашборд — ВЫПОЛНЕНО (`31eea60`)
 
 **Бэкенд.** Новый джоб `app/integrations/cartpages.py`: `sync_pages(db, client=None)`
