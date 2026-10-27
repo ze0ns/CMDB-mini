@@ -128,6 +128,61 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: B4 домена картриджей — счётчик страниц (Zabbix) + дашборд — ВЫПОЛНЕНО (`31eea60`)
+
+**Бэкенд.** Новый джоб `app/integrations/cartpages.py`: `sync_pages(db, client=None)`
+по каждому mfu с `zabbix_host_id` тянет `client.item.get(hostids, search name)` —
+выбор item: сначала exact (casefold) совпадение имени, иначе первая подстрока;
+`lastvalue` → `CI.attributes.pages_total` + `pages_synced_at` (JSONB реассигн,
+no-touch при неизменном значении). SyncRun kind=`cart_pages`, advisory-лок
+7374202 (hosts 7374200/alarms 7374201 не трогаем), изоляция ошибок по хосту,
+skipped без SyncRun если настройка выключена или Zabbix не настроен (url/token).
+Настройка `integration_setting["cart_pages"]` = {enabled, item_name_pattern
+(дефолт «Page count total»), interval_hours (1..168)} — GET (все)/PUT (ADMIN,
+reload_scheduler)/POST `.../sync` (ADMIN). Scheduler: job `cart_pages` по
+interval_hours, требует url/token Zabbix (свой переключатель, НЕ zabbix.enabled).
+Dashboard GET `/api/dashboard` добавляет блок `cartridges`:
+`by_status` (4 статуса), `requests` {draft, ordered}, `recommended` (дедуп
+(model,mfp), лимит 12: (1) in_use с used = pages_total − installed_counter >=
+90% ресурса модели; (2) PROBLEM-аварии с заголовком тонер/toner/картридж/расход
+на mfu — если слот занят: та модель; если пуст: до 3 активных совместимых
+моделей через канон `mfp_model` (normalize_model + aliases has_key) — трассировка
+B1-справочников), `pages` {mfu_total, with_pages, sync_enabled}.
+
+**Фронт.** Settings→Интеграции: карточка «Страницы печати (Zabbix)» (switch,
+имя item, интервал, «Собрать сейчас» → success/skipped/error-сообщение).
+Dashboard: плитка «Учёт картриджей» — чипы статусов-ссылки (/cartridges?status=),
+чип заявок (/requests), «Рекомендуем докупить» (ссылки /requests?q=модель),
+покрытие счётчика + метка «сбор выключен». CICard: строка счётчика страниц
+в блоке `#ci-carts` (pages/pages_synced_at из attributes).
+
+**Уроки (дороже кода):**
+- antd `message` рендерится порталом ВНЕ `#root` — smoke-хелпер `text()`
+  (обрезан по #root) его НЕ видит; тосты проверять ТОЛЬКО через
+  `doc.body.textContent` (как 13h). Шаг 18 на этом ловил ложный таймаут.
+- В smoke-шагах нельзя ссылаться на `nav15` из block-scope другого шага —
+  локальный `const navNN` (nav18).
+- Дисциплина «одна мутация на сообщение» снова нарушена — параллельные
+  патч-скрипты двойным применением уделали scheduler.py (лечился
+  `git checkout HEAD -- file` + одиночный чистый патч) и запускали два
+  pytest/smoke одновременно (deadlock контейнеров, ложные проходы). Правило
+  железное: патч файла, docker-действия, pytest, smoke — по ОДНОЙ команде
+  за сообщение; повторные записи в тот же файл безопасны только если
+  assert-якоря не совпали (так и отсеялись клоны Settings-патча).
+
+**Проверено**: pytest 281 exit=0 (новые 6: skipped/updates/idempotent/RBAC/
+trigger/дашборд-рекомендации; fakes.py: FakeZabbix._Items + fake_items),
+vitest 14, lint 0, build; admin smoke ALL PASSED (шаг 18 + tile в дашборде),
+viewer smoke ALL PASSED; dev: Zabbix настроен (url/token есть, enabled=false —
+ручной сбор честно skipped, к Zabbix из smoke не ходили), 5/13 mfu с
+zabbix_host_id, тонер-аварий 0. Деплой backend restart + frontend build/up.
+
+**Следующий шаг**: B5 — статусы картриджей как карточка Settings (паттерн
+lifecycle.py), CSV-экспорт картриджей, инвентарные номера cartridge
+(inventory.py), cartridge в GlobalSearch. Напомнить пользователю: каталог
+cart_model/compat в dev пуст — заполнить через /cart-models (ресурсы из
+каталога Kyocera), тогда рекомендации на дашборде заработают по данным.
+
 ## Session Handoff — 2026‑10‑27: B3 домена картриджей — заявки на закупку — ВЫПОЛНЕНО (`e0de1f7`)
 
 `/api/requests` (requests.py): CRUD + автомат DRAFT(«В закупку»)→ORDERED(«В
