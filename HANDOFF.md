@@ -128,6 +128,36 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑27: Фича — глобальный фильтр «Локация» в реестре КЕ — ВЫПОЛНЕНО (`eb83e8d`)
+
+Сценарий: сначала сузить по локации, затем выбирать тип. Серверный exact-фильтр
+`?location=` (рабочий ключ `locations`, исторический `location`) добавлен в
+GET /api/ci, /grouped и /export — плоский/групповой режимы, «Показать всё» и
+CSV фильтруют одинаково. /api/ci/meta получил `locations` (distinct
+фактических значений — источник options). В CIList — Select «Локация»
+(allowClear, showSearch) ПЕРЕД «Тип КЕ», состояние в URL.
+
+**Важные harness-находки (этот день!):**
+1. **Пользователь чистит dev-БД**: за неделю исчезли тестовые КЕ (a-pc и др.) —
+   9k падал на «нет строк». Исправлено самовосстановлением фикстуры (идемпотентно,
+   admin-ветка). Любые новые шаги — только с собственными tmp-данными.
+2. **GS-«якорь» ритуал 7b был самообманом**: wait `input.global-search-input`
+   проходил вакуумно (закрытый GS без destroyOnClose остаётся смонтированным —
+   input живёт в DOM всегда). Реальный reopen/закрытие теперь: ждать ВИДИМОГО
+   wrap'а GS, кликать ✕, loop до стабильных ~300 мс, повторный guard перед
+   набором в пикере. Симптом без этого: R2-2 — rc-select терял searchValue
+   (поздний onOpen/focus-таймер → blur → clear до 300мс debounce) и запрос
+   не уходил вообще.
+3. **Модалка связи НЕ проверяема scope-по-заголовку**: ant-zoom leave в jsdom
+   не завершается, wrap остаётся видимым вечно — проверка «закрыта» обязана
+   оставаться на ПЕРВОМ (скрытом GS-)wrap контракте. Не «улучшать» до title-scope.
+4. **rc-select clear-иконка**: слушает mousedown/mouseup — диспатчить только
+   'click' недостаточно (снять фильтр ✕ в 5d).
+5. Smoke-блоки, создающие данные, гейтить `if (!VIEWER)` (helpdesk не может POST).
+
+**Проверено**: pytest **241** (+2: location-фильтр list/grouped/combo + meta),
+vitest 14, lint 0, build; admin+viewer smoke ALL PASSED (новый 5d). Задеплоено.
+
 ## Session Handoff — 2026‑10‑20: Фича — удаление атрибута из КЕ — ВЫПОЛНЕНО (`413df43`)
 
 `DELETE /api/ci/{ci_id}/attributes/{key}` (ADMIN/ENGINEER, 204): переприсваивание
