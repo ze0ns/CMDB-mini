@@ -128,6 +128,30 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑28: Картриджи, Этап 2 (отчёты) — ВЫПОЛНЕНО (`e962c3b`)
+
+GET /api/cartridges/report/stock (GROUP BY модель×статус одним запросом,
+запас склада в страницах, средний расход % живых единиц — семантика
+K-4) и /report/movements?from=&to= (cartridge_event, aware-UTC границы,
+from>to → 422); оба умеют format=csv (контракт csvx: make_rows(page,
+page_size) — вернуть [] на page>1). Роуты ДО /{cartridge_id}.
+
+UI: Tabs в реестре «Единицы | Остатки | Движение», у табов свои
+тулбары/CVS, «Расход ресурса, %» красит порогами 80/95; тестовый файл
+test_cart_reports.py (4 теста). Уроки: (1) csvx-контракт — ленивые
+make_rows c двумя аргументами, не генератор; (2) BOM первой строки CSV;
+(3) fixtures в тестфайлах объявляются @pytest.fixture() над ctx;
+(4) heredoc-патчи со вложенными тройными кавычками падают на парсинге
+— патч-скрипты через /tmp/opencode/*.py + write-инструмент.
+
+Этап 3 (стратегическое) — НЕ ВЫПОЛНЕН, зависит от решения
+пользователя: C1 заявка-из-рекомендаций, C2 цена закупа (unit_price →
+TCO в отчёте остатков), C3 QR/сканер. Пороги dashboard (≥80% в
+рекомендации) — backlog B3.
+
+Гейты: pytest exit=0, vitest 14, lint 0, build; admin+viewer smoke ALL
+PASSED; задеплоено. Push — по запросу.
+
 ## Session Handoff — 2026‑10‑28: Картриджи, UX Этап 1 (юазбилити) — ВЫПОЛНЕНО (`e3d067a`)
 
 Проведён юзабилити-аудит домена (4 сценария: закупка/установка/мониторинг/
