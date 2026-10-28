@@ -128,6 +128,18 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑28: Картриджи, UX-правки по запросу — ВЫПОЛНЕНО (`8c8c154`)
+
+(1) Инв. № и SN убраны из всего UI картриджей (колонка реестра, drawer,
+форма оприходования/POST-тело) — данные остались в БД и CSV, API/схемы
+не менялись. (2) В форме оприходования — необязательный Select
+«Совместимость с МФУ»: список моделей картриджей сужается до совместимых
+(использует CartModelOut.mfp_models, который уже приходил в
+/api/cart-models — бэкенд не тронут); каноны из meta.mfu_models.
+Урок: клики по antd-кнопкам в jsdom — только dispatchEvent(
+MouseEvent(bubbles)) + проверка портала через doc.body.textContent
+(.click() и root()-поиск не работают — повторение R4-4).
+
 ## Session Handoff — 2026‑10‑28: Картриджи, Этап 2 (отчёты) — ВЫПОЛНЕНО (`e962c3b`)
 
 GET /api/cartridges/report/stock (GROUP BY модель×статус одним запросом,
