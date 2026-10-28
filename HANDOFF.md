@@ -128,6 +128,30 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑28: Фича — локация в реестре картриджей — ВЫПОЛНЕНО (`b779027`)
+
+Колонка/фильтр «Локация» в /cartridges: backend — meta.locations (distinct
+локаций реестра UNION площадок КЕ из ci-атрибутов locations/location, паттерн
+глобального фильтра КЕ), фильтр list/export был (ilike) — подключён к UI через
+useQueryState; фронт — Select с showSearch/allowClear после поиска, колонка
+(локация раньше ютилась fallback'ом в «МФУ»), экспорт наследует фильтр.
+Тест test_location_filter_and_meta (meta/точный/подстрока/экспорт).
+
+Вскрытый назревающий trap шага 17 smoke: каталог моделей в dev вырос 18+ —
+rc-virtual-list НЕ рендерит опции вне вьюпорта dropdown'а, «opt по тексту»
+больше не детерминирован при длинном списке. Паттерн: перед waitFor опции
+ввести filter-текст в search-input селекта (showSearch+optionFilterProp=label)
++ retry mousedown. Тот же рискlatent в пикере МФУ шага 16 (13 КЕ) — пока
+проходит, чинить по факту падения.
+Также: DataTable до прихода данных рендерит Skeleton (без th) — проверки
+заголовков ждать waitFor'ом, не синхронно.
+
+Dev-данные пользователя: единицы CS-TK8335K №1..№5, локации «Карснодар»
+(опечатка!), «МТО», «Хохлова С.В.» — теперь всё видно в колонке/фильтре;
+опечатку пользователь правит сам (патч/редактор). Гейты: pytest exit=0,
+vitest 14, lint 0, build; admin+viewer smoke ALL PASSED; задеплоено.
+Push — по запросу.
+
 ## Session Handoff — 2026‑10‑28: Этап B аудита (M-1…M-6) — ВЫПОЛНЕНО (`781b367`)
 
 - M-1: sync_pages пишет через jsonb_set (SQL) по свежей строке — параллельная
