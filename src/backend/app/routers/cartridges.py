@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app import cartlifecycle, cartmodels
 from app.audit import log_action
@@ -93,6 +94,33 @@ def _resolve_mfp_model(db, ci: CI) -> MfpModel | None:
     )
 
 
+def _mfp_canon_map(db, mfp_ids: set[int]) -> dict[int, str | None]:
+    """M-6 (аудит): пакетный резолв канона для страницы списка.
+    _resolve_mfp_model на строку = до 2 запросов на единицу (N+1); здесь —
+    один select КЕ + один реестра, нормализация на Python. Семантика
+    идентична _resolve_mfp_model (canonical → иначе alias по raw)."""
+    if not mfp_ids:
+        return {}
+    models = db.scalars(select(MfpModel)).all()
+    canon_keys = {m.canonical for m in models}
+    alias_map: dict[str, str] = {}
+    for m in models:
+        for key in (m.aliases or {}):
+            alias_map.setdefault(key, m.canonical)
+    out: dict[int, str | None] = {}
+    for cid, attrs in db.execute(
+        select(CI.id, CI.attributes).where(CI.id.in_(mfp_ids))
+    ).all():
+        raw = (attrs or {}).get("model")
+        if not raw or not str(raw).strip():
+            out[cid] = None
+            continue
+        raw = str(raw).strip()
+        norm = cartmodels.normalize_model(raw)
+        out[cid] = norm if norm in canon_keys else alias_map.get(raw)
+    return out
+
+
 def _pages_total(ci: CI) -> int | None:
     try:
         v = (ci.attributes or {}).get("pages_total")
@@ -101,7 +129,7 @@ def _pages_total(ci: CI) -> int | None:
         return None
 
 
-def _out(db, c: Cartridge) -> CartridgeOut:
+def _out(db, c: Cartridge, canon_map: dict[int, str | None] | None = None) -> CartridgeOut:
     o = CartridgeOut(
         id=c.id,
         name=c.name,
@@ -142,8 +170,11 @@ def _out(db, c: Cartridge) -> CartridgeOut:
     ):
         o.used_pages = c.last_removed_counter - c.installed_counter
     if c.mfp_id:
-        mm = _resolve_mfp_model(db, c.mfp)
-        o.mfp_model_canonical = mm.canonical if mm else None
+        if canon_map is not None:
+            o.mfp_model_canonical = canon_map.get(c.mfp_id)
+        else:
+            mm = _resolve_mfp_model(db, c.mfp)
+            o.mfp_model_canonical = mm.canonical if mm else None
     return o
 
 
@@ -213,8 +244,10 @@ def list_cartridges(
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
+    canon_map = _mfp_canon_map(db, {c.mfp_id for c in rows if c.mfp_id})
     return Page[CartridgeOut](
-        items=[_out(db, c) for c in rows], total=total, page=page, page_size=page_size,
+        items=[_out(db, c, canon_map=canon_map) for c in rows],
+        total=total, page=page, page_size=page_size,
     )
 
 
@@ -398,13 +431,19 @@ def create_cartridge(payload: CartridgeCreate, db: DbSession, user: CurrentUser)
         comment=(payload.comment or "").strip() or None,
     )
     db.add(c)
-    db.flush()
-    _add_event(db, c, CartridgeAction.CREATED, user, to_s=CartridgeStatus.IN_STOCK)
-    log_action(
-        db, action=AuditAction.CREATE, entity_type="cartridge", entity_id=c.id,
-        username=user.username if user else None, new_value=name,
-    )
-    db.commit()
+    # M-3 (аудит): предварительная проверка inv_no — check-then-write; при
+    # гонке спасает unique-индекс, но падать 500 он не должен (паттерн K-1/K-2).
+    try:
+        db.flush()
+        _add_event(db, c, CartridgeAction.CREATED, user, to_s=CartridgeStatus.IN_STOCK)
+        log_action(
+            db, action=AuditAction.CREATE, entity_type="cartridge", entity_id=c.id,
+            username=user.username if user else None, new_value=name,
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Инвентарный номер уже занят — повторите") from None
     db.refresh(c)
     return _out(db, c)
 
@@ -434,7 +473,11 @@ def patch_cartridge(cartridge_id: int, payload: CartridgePatch, db: DbSession, u
         db, action=AuditAction.UPDATE, entity_type="cartridge", entity_id=c.id,
         username=user.username if user else None, field_name="edit",
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # M-3: гонка inv_no между проверкой и записью
+        db.rollback()
+        raise HTTPException(409, "Инвентарный номер уже занят — повторите") from None
     db.refresh(c)
     return _out(db, c)
 
@@ -528,10 +571,13 @@ def transition_cartridge(
         old_value=frm.value, new_value=to.value,
     )
     db.flush()
-    # конфликт слота из-за гонки поймает partial-unique — превратим в 409
+    # M-2 (аудит): partial-unique слота при гонке даёт UniqueViolation —
+    # превращаем в честный 409. Ловим строго IntegrityError: раньше
+    # except-Exception маскировал под «слот занят» любые сбои коммита
+    # (пропаж соединения, битые FK) — дебаг начинал врать.
     try:
         db.commit()
-    except Exception:
+    except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Слот уже занят — перезагрузите список") from None
     db.refresh(c)
@@ -588,8 +634,10 @@ def mfp_cartridges(ci_id: int, db: DbSession):
         .order_by(CartridgeEvent.created_at.desc(), CartridgeEvent.id.desc())
         .limit(50)
     ).all()
+    mm = _resolve_mfp_model(db, mfp_ci)  # один канон на всю страницу (M-6)
     return MfpCartridgesOut(
         is_mfu=True,
-        current=[_out(db, c) for c in current],
+        current=[_out(db, c, canon_map={ci_id: mm.canonical if mm else None})
+                 for c in current],
         recent=[CartridgeEventOut.model_validate(e) for e in recent],
     )

@@ -407,9 +407,13 @@ function CompatDrawer({ model, mfpModels, canWrite, isAdmin, onClose, onSaved, r
         </Space>
       )}
       <Space wrap>
-        <Button icon={<ThunderboltOutlined />} disabled={!model} onClick={suggest}>
-          Подсказать по серии
-        </Button>
+        {/* M-5 (аудит): подсказки — ADMIN-only эндпоинт (эвристика «не истина»);
+            кнопка для инженера ловила бы гарантированный 403 */}
+        {isAdmin && (
+          <Button icon={<ThunderboltOutlined />} disabled={!model} onClick={suggest}>
+            Подсказать по серии
+          </Button>
+        )}
         {canWrite && (
           <Button type="primary" loading={saving} onClick={save}>
             Сохранить матрицу

@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.integrations.zabbix import (
     _acquire_lock,
@@ -123,11 +123,20 @@ def sync_pages(db, client=None) -> dict:
                 old = _parse_int((ci.attributes or {}).get("pages_total"))
                 if old == value and (ci.attributes or {}).get("pages_synced_at"):
                     continue  # не шумим в JSONB без изменения значения
-                ci.attributes = {
-                    **(ci.attributes or {}),
-                    "pages_total": value,
-                    "pages_synced_at": now_iso,
-                }
+                # M-1 (аудит): запись через jsonb_set по СВЕЖЕЙ строке, а не
+                # переприсвоением dict, загруженным до сетевых item.get. Иначе
+                # параллельная правка КЕ (другие атрибуты) терялась: stale-copy
+                # коммитился целиком поверх новых значений (lost update).
+                db.execute(
+                    text(
+                        "UPDATE ci SET attributes = jsonb_set("
+                        "jsonb_set(coalesce(attributes, '{}'::jsonb), "
+                        "'{pages_total}', to_jsonb(CAST(:v AS integer)), true), "
+                        "'{pages_synced_at}', to_jsonb(CAST(:ts AS text)), true), "
+                        "updated_at = now() WHERE id = :id"
+                    ),
+                    {"v": value, "ts": now_iso, "id": ci.id},
+                )
                 updated += 1
             except Exception:  # изоляция по хосту
                 log.exception("cart pages: host %s (ci %s)", ci.zabbix_host_id, ci.id)

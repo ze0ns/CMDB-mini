@@ -15,6 +15,7 @@ from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app import cartmodels
 from app.audit import log_action
@@ -114,12 +115,16 @@ def create_mfp_model(payload: MfpModelIn, db: DbSession, user: CurrentUser):
         raise HTTPException(409, f"Модель «{canonical}» уже в реестре")
     m = MfpModel(canonical=canonical, display=payload.display.strip())
     db.add(m)
-    db.flush()
-    log_action(
-        db, action=AuditAction.CREATE, entity_type="mfp_model", entity_id=m.id,
-        username=user.username if user else None, new_value=canonical,
-    )
-    db.commit()
+    try:
+        db.flush()
+        log_action(
+            db, action=AuditAction.CREATE, entity_type="mfp_model", entity_id=m.id,
+            username=user.username if user else None, new_value=canonical,
+        )
+        db.commit()
+    except IntegrityError:  # M-4: гонка двух «заведений» одного канона
+        db.rollback()
+        raise HTTPException(409, f"Модель «{canonical}» уже в реестре") from None
     return _mfp_out(db, m, _canon_counts(db))
 
 
@@ -248,7 +253,11 @@ def delete_mfp_model(model_id: int, db: DbSession, user: CurrentUser):
         db, action=AuditAction.DELETE, entity_type="mfp_model", entity_id=m.id,
         username=user.username if user else None, old_value=m.canonical,
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # M-4: compat успели добавить параллельно
+        db.rollback()
+        raise HTTPException(409, "Модель успели связать с картриджем — повторите") from None
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +420,11 @@ def delete_cart_model(model_id: int, db: DbSession, user: CurrentUser):
         db, action=AuditAction.DELETE, entity_type="cart_model", entity_id=cm.id,
         username=user.username if user else None, old_value=cm.model,
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # M-4: единица/позиция заявки появились в окне гонки
+        db.rollback()
+        raise HTTPException(409, "Модель успели использовать — повторите") from None
 
 
 @router.put(
@@ -438,7 +451,11 @@ def put_compat(model_id: int, payload: CompatIn, db: DbSession, user: CurrentUse
         username=user.username if user else None, field_name="compat",
         new_value=",".join(str(i) for i in ids),
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # M-4: модель МФУ удалена параллельно (FK cart_compat)
+        db.rollback()
+        raise HTTPException(409, "Реестр изменился параллельно — обновите список") from None
     db.refresh(cm)
     return _cart_out(db, cm)
 

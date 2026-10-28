@@ -80,7 +80,7 @@ def _next_number(db) -> str:
     return number
 
 
-def _out(db, r: PurchaseRequest) -> PurchaseRequestOut:
+def _out(db, r: PurchaseRequest, units_hint: int | None = None) -> PurchaseRequestOut:
     items = []
     for it in r.items:
         cm = it.cart_model
@@ -92,9 +92,12 @@ def _out(db, r: PurchaseRequest) -> PurchaseRequestOut:
             "qty": it.qty,
             "received_qty": it.received_qty,
         })
-    units = db.scalar(
-        select(func.count(Cartridge.id)).where(Cartridge.purchase_request_id == r.id)
-    ) or 0
+    if units_hint is None:  # M-6: список отдаёт готовый map, синглтон — считает сам
+        units_hint = db.scalar(
+            select(func.count(Cartridge.id)).where(
+                Cartridge.purchase_request_id == r.id
+            )
+        ) or 0
     return PurchaseRequestOut(
         id=r.id,
         number=r.number,
@@ -104,7 +107,7 @@ def _out(db, r: PurchaseRequest) -> PurchaseRequestOut:
         created_at=r.created_at,
         updated_at=r.updated_at,
         items=items,
-        units_created=units,
+        units_created=units_hint,
     )
 
 
@@ -182,8 +185,15 @@ def list_requests(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
+    # M-6: количество трассированных единиц — один GROUP BY вместо запроса на строку
+    counts = dict(db.execute(
+        select(Cartridge.purchase_request_id, func.count(Cartridge.id))
+        .where(Cartridge.purchase_request_id.in_([r.id for r in rows]))
+        .group_by(Cartridge.purchase_request_id)
+    ).all()) if rows else {}
     return Page[PurchaseRequestOut](
-        items=[_out(db, r) for r in rows], total=total, page=page, page_size=page_size,
+        items=[_out(db, r, units_hint=counts.get(r.id, 0)) for r in rows],
+        total=total, page=page, page_size=page_size,
     )
 
 
