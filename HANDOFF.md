@@ -128,6 +128,28 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑28: Отчёт «Ремонты» (КЕ в ремонте) — ВЫПОЛНЕНО (`69e1e89`)
+
+GET /api/ci/report/repairs (+format=csv): строки КЕ со статусом repair;
+дата входа — ПОСЛЕДНЯЯ смена status→repair из audit_log (field_name=status,
+new_value=repair), fallback updated_at если создана сразу в ремонте;
+комментарий=CI.description; локация из attrs locations/location. Дата
+возврата — отдельный столбец CI.repair_returned_at (миграция d5b8e1f3a7c2),
+НЕ атрибут: редактор карточки шлёт весь attributes-словарь → неизвестный
+ключ упал бы на _validate_attributes(422) или стёр бы дату. POST
+/api/ci/{id}/repair-return: admin/engineer, 422 вне статуса repair.
+UI: страница /repairs (Repairs.jsx) + меню «Ремонты» (ToolOutlined); колонки,
+кнопка «Отметить возврат» (модал DatePicker), Экспорт CSV; viewer читает.
+App.jsx/AppLayout.jsx — ЧИСТЫЙ СТЕЙДЖ (HEAD+мои строки через hash-object,
+чужой WIP остался ` M` в worktree) — стандартный приём для смешанных файлов.
+Smoke шаг 21 (tmp-КЕ in→repair→отчёт→модал→дата через API→рендер, tmp
+DELETE в finally). DatePicker в smoke не трогаем (jsdom капризен) — дату
+ставим API, проверяем только открытие модалки и рендер значения.
+
+Dev-факт: 3 КЕ в статусе repair (реальные данные пользователя) — отчёт
+сразу показывает их; log «mfp_model does not exist» в backend-логах —
+устаревший (2026‑10‑27, до картридж-миграции), не регрессия.
+
 ## Session Handoff — 2026‑10‑28: Картриджи, UX-правки по запросу — ВЫПОЛНЕНО (`8c8c154`)
 
 (1) Инв. № и SN убраны из всего UI картриджей (колонка реестра, drawer,
