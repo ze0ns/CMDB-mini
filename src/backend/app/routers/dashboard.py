@@ -126,7 +126,9 @@ def get_dashboard(db: DbSession) -> dict:
             pages = int(str((mfp.attributes or {}).get("pages_total")))
         except (TypeError, ValueError):
             continue
-        used = pages - (cart.installed_counter or 0)
+        if cart.installed_counter is None:
+            continue  # K-4: без снапшота установки расход недостоверен
+        used = pages - cart.installed_counter
         if cm.resource_pages and used >= 0.9 * cm.resource_pages:
             pct = round(used / cm.resource_pages * 100)
             _add_rec(cm.model, mfp.id, mfp.name, f"ресурс исчерпан: ~{pct}%")

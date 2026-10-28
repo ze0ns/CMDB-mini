@@ -29,6 +29,7 @@ from app.models import (
     CIType,
     MfpModel,
     Role,
+    PurchaseRequestItem,
 )
 from app.schemas import (
     CompatIn,
@@ -387,6 +388,17 @@ def delete_cart_model(model_id: int, db: DbSession, user: CurrentUser):
     ) or 0
     if units:
         raise HTTPException(409, f"К модели привязано {units} ед. — удаление запрещено")
+    # Этап A (аудит): модель в позициях заявки — тот же класс 500, что и units:
+    # purchase_request_item.cart_model_id FK без ondelete.
+    reqs = db.scalar(
+        select(func.count(PurchaseRequestItem.id)).where(
+            PurchaseRequestItem.cart_model_id == cm.id
+        )
+    ) or 0
+    if reqs:
+        raise HTTPException(
+            409, f"Модель в {reqs} позиц(ях) заявок — удалите/отмените заявки сначала"
+        )
     compat = db.scalar(
         select(func.count(CartCompat.id)).where(CartCompat.cart_model_id == cm.id)
     ) or 0

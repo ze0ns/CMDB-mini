@@ -19,6 +19,8 @@ from app.models import (
     Alarm,
     AuditAction,
     AuditLog,
+    Cartridge,
+    CartridgeStatus,
     CI,
     CIMovement,
     CIStatus,
@@ -887,6 +889,22 @@ def delete_ci_attribute(ci_id: int, key: str, db: DbSession, user: CurrentUser):
 )
 def delete_ci(ci_id: int, db: DbSession, user: CurrentUser):
     ci = _get_ci(db, ci_id)
+    # K-1 (аудит 2026-10-28): FK cartridge.mfp_id — ON DELETE SET NULL. Без
+    # гейта удалённый МФУ молча оставлял картриджи «в работе» без устройства
+    # (слот не виден частичному индексу, REMOVED-событие не пишется, финальный
+    # счётчик теряется). Инвентарь важнее удобства: сначала снятие.
+    installed = db.scalar(
+        select(func.count(Cartridge.id)).where(
+            Cartridge.mfp_id == ci_id,
+            Cartridge.status == CartridgeStatus.IN_USE,
+        )
+    ) or 0
+    if installed:
+        raise HTTPException(
+            409,
+            f"На КЕ установлены картриджи ({installed}) — сначала снимите их "
+            "(реестр «Картриджи» → перевести со слота), затем удаляйте",
+        )
     name = ci.name
     db.delete(ci)
     db.flush()

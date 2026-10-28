@@ -17,7 +17,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
@@ -55,7 +56,16 @@ STATUS_LABELS = {
 }
 
 
+# K-2 (аудит 2026-10-28): сквозной счётчик номеров читается-изменяется в
+# JSONB без блокировки — параллельные заявки давали одинаковый номер и
+# второй коммит падал IntegrityError на unique number (500). Паттерн
+# pg_advisory_xact_lock — как в integrations/zabbix.py; лок держится до
+# commit транзакции заявки, поэтому второй поток ждёт и читает свежее last.
+_COUNTER_LOCK = 7374303
+
+
 def _next_number(db) -> str:
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _COUNTER_LOCK})
     year = datetime.now(timezone.utc).year
     row = db.get(IntegrationSetting, "purchase_counter")
     value = dict(row.value or {}) if row else {}
@@ -95,6 +105,19 @@ def _out(db, r: PurchaseRequest) -> PurchaseRequestOut:
         updated_at=r.updated_at,
         items=items,
         units_created=units,
+    )
+
+
+def _lock_request(db, rid: int) -> None:
+    """K-3 (аудит 2026-10-28): приёмка/переход сериализуются блокировкой
+    родительской строки. Без неё два параллельных POST /receive видели
+    received_qty=0, оба проходили лимит и создавали qty x 2 единиц на склад
+    (переприёмка с необратимыми единицами + lost update счётчика).
+    Позиции — дочерние строки той же транзакции: лок родителя их покрывает."""
+    db.execute(
+        select(PurchaseRequest.id)
+        .where(PurchaseRequest.id == rid)
+        .with_for_update()
     )
 
 
@@ -199,7 +222,11 @@ def create_request(payload: PurchaseRequestIn, db: DbSession, user: CurrentUser)
         db, action=AuditAction.CREATE, entity_type="purchase_request",
         entity_id=r.id, username=user.username if user else None, new_value=r.number,
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # defense-in-depth: гонка номера/удаленная модель
+        db.rollback()
+        raise HTTPException(409, "Заявка не создана — повторите отправку") from None
     db.refresh(r)
     return _out(db, r)
 
@@ -235,6 +262,7 @@ def patch_request(request_id: int, payload: PurchaseRequestPatch, db: DbSession,
     summary="Перевод: ordered (в закупку отправлена) / cancelled (admin)",
 )
 def transition_request(request_id: int, payload: RequestTransitionIn, db: DbSession, user: CurrentUser):
+    _lock_request(db, request_id)
     r = _get(db, request_id)
     to = payload.to
     if to == "ordered":
@@ -277,6 +305,7 @@ def receive_request(request_id: int, payload: ReceiveIn, db: DbSession, user: Cu
     """Приёмка создаёт по qty единиц модели в in_stock с именами «<модель> №N»
     (N — сквозной счётчик по модели) и трассировкой purchase_request_id.
     Полное покрытие всех позиций автоматически закрывает заявку (received)."""
+    _lock_request(db, request_id)
     r = _get(db, request_id)
     if r.status != PurchaseRequestStatus.ORDERED:
         raise HTTPException(422, "Принимать можно только заявку «в закупке»")

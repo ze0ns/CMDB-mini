@@ -125,9 +125,16 @@ def _out(db, c: Cartridge) -> CartridgeOut:
         created_at=c.created_at,
         updated_at=c.updated_at,
     )
-    if c.status == CartridgeStatus.IN_USE and c.mfp and o.mfp_pages_total is not None:
-        base = c.installed_counter if c.installed_counter is not None else 0
-        o.used_pages = max(o.mfp_pages_total - base, 0)
+    # K-4 (аудит 2026-10-28): снапшота установки нет (картридж поставили до
+    # появления счётчика) -> расход НЕВЕДОМ, а не «от нуля»: иначе на единицу
+    # вешаются пожизненные страницы устройства и дашборд ложно рекомендует закупку.
+    if (
+        c.status == CartridgeStatus.IN_USE
+        and c.mfp
+        and o.mfp_pages_total is not None
+        and c.installed_counter is not None
+    ):
+        o.used_pages = max(o.mfp_pages_total - c.installed_counter, 0)
     elif (
         c.last_removed_counter is not None
         and c.installed_counter is not None
@@ -509,7 +516,10 @@ def transition_cartridge(
         _add_event(db, c, CartridgeAction.DISPOSED, user, from_s=frm, to_s=to,
                    mfp_id=c.mfp_id, comment=payload.comment)
         c.mfp_id = None
-        c.installed_counter = None
+        # K-5 (аудит 2026-10-28): снапшот установки НЕ обнуляем — статус
+        # терминальный, обнуление необратимо убивает пару (installed, last_removed)
+        # и расход картриджа после списания не восстановить никогда.
+        # Слот освобождается ранее (съём on_use->service/in_stock обнуляет mfp_id).
 
     c.status = to
     log_action(
