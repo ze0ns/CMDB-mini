@@ -128,6 +128,33 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑28: Этап B аудита (M-1…M-6) — ВЫПОЛНЕНО (`781b367`)
+
+- M-1: sync_pages пишет через jsonb_set (SQL) по свежей строке — параллельная
+  правка других атрибутов КЕ во время джоба больше не теряется (lost update
+  stale-dict после сетевых item.get). Тест M-1 — хук внутри item.get,
+  правящий note отдельной сессией: jsonb сохраняет оба ключа.
+- M-2: transition слот-конфликт = строго IntegrityError->409 (был except-всё:
+  пропаж БД притворялся «слот занят»).
+- M-3: create/patch inv_no — IntegrityError->409 (unique-гонка).
+- M-4: cart_models — IntegrityError->409: create канона (двойное заведение),
+  put_compat (FK mfp удалён параллельно), delete mfp/cart_model (связь/единица
+  появились в окне гонки).
+- M-5: CartModels.jsx — «Подсказывать по серии» только isAdmin (эндпоинт
+  ADMIN-only; инженер ловил 403).
+- M-6: N+1: список картриджей — _mfp_canon_map (2 запроса на страницу вместо
+  до 2×N); ci/{id}/cartridges — один канон; список заявок — GROUP BY единиц.
+  NOTE: CartModel.mfp_models уже selectin (в models.py менять нечего — первая
+  попытка правки умерла на assert и ничего не записала).
+
+Тесты: tests/test_stage_b.py (4 шт, barrier-потоки). Гейты: полный pytest
+exit=0, vitest 14, lint 0, build; admin+viewer smoke ALL PASSED; задеплоено.
+Коммиты аудита: `1465f8c` (A: K-1…K-5) + `781b367` (B: M-1…M-6) + docs.
+Push — по запросу (впереди origin: 6 коммитов на момент этой записи).
+
+Этап C (не начат, вне кода): R-1 сверить пользователю TK8335×4↔3253ci по
+каталогу Kyocera; R-2 включить сбор страниц (B4). Из кода наблюдений не осталось.
+
 ## Session Handoff — 2026‑10‑28: Аудит + Этап A (5 критичных целостности картриджей) — ВЫПОЛНЕНО (`1465f8c`)
 
 Отчёт аудита: K-1…K-5 (критично), M-1…M-6 (среднее), R-1…R-3 (данные/оператор).
