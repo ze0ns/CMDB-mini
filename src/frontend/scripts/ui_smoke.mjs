@@ -2175,6 +2175,27 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     if (detail.refill_count !== 1)
       throw new Error(`16: refill_count=${detail.refill_count}, ждём 1`);
     // UX Этап-2: вкладки отчётов
+    // UX-2: форма оприходования — фильтр совместимости МФУ, без SN/инв.№
+    const intake = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((x) => x.textContent.includes('Оприходовать')),
+      '16: кнопка «Оприходовать» не отрисована',
+    );
+    intake.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Новый картридж'),
+      '16: форма оприходования не открылась',
+    );
+    const intakeModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Новый картридж'));
+    if (!intakeModal.querySelector('[aria-label="Фильтр по совместимости МФУ"]'))
+      throw new Error('16: нет фильтра совместимости МФУ при оприходовании');
+    const modalTxt = intakeModal.textContent;
+    if (modalTxt.includes('Инвентарный номер') || modalTxt.includes('Серийный номер'))
+      throw new Error('16: в форме оприходования остались SN/инв.№');
+    intakeModal.querySelector('.ant-modal-close').dispatchEvent(
+      new window.MouseEvent('click', { bubbles: true }),
+    );
+
     const tabAt = (name) =>
       [...doc.querySelectorAll('.ant-tabs-tab')].find((t) => t.textContent.includes(name));
     tabAt('Остатки').click();

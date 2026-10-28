@@ -208,9 +208,11 @@ function TransitionModal({ unit, meta, onClose, onDone }) {
 }
 
 // ---------------------------------------------------------------------------
-function CreateModal({ models, onClose, onDone }) {
+function CreateModal({ models, mfus, onClose, onDone }) {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm();
+  const [mfpSel, setMfpSel] = useState(undefined);
+  const visible = mfpSel ? models.filter((m) => (m.mfp_models || []).some((x) => x.id === mfpSel)) : models;
   const [saving, setSaving] = useState(false);
   const submit = async () => {
     setSaving(true);
@@ -221,8 +223,6 @@ function CreateModal({ models, onClose, onDone }) {
         body: {
           cart_model_id: v.cart_model_id,
           name: v.name || undefined,
-          inv_no: v.inv_no || undefined,
-          sn: v.sn || undefined,
           location: v.location || undefined,
           comment: v.comment || undefined,
         },
@@ -247,22 +247,37 @@ function CreateModal({ models, onClose, onDone }) {
       destroyOnHidden
     >
       <Form form={form} layout="vertical">
+        <Form.Item
+          label="Совместимость с МФУ"
+          tooltip="Необязательно: выберите модель МФУ — список моделей картриджей сузится до совместимых с ней"
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            aria-label="Фильтр по совместимости МФУ"
+            placeholder="Все модели (без фильтра)"
+            value={mfpSel}
+            onChange={(v) => setMfpSel(v || undefined)}
+            options={(mfus || []).map((mm) => ({ value: mm.id, label: mm.display }))}
+          />
+        </Form.Item>
         <Form.Item name="cart_model_id" label="Модель картриджа" rules={[{ required: true, message: 'Выберите модель' }]}>
           <Select
             showSearch
             optionFilterProp="label"
-            placeholder={models.length ? undefined : 'Нет активных моделей — заведите в «Модели картриджей»'}
-            options={models.map((m) => ({
+            placeholder={
+              visible.length
+                ? undefined
+                : mfpSel
+                  ? 'Для этого МФУ совместимых моделей нет'
+                  : 'Нет активных моделей — заведите в «Модели картриджей»'
+            }
+            options={visible.map((m) => ({
               value: m.id,
               label: `${m.model} · ${cartColorMeta(m.color).label}${m.resource_pages ? ` · ${m.resource_pages.toLocaleString('ru-RU')} стр.` : ''}`,
             }))}
           />
-        </Form.Item>
-        <Form.Item name="inv_no" label="Инвентарный номер">
-          <Input maxLength={64} />
-        </Form.Item>
-        <Form.Item name="sn" label="Серийный номер">
-          <Input maxLength={64} />
         </Form.Item>
         <Form.Item name="location" label="Локация" tooltip="Площадка/место хранения; при установке в МФУ подставляется локация МФУ">
           <Input maxLength={128} placeholder="Краснодар, кабинет 201…" />
@@ -293,9 +308,6 @@ function DetailDrawer({ unitId, onClose }) {
               </Descriptions.Item>
               <Descriptions.Item label="Модель">
                 {u.model} <ColorTag color={u.color} />
-              </Descriptions.Item>
-              <Descriptions.Item label="Инв. № / SN">
-                {u.inv_no || '—'} / {u.sn || '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Локация">{u.location || '—'}</Descriptions.Item>
               <Descriptions.Item label="МФУ">
@@ -623,12 +635,6 @@ export default function Cartridges() {
         render: (_, r) => <UsageCell row={r} />,
       },
       {
-        title: 'Инв. №',
-        dataIndex: 'inv_no',
-        width: 140,
-        render: (v) => v || '—',
-      },
-      {
         title: 'Заправок',
         dataIndex: 'refill_count',
         width: 90,
@@ -811,6 +817,7 @@ export default function Cartridges() {
       {formState.open && (
         <CreateModal
           models={(modelsList.data || []).filter((m) => m.active)}
+          mfus={metaList.data?.mfu_models ?? []}
           onClose={() => setFormState({ open: false })}
           onDone={() => {
             setFormState({ open: false });
