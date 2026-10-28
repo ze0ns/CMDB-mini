@@ -9,6 +9,7 @@ import {
 import {
   App as AntdApp,
   Button,
+  DatePicker,
   Descriptions,
   Drawer,
   Form,
@@ -20,6 +21,7 @@ import {
   Segmented,
   Select,
   Space,
+  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -340,6 +342,160 @@ function DetailDrawer({ unitId, onClose }) {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// UX Этап-2: вкладки отчётов в реестре картриджей.
+
+const PCT_COLORS = { warn: '#d46b08', danger: '#cf1322' };
+
+function pctColor(v) {
+  if (v == null) return undefined;
+  if (v >= 95) return PCT_COLORS.danger;
+  if (v >= 80) return PCT_COLORS.warn;
+  return undefined;
+}
+
+function StockTab() {
+  const { message } = AntdApp.useApp();
+  const [exporting, setExporting] = useState(false);
+  const stock = useAsyncList(
+    (signal) => api('/api/cartridges/report/stock', { signal }),
+    [],
+  );
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      await downloadCsv('/api/cartridges/report/stock', { format: 'csv' }, 'cmdb_stock_report');
+    } catch (e) {
+      message.error(`Не удалось выгрузить CSV: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+  const columns = [
+    { title: 'Модель', dataIndex: 'model' },
+    { title: 'Цвет', dataIndex: 'color', width: 80, render: (v) => <ColorTag color={v} /> },
+    {
+      title: 'Ресурс, стр.',
+      dataIndex: 'resource_pages',
+      render: (v) => (v == null ? '—' : v.toLocaleString('ru-RU')),
+    },
+    { title: 'На складе, шт.', dataIndex: 'in_stock', width: 110 },
+    {
+      title: 'Запас, стр.',
+      dataIndex: 'stock_pages',
+      render: (v) => v.toLocaleString('ru-RU'),
+    },
+    { title: 'В работе', dataIndex: 'in_use', width: 90 },
+    { title: 'На заправке', dataIndex: 'service', width: 100 },
+    { title: 'Списано', dataIndex: 'discarded', width: 90 },
+    {
+      title: 'Расход ресурса, %',
+      dataIndex: 'avg_used_pct',
+      render: (v) =>
+        v == null ? (
+          <Typography.Text type="secondary">нет данных</Typography.Text>
+        ) : (
+          <span style={{ color: pctColor(v), whiteSpace: 'nowrap' }}>{v}%</span>
+        ),
+    },
+  ];
+  return (
+    <>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          onClick={exportRows}
+          aria-label="Экспорт остатков"
+        >
+          Экспорт CSV
+        </Button>
+      </Space>
+      {stock.error ? (
+        <ErrorState error={stock.error} onRetry={stock.reload} />
+      ) : (
+        <DataTable
+          rowKey="model"
+          columns={columns}
+          dataSource={stock.data || []}
+          loading={stock.loading}
+          pagination={false}
+          emptyText="Нет картриджей — склад пуст"
+        />
+      )}
+    </>
+  );
+}
+
+function MovementTab() {
+  const { message } = AntdApp.useApp();
+  const [exporting, setExporting] = useState(false);
+  const [from, setFrom] = useState(undefined);
+  const [to, setTo] = useState(undefined);
+  const p = {};
+  if (from) p.from = from;
+  if (to) p.to = to;
+  const qs = new URLSearchParams(p).toString();
+  const mv = useAsyncList(
+    (signal) => api(`/api/cartridges/report/movements${qs ? `?${qs}` : ''}`, { signal }),
+    [from, to],
+  );
+  const exportRows = async () => {
+    setExporting(true);
+    try {
+      const cp = { format: 'csv', ...p };
+      await downloadCsv('/api/cartridges/report/movements', cp, 'cmdb_movements_report');
+    } catch (e) {
+      message.error(`Не удалось выгрузить CSV: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+  const columns = [
+    { title: 'Событие', dataIndex: 'label' },
+    { title: 'Модель', dataIndex: 'model' },
+    { title: 'Количество', dataIndex: 'count', width: 140 },
+  ];
+  return (
+    <>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <DatePicker
+          aria-label="Движение: с даты"
+          placeholder="С даты"
+          onChange={(_, ds) => setFrom(ds || undefined)}
+          allowClear
+        />
+        <DatePicker
+          aria-label="Движение: по дату"
+          placeholder="По дату"
+          onChange={(_, ds) => setTo(ds || undefined)}
+          allowClear
+        />
+        <Button
+          icon={<DownloadOutlined />}
+          loading={exporting}
+          onClick={exportRows}
+          aria-label="Экспорт движения"
+        >
+          Экспорт CSV
+        </Button>
+      </Space>
+      {mv.error ? (
+        <ErrorState error={mv.error} onRetry={mv.reload} />
+      ) : (
+        <DataTable
+          rowKey={(r) => `${r.action}|${r.model}`}
+          columns={columns}
+          dataSource={mv.data || []}
+          loading={mv.loading}
+          pagination={false}
+          emptyText="Событий за период нет"
+        />
+      )}
+    </>
+  );
+}
+
 export default function Cartridges() {
   useDocumentTitle('Картриджи');
   useLifecycle(); // витрина cart_lifecycle: перерисовка тегов после сохранения настроек
@@ -390,6 +546,7 @@ export default function Cartridges() {
     }
   };
 
+  const [tab, setTab] = useState('units');
   const [qInput, setQInput] = useState(q);
   const qDeb = useDebouncedValue(qInput, 250);
   useEffect(() => setQInput(q), [q]);
@@ -540,20 +697,36 @@ export default function Cartridges() {
         title="Картриджи"
         breadcrumbs={[{ title: 'Главная', to: '/' }, { title: 'Картриджи' }]}
         extra={
-          <Space wrap>
-            <Button icon={<DownloadOutlined />} loading={exporting} onClick={exportRows}>
-              Экспорт CSV
-            </Button>
-            {canWrite && (
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => setFormState({ open: true })}>
-                Оприходовать
+          tab === 'units' && (
+            <Space wrap>
+              <Button icon={<DownloadOutlined />} loading={exporting} onClick={exportRows}>
+                Экспорт CSV
               </Button>
-            )}
-          </Space>
+              {canWrite && (
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => setFormState({ open: true })}
+                >
+                  Оприходовать
+                </Button>
+              )}
+            </Space>
+          )
         }
       />
 
-      <Space wrap style={{ marginBottom: 12 }}>
+      <Tabs
+        aria-label="Вкладки учёта картриджей"
+        activeKey={tab}
+        onChange={setTab}
+        items={[
+          {
+            key: 'units',
+            label: 'Единицы',
+            children: (
+              <>
+                <Space wrap style={{ marginBottom: 12 }}>
         <Input
           allowClear
           prefix={<SearchOutlined />}
@@ -618,6 +791,22 @@ export default function Cartridges() {
           }
         />
       )}
+
+              </>
+            ),
+          },
+          {
+            key: 'stock',
+            label: 'Остатки',
+            children: <StockTab />,
+          },
+          {
+            key: 'movement',
+            label: 'Движение',
+            children: <MovementTab />,
+          },
+        ]}
+      />
 
       {formState.open && (
         <CreateModal

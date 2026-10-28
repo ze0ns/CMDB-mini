@@ -2174,6 +2174,27 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const detail = await jget(`/api/cartridges/${unit.id}`);
     if (detail.refill_count !== 1)
       throw new Error(`16: refill_count=${detail.refill_count}, ждём 1`);
+    // UX Этап-2: вкладки отчётов
+    const tabAt = (name) =>
+      [...doc.querySelectorAll('.ant-tabs-tab')].find((t) => t.textContent.includes(name));
+    tabAt('Остатки').click();
+    await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-tabs-tabpane-active th')].some((th) =>
+          th.textContent.includes('Запас, стр.'),
+        ),
+      '16: вкладка «Остатки» не открылась',
+    );
+    tabAt('Движение').click();
+    await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-tabs-tabpane-active th')].some((th) =>
+          th.textContent.includes('Событие'),
+        ),
+      '16: вкладка «Движение» не открылась',
+    );
+    tabAt('Единицы').click();
+    await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16: возврат на «Единицы»');
     console.log('OK: 16 — реестр картриджей: установка в МФУ, слот-контроль, цикл заправки');
   } finally {
     // hard-cleanup: списать и удалить единицу, снять совместимость, удалить модель

@@ -773,6 +773,29 @@ class MfpCartridgesOut(BaseModel):
     recent: list[CartridgeEventOut] = []
 
 
+class StockReportRow(BaseModel):
+    """Отчёт «Остатки по моделям» (UX Этап-2): GROUP BY модель×статус."""
+
+    model: str
+    color: str
+    resource_pages: int | None = None
+    in_stock: int = 0
+    in_use: int = 0
+    service: int = 0
+    discarded: int = 0
+    stock_pages: int = 0
+    avg_used_pct: float | None = None
+
+
+class MovementRow(BaseModel):
+    """Отчёт «Движение за период»: GROUP BY (событие × модель)."""
+
+    action: str
+    label: str
+    model: str
+    count: int
+
+
 class CartridgeMetaOut(BaseModel):
     statuses: list[dict]
     allowed_transitions: dict[str, list[str]]

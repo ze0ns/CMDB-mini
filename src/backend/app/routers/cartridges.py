@@ -16,6 +16,7 @@ engineer+admin; удаление — admin (в том числе hard-delete с�
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
+import datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -42,6 +43,8 @@ from app.schemas import (
     CartridgeDetailOut,
     CartridgeEventOut,
     CartridgeMetaOut,
+    MovementRow,
+    StockReportRow,
     CartridgeOut,
     CartridgePatch,
     CartridgeTransitionIn,
@@ -395,6 +398,158 @@ def cartridges_meta(db: DbSession):
         ],
         locations=sorted(v for v in locs if v),
     )
+
+
+_MOV_LABELS = {
+    "created": "Оприходовано",
+    "installed": "Установлено",
+    "removed": "Снято",
+    "refilled": "Заправлено",
+    "disposed": "Списано",
+    "edited": "Правка карточки",
+    "status_changed": "Смена статуса",
+}
+
+
+def _used_pages_or_none(c: Cartridge, pages_total: int | None) -> int | None:
+    """Расход единицы — та же семантика, что у ``_out`` (K-4)."""
+    if c.status == CartridgeStatus.IN_USE:
+        if pages_total is None or c.installed_counter is None:
+            return None
+        return max(pages_total - c.installed_counter, 0)
+    if (
+        c.last_removed_counter is not None
+        and c.installed_counter is not None
+        and c.last_removed_counter >= c.installed_counter
+    ):
+        return c.last_removed_counter - c.installed_counter
+    return None
+
+
+@router.get(
+    "/api/cartridges/report/stock",
+    response_model=list[StockReportRow],
+    summary="Отчёт «Остатки по моделям» (format=csv|json, UX Этап-2)",
+)
+def report_stock(
+    db: DbSession,
+    format: str | None = Query(default=None, pattern="^(csv|json)$"),
+):
+    """Один ORM-запрос без N+1: счётчики статусов + запас страниц склада +
+    средний израсходованный ресурс живых единиц (семантика расхода — как у
+    ``_out``, K-4)."""
+    rows = db.execute(
+        select(Cartridge, CartModel.model, CartModel.color, CartModel.resource_pages, CI)
+        .join(CartModel, Cartridge.cart_model_id == CartModel.id)
+        .outerjoin(CI, Cartridge.mfp_id == CI.id)
+        .order_by(CartModel.model, Cartridge.id)
+    ).all()
+    stats = {}
+    meta = {}
+    for c, model, color, resource, ci in rows:
+        st = stats.setdefault(c.cart_model_id, {'cnt': {}, 'pcts': [], 'stock_pages': 0})
+        st['cnt'][c.status] = st['cnt'].get(c.status, 0) + 1
+        if c.status == CartridgeStatus.IN_STOCK and resource:
+            st['stock_pages'] += resource
+        if c.status != CartridgeStatus.DISCARDED and resource:
+            used = _used_pages_or_none(
+                c, _pages_total(ci) if ci is not None else None
+            )
+            if used is not None:
+                st['pcts'].append(round(100 * used / resource, 1))
+        meta[c.cart_model_id] = (model, str(color.value), resource)
+
+    build = [
+        StockReportRow(
+            model=meta[mid][0],
+            color=meta[mid][1],
+            resource_pages=meta[mid][2],
+            in_stock=st['cnt'].get(CartridgeStatus.IN_STOCK, 0),
+            in_use=st['cnt'].get(CartridgeStatus.IN_USE, 0),
+            service=st['cnt'].get(CartridgeStatus.SERVICE, 0),
+            discarded=st['cnt'].get(CartridgeStatus.DISCARDED, 0),
+            stock_pages=st['stock_pages'],
+            avg_used_pct=(round(sum(st['pcts']) / len(st['pcts']), 1) if st['pcts'] else None),
+        )
+        for mid, st in sorted(stats.items(), key=lambda kv: meta[kv[0]][0])
+    ]
+    if format == 'csv':
+
+        def make_rows(page: int, page_size: int):
+            if page != 1:
+                return []
+            return [
+                [
+                    r.model, r.color,
+                    r.resource_pages if r.resource_pages is not None else '',
+                    r.in_stock, r.stock_pages, r.in_use, r.service, r.discarded,
+                    (f'{r.avg_used_pct:g}' if r.avg_used_pct is not None else 'нет данных'),
+                ]
+                for r in build
+            ]
+
+        return csvx.csv_stream_response(
+            ['Модель', 'Цвет', 'Ресурс, стр.', 'На складе, шт.', 'Запас, стр.',
+             'В работе', 'На заправке', 'Списано', 'Расход ресурса, % (сред.)'],
+            make_rows,
+            'cmdb_stock_report',
+        )
+    return build
+
+
+@router.get(
+    '/api/cartridges/report/movements',
+    response_model=list[MovementRow],
+    summary='Отчёт «Движение за период» (from/to ISO-даты, format=csv|json)',
+)
+def report_movements(
+    db: DbSession,
+    from_: datetime.date | None = Query(default=None, alias='from'),
+    to_: datetime.date | None = Query(default=None, alias='to'),
+    format: str | None = Query(default=None, pattern='^(csv|json)$'),
+):
+    if from_ and to_ and from_ > to_:
+        raise HTTPException(422, 'Начало периода позже конца')
+    q = (
+        select(CartridgeEvent.action, CartModel.model, func.count())
+        .select_from(CartridgeEvent)
+        .join(Cartridge, CartridgeEvent.cartridge_id == Cartridge.id)
+        .join(CartModel, Cartridge.cart_model_id == CartModel.id)
+    )
+    # created_at — TIMESTAMPTZ: границы периода делаем aware-UTC
+    dt_from = (
+        datetime.datetime.combine(from_, datetime.time(0, 0), tzinfo=datetime.timezone.utc)
+        if from_ else None
+    )
+    dt_to = (
+        datetime.datetime.combine(
+            to_ + datetime.timedelta(days=1), datetime.time(0, 0), tzinfo=datetime.timezone.utc
+        )
+        if to_ else None
+    )
+    if dt_from is not None:
+        q = q.where(CartridgeEvent.created_at >= dt_from)
+    if dt_to is not None:
+        q = q.where(CartridgeEvent.created_at < dt_to)
+    rows = db.execute(
+        q.group_by(CartridgeEvent.action, CartModel.model)
+        .order_by(CartridgeEvent.action, CartModel.model)
+    ).all()
+    build = [
+        MovementRow(action=a.value, label=_MOV_LABELS.get(a.value, a.value), model=m, count=n)
+        for a, m, n in rows
+    ]
+    if format == 'csv':
+
+        def make_rows(page: int, page_size: int):
+            if page != 1:
+                return []
+            return [[r.label, r.model, r.count] for r in build]
+
+        return csvx.csv_stream_response(
+            ['Событие', 'Модель', 'Количество'], make_rows, 'cmdb_movements_report'
+        )
+    return build
 
 
 @router.get("/api/cartridges/{cartridge_id}", response_model=CartridgeDetailOut, summary="Карточка картриджа")
