@@ -25,6 +25,7 @@ const Licenses = lazy(() => import('./pages/Licenses'));
 const CartModels = lazy(() => import('./pages/CartModels'));
 const Requests = lazy(() => import('./pages/Requests'));
 const Cartridges = lazy(() => import('./pages/Cartridges'));
+const Repairs = lazy(() => import('./pages/Repairs'));
 const Login = lazy(() => import('./pages/Login'));
 const Users = lazy(() => import('./pages/admin/Users'));
 const CITypes = lazy(() => import('./pages/admin/CITypes'));
@@ -130,6 +131,7 @@ export default function App() {
               <Route path="/cartridges" element={<Cartridges />} />
               <Route path="/cart-models" element={<CartModels />} />
               <Route path="/requests" element={<Requests />} />
+              <Route path="/repairs" element={<Repairs />} />
               <Route
                 path="/admin/users"
                 element={

@@ -208,6 +208,10 @@ class CI(Base):
     employee_id: Mapped[int | None] = mapped_column(
         ForeignKey("employee.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Отчёт «Техника в ремонте»: дата фактического получения из ремонта.
+    # Отдельный столбец (не атрибут), чтобы не конфликтовать с валидацией
+    # attributes по конструктору типов и редактором карточки КЕ.
+    repair_returned_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

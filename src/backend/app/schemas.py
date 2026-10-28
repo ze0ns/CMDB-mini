@@ -341,6 +341,32 @@ class CIUpdate(BaseModel):
     managed_by: str | None = None
 
 
+class RepairReportRow(BaseModel):
+    """Отчёт «Техника в ремонте»: строка на КЕ со статусом repair.
+
+    entered_at — дата последней смены статуса на «В ремонте» (из журнала
+    аудита); comment — комментарий карточки (description); return_date —
+    дата получения из ремонта (атрибут repair_return_date), пока не
+    заполнена — None."""
+
+    id: int
+    name: str
+    type: str
+    location: str | None = None
+    responsible: str | None = None
+    comment: str | None = None
+    entered_at: datetime | None = None
+    entered_by: str | None = None
+    days_in_repair: int | None = None
+    return_date: str | None = None
+
+
+class RepairReturnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+
+
 class RelationshipOut(BaseModel):
     id: int
     rel_type: str

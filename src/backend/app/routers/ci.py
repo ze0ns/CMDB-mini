@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -34,6 +35,8 @@ from app.models import (
 )
 from app.schemas import (
     AlarmOut,
+    RepairReportRow,
+    RepairReturnIn,
     AttributeDefCreate,
     AttributeDefOut,
     AttributeDefUpdate,
@@ -836,6 +839,116 @@ def update_ci(ci_id: int, payload: CIUpdate, db: DbSession, user: CurrentUser):
     # история изменений доступна только ДО flush
     log_model_changes(
         db, ci, action=AuditAction.UPDATE, username=user.username if user else None
+    )
+    db.flush()
+    db.commit()
+    db.refresh(ci)
+    return ci
+
+
+@router.get(
+    "/report/repairs",
+    response_model=list[RepairReportRow],
+    summary="Отчёт «Техника в ремонте» (в Repair, дата входа, комментарий, дата возврата)",
+)
+def report_repairs(
+    db: DbSession,
+    format: str | None = Query(default=None, pattern="^(csv|json)$"),
+):
+    """КЕ со статусом «В ремонте». Дата входа и автор — из журнала аудита
+    (последняя смена status→repair); комментарий — description карточки;
+    дата получения из ремонта — атрибут repair_return_date."""
+    rows = db.execute(
+        select(CI, CIType.name)
+        .join(CIType, CI.ci_type_id == CIType.id)
+        .where(CI.status == CIStatus.REPAIR)
+        .order_by(CI.name, CI.id)
+    ).all()
+    ids = [ci.id for ci, _ in rows]
+    entered: dict[int, tuple] = {}
+    if ids:
+        arows = db.execute(
+            select(AuditLog.entity_id, AuditLog.created_at, AuditLog.username)
+            .where(
+                AuditLog.entity_type == "ci",
+                AuditLog.field_name == "status",
+                AuditLog.new_value == "repair",
+                AuditLog.entity_id.in_(ids),
+            )
+            .order_by(AuditLog.created_at, AuditLog.id)
+        ).all()
+        for eid, ts, uname in arows:  # последняя запись вытесняет предыдущие
+            entered[eid] = (ts, uname)
+
+    now = datetime.now(timezone.utc)
+    build: list[RepairReportRow] = []
+    for ci, tname in rows:
+        attrs = ci.attributes or {}
+        ts_un = entered.get(ci.id)
+        entered_at = ts_un[0] if ts_un else ci.updated_at
+        build.append(
+            RepairReportRow(
+                id=ci.id,
+                name=ci.name,
+                type=tname,
+                location=attrs.get("locations") or attrs.get("location"),
+                responsible=ci.managed_by,
+                comment=ci.description,
+                entered_at=entered_at,
+                entered_by=ts_un[1] if ts_un else None,
+                days_in_repair=(now - entered_at).days if entered_at is not None else None,
+                return_date=(
+                    ci.repair_returned_at.isoformat() if ci.repair_returned_at else None
+                ),
+            )
+        )
+
+    if format == 'csv':
+
+        def make_rows(page: int, page_size: int):
+            if page != 1:
+                return []
+            out = []
+            for r in build:
+                out.append(
+                    [
+                        r.name,
+                        r.type,
+                        r.location or '',
+                        r.responsible or '',
+                        r.entered_at.strftime('%Y-%m-%d %H:%M') if r.entered_at else '',
+                        '' if r.days_in_repair is None else r.days_in_repair,
+                        r.comment or '',
+                        r.entered_by or '',
+                        r.return_date or '',
+                    ]
+                )
+            return out
+
+        return csvx.csv_stream_response(
+            ['Техника', 'Тип', 'Локация', 'Ответственный', 'В ремонте с',
+             'Дней в ремонте', 'Комментарий', 'Кто перевёл', 'Дата из ремонта'],
+            make_rows,
+            'cmdb_repairs',
+        )
+    return build
+
+
+@router.post(
+    "/{ci_id}/repair-return",
+    response_model=CIOut,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Отметить дату получения из ремонта",
+)
+def set_repair_return(ci_id: int, payload: RepairReturnIn, db: DbSession, user: CurrentUser):
+    ci = _get_ci(db, ci_id)
+    if ci.status != CIStatus.REPAIR:
+        raise HTTPException(422, "КЕ не в статусе «В ремонте»")
+    ci.repair_returned_at = payload.date
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="ci", entity_id=ci.id,
+        username=user.username if user else None, field_name="repair_returned_at",
+        new_value=payload.date.isoformat(),
     )
     db.flush()
     db.commit()

@@ -2571,6 +2571,85 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 21. Отчёт «Ремонты»: tmp-КЕ в ремонте — дата входа, комментарий, модалка
+// отметки возврата, рендер сохранённой даты после обновления. tmp-КЕ снимается.
+{
+  const nav21 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jget = async (path) => (await nodeFetch(BASE + path, { headers: H })).json();
+  const jcall = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, await r.json().catch(() => null)];
+  };
+  const types = await jget('/api/ci/types');
+  const ws = types.find((t) => t.code === 'workstation') || types[0];
+  const name = `SMOKE-REPAIR-${Date.now()}`;
+  const comment = 'SMOKE: не включается БП';
+  let ciId = null;
+  try {
+    const [cst, cbody] = await jcall('/api/ci', {
+      name, ci_type_id: ws.id, status: 'in_service', attributes: {}, description: comment,
+    });
+    if (cst !== 201) throw new Error(`21: tmp-КЕ не создан (${cst})`);
+    ciId = cbody.id;
+    if ((await jcall(`/api/ci/${ciId}`, { status: 'repair' }, 'PATCH'))[0] !== 200)
+      throw new Error('21: tmp-КЕ не переведён в ремонт');
+
+    nav21('/repairs');
+    await waitFor(
+      () =>
+        doc.title.includes('Ремонты') &&
+        [...doc.querySelectorAll('th')].some((th) => th.textContent.includes('Комментарий')),
+      '21: отчёт «Ремонты» не открылся',
+    );
+    const rowOf = () =>
+      [...doc.querySelectorAll('tbody tr.ant-table-row')].find((tr) => tr.textContent.includes(name));
+    await waitFor(rowOf, '21: tmp-КЕ не в отчёте ремонтов');
+    let tr = rowOf();
+    if (!tr.textContent.includes(comment)) throw new Error('21: комментарий не показан');
+    if (!tr.textContent.includes('не получена')) throw new Error('21: нет отметки «не получена»');
+    // модалка отметки возврата открывается и закрывается
+    const btn = [...doc.querySelectorAll('button')].find(
+      (b) => b.getAttribute('aria-label') === `Отметить возврат ${name}`,
+    );
+    if (!btn) throw new Error('21: нет кнопки «Отметить возврат»');
+    btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Получение из ремонта'),
+      '21: модалка возврата не открылась',
+    );
+    const mm = [...doc.querySelectorAll('.ant-modal')].find((x) =>
+      x.textContent.includes('Получение из ремонта'),
+    );
+    mm.querySelector('.ant-modal-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // дату ставим через API (jsdom+DatePicker капризен) — проверяем рендер вкладки
+    const today = new Date().toISOString().slice(0, 10);
+    if ((await jcall(`/api/ci/${ciId}/repair-return`, { date: today }))[0] !== 200)
+      throw new Error('21: дата возврата не сохранена');
+    nav21('/licenses');
+    await waitFor(() => doc.title.includes('Лицензии'), '21: ремаунт-прокладка');
+    nav21('/repairs');
+    await waitFor(
+      () => {
+        const r = rowOf();
+        return r && !r.textContent.includes('не получена');
+      },
+      '21: дата из ремонта не отразилась в строке',
+    );
+    console.log('OK: 21 — отчёт «Ремонты»: вход в ремонт, комментарий, отметка возврата');
+  } finally {
+    if (ciId != null) await jcall(`/api/ci/${ciId}`, undefined, 'DELETE');
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

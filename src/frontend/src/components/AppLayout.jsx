@@ -17,6 +17,7 @@ import {
   SyncOutlined,
   TagsOutlined,
   TeamOutlined,
+  ToolOutlined,
   TrademarkOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -42,6 +43,7 @@ const MAIN_ITEMS = [
   { key: '/it-assets', icon: <GoldOutlined />, label: 'ИТ-Активы' },
   { key: '/cartridges', icon: <InboxOutlined />, label: 'Картриджи' },
   { key: '/requests', icon: <ShoppingCartOutlined />, label: 'Закупки (картриджи)' },
+  { key: '/repairs', icon: <ToolOutlined />, label: 'Ремонты' },
   { key: '/cart-models', icon: <TagsOutlined />, label: 'Модели картриджей' },
   { key: '/employees', icon: <ContactsOutlined />, label: 'Сотрудники' },
   { key: '/movements', icon: <PrinterOutlined />, label: 'Журнал актов' },
