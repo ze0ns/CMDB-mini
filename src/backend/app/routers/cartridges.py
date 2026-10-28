@@ -355,7 +355,7 @@ def export_cartridges(
             "Цвет",
             "Статус",
             "МФУ",
-            "Расположение",
+            "Локация",
             "Ресурс, стр.",
             "Счётчик установки",
             "Заправок",
@@ -546,6 +546,13 @@ def transition_cartridge(
             )
         c.mfp_id = mfp_ci.id
         c.installed_counter = _pages_total(mfp_ci)
+        # UX Этап-1: единица «в работе» лежит там же, где её МФУ — наследуем
+        # площадку КЕ (рабочий ключ locations / исторический location);
+        # у МФУ без площадки пользовательскую локацию не трогаем.
+        _mp = mfp_ci.attributes or {}
+        _loc = _mp.get("locations") or _mp.get("location")
+        if _loc:
+            c.location = str(_loc)
         _add_event(db, c, CartridgeAction.INSTALLED, user, from_s=frm, to_s=to,
                    mfp_id=mfp_ci.id, comment=payload.comment)
 

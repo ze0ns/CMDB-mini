@@ -200,6 +200,43 @@ def test_counters_and_usage(ctx):
     assert r.status_code == 200 and r.json()["installed_counter"] is None
 
 
+def test_install_autolocates_from_mfp(ctx):
+    """UX Этап-1: install наследует площадку МФУ (locations/location),
+    у МФУ без площадки пользовательская локация сохраняется."""
+    client, auth, cm = ctx["client"], ctx["auth"], ctx["cm"]
+    r = client.post("/api/ci", json={"name": "MFU-LOC", "ci_type_id": ctx["mfu_type"]["id"],
+                                     "status": "in_service",
+                                     "attributes": {"model": "Taskalfa X1",
+                                                    "locations": "Краснодар, ЦОД"}},
+                    headers=auth("engineer"))
+    assert r.status_code == 201, r.text
+    mfp = r.json()["id"]
+
+    u = ctx["make_unit"]()
+    assert u["location"] is None
+    r = _tr(client, auth, u["id"], to_status="in_use", mfp_id=mfp)
+    assert r.status_code == 200, r.text
+    assert r.json()["location"] == "Краснодар, ЦОД"
+
+    # исторический ключ location тоже подхватывается
+    r = client.post("/api/ci", json={"name": "MFU-LOC2", "ci_type_id": ctx["mfu_type"]["id"],
+                                     "status": "in_service",
+                                     "attributes": {"model": "Taskalfa X1",
+                                                    "location": "Астрахань"}},
+                    headers=auth("engineer"))
+    assert r.status_code == 201, r.text
+    u2 = ctx["make_unit"]()
+    assert _tr(client, auth, u2["id"], to_status="in_use",
+               mfp_id=r.json()["id"]).json()["location"] == "Астрахань"
+
+    # МФУ без площадки — не затираем пользовательскую
+    mfp3 = ctx["make_mfu"]("MFU-NOLOC")
+    u3 = client.post(CARTS, json={"cart_model_id": cm["id"], "location": "Склад А"},
+                     headers=auth("engineer")).json()
+    assert _tr(client, auth, u3["id"], to_status="in_use",
+               mfp_id=mfp3).json()["location"] == "Склад А"
+
+
 def test_patch_rules_and_rbac(ctx):
     client, auth = ctx["client"], ctx["auth"]
     c = ctx["make_unit"]()

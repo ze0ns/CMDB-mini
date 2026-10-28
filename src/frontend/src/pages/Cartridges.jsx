@@ -58,14 +58,18 @@ function UsageCell({ row }) {
   }
   const res = row.resource_pages;
   const pct = res ? Math.min(Math.round((used / res) * 100), 100) : null;
+  // UX Этап-1: визуальная тревога — ≥80% ресурса оранжевый, ≥95% красный
+  const danger = pct == null ? undefined : pct >= 95 ? '#cf1322' : pct >= 80 ? '#d46b08' : undefined;
   return (
     <Space size={6}>
-      <span style={{ whiteSpace: 'nowrap' }}>{used.toLocaleString('ru-RU')} стр.</span>
+      <span style={{ whiteSpace: 'nowrap', color: danger }}>
+        {used.toLocaleString('ru-RU')} стр.
+      </span>
       {pct != null && (
         <Progress
           percent={pct}
           size="small"
-          status={pct >= 100 ? 'exception' : pct >= 90 ? 'warning' : 'normal'}
+          status={pct >= 100 ? 'exception' : pct >= 80 ? 'warning' : 'normal'}
           style={{ width: 90, marginBottom: 0 }}
         />
       )}
@@ -258,7 +262,7 @@ function CreateModal({ models, onClose, onDone }) {
         <Form.Item name="sn" label="Серийный номер">
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="location" label="Где лежит (склад)">
+        <Form.Item name="location" label="Локация" tooltip="Площадка/место хранения; при установке в МФУ подставляется локация МФУ">
           <Input maxLength={128} placeholder="Краснодар, кабинет 201…" />
         </Form.Item>
       </Form>
@@ -291,7 +295,7 @@ function DetailDrawer({ unitId, onClose }) {
               <Descriptions.Item label="Инв. № / SN">
                 {u.inv_no || '—'} / {u.sn || '—'}
               </Descriptions.Item>
-              <Descriptions.Item label="Локация (склад)">{u.location || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Локация">{u.location || '—'}</Descriptions.Item>
               <Descriptions.Item label="МФУ">
                 {u.mfp_id ? (
                   <Link to={`/ci/${u.mfp_id}`}>{u.mfp_name}</Link>
@@ -352,10 +356,11 @@ export default function Cartridges() {
     q: '',
     status: undefined,
     location: undefined,
+    model: undefined,
     sort: undefined,
     order: 'asc',
   });
-  const { page, page_size: pageSize, q, status, location, sort, order } = st;
+  const { page, page_size: pageSize, q, status, location, model, sort, order } = st;
 
   const metaList = useAsyncList((signal) => api('/api/cartridges/meta', { signal }), [], {
     initial: null,
@@ -372,6 +377,7 @@ export default function Cartridges() {
       if (q) p.q = q;
       if (status) p.status = status;
       if (location) p.location = location;
+      if (model) p.cart_model_id = model;
       if (sort) {
         p.sort = sort;
         p.order = order;
@@ -397,12 +403,13 @@ export default function Cartridges() {
     if (q) p.q = q;
     if (status) p.status = status;
     if (location) p.location = location;
+    if (model) p.cart_model_id = model;
     if (sort) {
       p.sort = sort;
       p.order = order;
     }
     return p;
-  }, [page, pageSize, q, status, location, sort, order]);
+  }, [page, pageSize, q, status, location, model, sort, order]);
 
   const { data, loading, error, reload } = useAsyncList(
     (signal) => api(`/api/cartridges?${new URLSearchParams(params)}`, { signal }),
@@ -554,6 +561,17 @@ export default function Cartridges() {
           style={{ width: 260 }}
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
+        />
+        <Select
+          allowClear
+          showSearch
+          aria-label="Фильтр по модели"
+          placeholder="Модель"
+          optionFilterProp="label"
+          style={{ minWidth: 200 }}
+          value={model}
+          onChange={(v) => setSt({ model: v || undefined, page: 1 })}
+          options={(modelsList.data || []).map((m) => ({ value: m.id, label: m.model }))}
         />
         <Select
           allowClear

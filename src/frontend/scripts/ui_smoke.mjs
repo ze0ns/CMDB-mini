@@ -2037,6 +2037,8 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16: нет поля поиска');
     if (!doc.querySelector('[aria-label="Фильтр по локации"]'))
       throw new Error('16: нет фильтра «Локация» в реестре картриджей');
+    if (!doc.querySelector('[aria-label="Фильтр по модели"]'))
+      throw new Error('16: нет фильтра «Модель» в реестре картриджей');
     // DataTable до прихода данных рендерит Skeleton (без th) —
     // колонку ждём waitFor'ом, а не синхронно
     await waitFor(
