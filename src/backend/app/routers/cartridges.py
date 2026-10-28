@@ -372,6 +372,15 @@ def cartridges_meta(db: DbSession):
     mfus = db.scalars(
         select(MfpModel).order_by(MfpModel.display)
     ).all()
+    # фильтр «Локация»: фактические значения реестра + известные площадки КЕ
+    # (рабочий ключ locations + исторический location — паттерн ci.meta)
+    locs = set(db.scalars(
+        select(Cartridge.location).where(
+            Cartridge.location.isnot(None), Cartridge.location != ""
+        )
+    ).all())
+    locs |= set(db.scalars(select(CI.attributes["locations"].astext).distinct()).all())
+    locs |= set(db.scalars(select(CI.attributes["location"].astext).distinct()).all())
     return CartridgeMetaOut(
         statuses=cartlifecycle.get_settings(db)["cart"],
         allowed_transitions={
@@ -384,6 +393,7 @@ def cartridges_meta(db: DbSession):
             ).model_dump()
             for m in mfus
         ],
+        locations=sorted(v for v in locs if v),
     )
 
 

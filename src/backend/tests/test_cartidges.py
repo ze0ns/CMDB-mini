@@ -93,6 +93,33 @@ def test_transition_matrix_full_cycle(ctx):
     assert set(actions) == {"created", "installed", "removed", "refilled", "disposed"}
 
 
+def test_location_filter_and_meta(ctx):
+    """Локация единицы: своя колонка/фильтр реестра + options в meta."""
+    client, auth, cm = ctx["client"], ctx["auth"], ctx["cm"]
+    r1 = client.post(CARTS, json={"cart_model_id": cm["id"],
+                                  "location": "Изобильный, склад"},
+                     headers=auth("engineer"))
+    assert r1.status_code == 201, r1.text
+    r2 = client.post(CARTS, json={"cart_model_id": cm["id"], "location": "Астрахань"},
+                     headers=auth("engineer"))
+    assert r2.status_code == 201, r2.text
+    meta = client.get(f"{CARTS}/meta", headers=auth("viewer")).json()
+    assert "Изобильный, склад" in meta["locations"]
+    assert "Астрахань" in meta["locations"]
+    got = client.get(CARTS, params={"location": "Астрахань"},
+                     headers=auth("viewer")).json()
+    assert {x["id"] for x in got["items"]} == {r2.json()["id"]}
+    # ilike-семантика фильтра: подстрока тоже находит (free-text локация)
+    got2 = client.get(CARTS, params={"location": "Изобильный"},
+                      headers=auth("viewer")).json()
+    assert got2["total"] == 1
+    # экспорт наследует фильтр локации
+    csv_txt = client.get(f"{CARTS}/export", params={"location": "Астрахань"},
+                         headers=auth("viewer")).text
+    body_lines = [ln for ln in csv_txt.splitlines()[1:] if ln.strip()]
+    assert len(body_lines) == 1 and "Астрахань" in body_lines[0]
+
+
 def test_meta_exposes_allowed(ctx):
     client, auth = ctx["client"], ctx["auth"]
     meta = client.get(f"{CARTS}/meta", headers=auth("viewer")).json()

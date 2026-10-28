@@ -2035,6 +2035,14 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     // установка в МФУ через UI
     nav16('/cartridges');
     await waitFor(() => doc.querySelector('input[placeholder^="Картриджи"]'), '16: нет поля поиска');
+    if (!doc.querySelector('[aria-label="Фильтр по локации"]'))
+      throw new Error('16: нет фильтра «Локация» в реестре картриджей');
+    // DataTable до прихода данных рендерит Skeleton (без th) —
+    // колонку ждём waitFor'ом, а не синхронно
+    await waitFor(
+      () => [...doc.querySelectorAll('th')].some((th) => th.textContent.includes('Локация')),
+      '16: нет колонки «Локация» в реестре картриджей',
+    );
     setInput(doc.querySelector('input[placeholder^="Картриджи"]'), model);
     await waitFor(
       () => doc.querySelector('.ant-pagination-total-text')?.textContent.trim() === 'Всего: 1',
@@ -2210,19 +2218,31 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const formModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
       (m.textContent || '').includes('Новая заявка на закупку'),
     );
-    // строка позиции: селект модели + количество
-    formModal.querySelector('.ant-select .ant-select-selector').dispatchEvent(
-      new window.MouseEvent('mousedown', { bubbles: true }),
-    );
-    const modelOpt = await waitFor(
-      () =>
-        [
-          ...doc.querySelectorAll(
-            '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
-          ),
-        ].find((o) => o.textContent.includes(model)),
-      '17: tmp-модель не в опциях позиции',
-    );
+    // строка позиции: селект модели + количество. Dropdown может не открыться
+    // с первого mousedown (тайминг модалки в jsdom) — retry-паттерн шага 6.
+    const optionOf = () =>
+      [
+        ...doc.querySelectorAll(
+          '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option',
+        ),
+      ].find((o) => o.textContent.includes(model));
+    let modelOpt = null;
+    for (let attempt = 0; attempt < 3 && !modelOpt; attempt += 1) {
+      const sel = formModal.querySelector('.ant-select');
+      sel.querySelector('.ant-select-selector').dispatchEvent(
+        new window.MouseEvent('mousedown', { bubbles: true }),
+      );
+      // каталог вырос (18+ моделей) — rc-virtual-list не рендерит опции вне
+      // вьюпорта: сужаем поиском (showSearch + optionFilterProp="label")
+      const search = sel.querySelector('input');
+      if (search) setInput(search, model);
+      try {
+        modelOpt = await waitFor(optionOf, `17: опции (попытка ${attempt + 1})`, 2500);
+      } catch {
+        modelOpt = null;
+      }
+    }
+    if (!modelOpt) throw new Error('17: tmp-модель не в опциях позиции за 3 попытки');
     modelOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     // верификация: выбор позиции обязан отразиться в селекте (если нет — клик
     // по option в jsdom не дошёл; mousedown/mouseup добиваем до состояния selected)

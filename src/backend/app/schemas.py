@@ -777,6 +777,7 @@ class CartridgeMetaOut(BaseModel):
     statuses: list[dict]
     allowed_transitions: dict[str, list[str]]
     mfu_models: list[dict] = []
+    locations: list[str] = []   # фильтр «Локация» реестра картриджей
 
 
 # ---------------------------------------------------------------------------

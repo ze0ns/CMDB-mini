@@ -351,10 +351,11 @@ export default function Cartridges() {
     page_size: 20,
     q: '',
     status: undefined,
+    location: undefined,
     sort: undefined,
     order: 'asc',
   });
-  const { page, page_size: pageSize, q, status, sort, order } = st;
+  const { page, page_size: pageSize, q, status, location, sort, order } = st;
 
   const metaList = useAsyncList((signal) => api('/api/cartridges/meta', { signal }), [], {
     initial: null,
@@ -370,6 +371,7 @@ export default function Cartridges() {
       const p = {};
       if (q) p.q = q;
       if (status) p.status = status;
+      if (location) p.location = location;
       if (sort) {
         p.sort = sort;
         p.order = order;
@@ -394,12 +396,13 @@ export default function Cartridges() {
     const p = { page: String(page), page_size: String(pageSize) };
     if (q) p.q = q;
     if (status) p.status = status;
+    if (location) p.location = location;
     if (sort) {
       p.sort = sort;
       p.order = order;
     }
     return p;
-  }, [page, pageSize, q, status, sort, order]);
+  }, [page, pageSize, q, status, location, sort, order]);
 
   const { data, loading, error, reload } = useAsyncList(
     (signal) => api(`/api/cartridges?${new URLSearchParams(params)}`, { signal }),
@@ -443,12 +446,12 @@ export default function Cartridges() {
       {
         title: 'МФУ',
         dataIndex: 'mfp_name',
-        render: (v, r) =>
-          v ? (
-            <Link to={`/ci/${r.mfp_id}`}>{v}</Link>
-          ) : (
-            <Typography.Text type="secondary">{r.location || '—'}</Typography.Text>
-          ),
+        render: (v, r) => (v ? <Link to={`/ci/${r.mfp_id}`}>{v}</Link> : '—'),
+      },
+      {
+        title: 'Локация',
+        dataIndex: 'location',
+        render: (v) => v || <Typography.Text type="secondary">не указана</Typography.Text>,
       },
       {
         title: 'Расход',
@@ -551,6 +554,17 @@ export default function Cartridges() {
           style={{ width: 260 }}
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
+        />
+        <Select
+          allowClear
+          showSearch
+          aria-label="Фильтр по локации"
+          placeholder="Локация"
+          optionFilterProp="label"
+          style={{ minWidth: 180 }}
+          value={location}
+          onChange={(v) => setSt({ location: v || undefined, page: 1 })}
+          options={(metaList.data?.locations ?? []).map((v) => ({ value: v, label: v }))}
         />
         <Segmented
           aria-label="Фильтр по статусу"
