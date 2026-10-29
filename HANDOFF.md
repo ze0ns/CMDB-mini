@@ -128,6 +128,32 @@ UPDATE ci SET attributes = attributes - 'inventory_no' (workstation); в
 **Проверено**: pytest exit=0 (весь набор), vitest 14, lint 0, build; admin
 (13k/13l на новом ключе) + viewer smoke ALL PASSED; задеплоено.
 
+## Session Handoff — 2026‑10‑29: Этикетки КЕ — массовая печать с QR — ВЫПОЛНЕНО (`5d8a6d2`)
+
+Фронт-only (KISS, бэкенд/миграции не тронуты). Страница /labels
+(Labels.jsx + labels.css + lib/qrPayload.js + vitest qrPayload.test.js):
+условие = тип КЕ; выборка GET /api/ci?type=&page_size=500&sort=name
+(PageSizeParam le=500, при total>500 — Alert); доп. поля = чекбоксы
+атрибутов типа (defs УЖЕ ВНУТРИ GET /api/ci/types — CITypeDetail;
+отдельного GET /types/{id} НЕТ — 405, первый вариант Labels брал на
+несуществующий endpoint, smoke 23 прожил на graceful-degrade — исправлено);
+QR = конвенция IdentityQr («Подпись: значение», пустые отброшены,
+в конце «Сформирован: штамп партии»), base Имя/ID/инв.№
+(inv→inv_no→inventory_no→id fallback). Печать: window.print() +
+@media print в labels.css (index.css — чужой WIP, не тронут):
+body{visibility:hidden}, .label-sheet visible, .no-print hidden,
+break-inside avoid. Штамп партии: useMemo deps [cis.data, fields,
+typeCode] с eslint-disable-next-line (осознанная пере-генерация).
+
+Smoke шаг 23 (админ-ветка): tmp-КЕ workstation + первый string-деф →
+пикер типа → этикетка (svg + «ID КЕ») → чекбокс поля → значение;
+finally DELETE. NOTE: Label page доступна viewer'у (read-only).
+
+ПОПУТНЫЙ СМОК-ФИКС (шаг 16, падал от живых данных): выбирался ПЕРВЫЙ
+МФУ m2040dn (#454), а юзер поставил живые TK-1170 №1/№2 в слоты mono
+#454/#455 → «занят»-опции отфильтровались → timeout. Фикс: busy-набор
+(status=in_use), выбирать m2040dn СО СВОБОДНЫМ слотом mono.
+
 ## Session Handoff — 2026‑10‑29: Картриджи — глобальный фильтр «Модель МФУ» — ВЫПОЛНЕНО (`098f891`)
 
 GET /api/cartridges (+ /export) — параметр mfp_model_id: фильтр по
