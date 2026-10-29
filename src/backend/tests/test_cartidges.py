@@ -302,3 +302,42 @@ def test_ci_block_and_filters(ctx):
     assert none["total"] == 0
     bad = client.get(CARTS, params={"status": "nope"}, headers=auth("viewer"))
     assert bad.status_code == 422
+
+
+def test_mfp_model_global_filter(ctx):
+    """Глобальный фильтр «Модель МФУ»: видны единицы моделей, совместимых
+    с выбранным каноном (по матрице), включая складские; export наследует."""
+    client, auth = ctx["client"], ctx["auth"]
+    mm, cm = ctx["mm"], ctx["cm"]
+
+    # вторая модель БЕЗ совместимости с каноном + её единица
+    cm2 = client.post("/api/cart-models", json={"model": "TK-OTHER", "color": "c",
+                                                "resource_pages": 500},
+                      headers=auth("engineer")).json()
+    u_ok = ctx["make_unit"]()["id"]
+    r = client.post(CARTS, json={"cart_model_id": cm2["id"]}, headers=auth("engineer"))
+    assert r.status_code == 201
+    u_other = r.json()["id"]
+    name_ok = client.get(f"{CARTS}/{u_ok}", headers=auth("viewer")).json()["name"]
+    name_other = client.get(f"{CARTS}/{u_other}", headers=auth("viewer")).json()["name"]
+
+    # без фильтра — обе единицы видны
+    all_rows = client.get(CARTS, params={"page_size": 200}, headers=auth("viewer")).json()
+    ids = {x["id"] for x in all_rows["items"]}
+    assert {u_ok, u_other} <= ids
+
+    # фильтр по канону МФУ — только совместимая модель
+    rows = client.get(CARTS, params={"mfp_model_id": mm["id"], "page_size": 200},
+                      headers=auth("viewer")).json()
+    got = {x["id"] for x in rows["items"]}
+    assert u_ok in got and u_other not in got
+
+    # несуществующий канон — пусто (не 500)
+    rows = client.get(CARTS, params={"mfp_model_id": 999999}, headers=auth("viewer")).json()
+    assert rows["total"] == 0
+
+    # экспорт наследует фильтр
+    r = client.get("/api/cartridges/export", params={"mfp_model_id": mm["id"]},
+                   headers=auth("viewer"))
+    assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
+    assert name_ok in r.text and name_other not in r.text

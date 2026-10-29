@@ -27,6 +27,7 @@ from app import export as csvx
 from app.db import SessionLocal
 from app.models import (
     AuditAction,
+    CartCompat,
     CartModel,
     Cartridge,
     CartridgeAction,
@@ -207,6 +208,7 @@ def list_cartridges(
     q: str | None = Query(default=None, max_length=64),
     status: list[str] | None = Query(default=None),
     mfp: int | None = None,
+    mfp_model_id: int | None = None,
     cart_model_id: int | None = None,
     location: str | None = Query(default=None, max_length=128),
     sort: str | None = None,
@@ -230,6 +232,14 @@ def list_cartridges(
         stmt = stmt.where(Cartridge.status.in_(vals))
     if mfp:
         stmt = stmt.where(Cartridge.mfp_id == mfp)
+    if mfp_model_id:
+        stmt = stmt.where(
+            Cartridge.cart_model_id.in_(
+                select(CartCompat.cart_model_id).where(
+                    CartCompat.mfp_model_id == mfp_model_id
+                )
+            )
+        )
     if cart_model_id:
         stmt = stmt.where(Cartridge.cart_model_id == cart_model_id)
     if location:
@@ -263,6 +273,7 @@ def export_cartridges(
     q: str | None = Query(default=None, max_length=64),
     status: list[str] | None = Query(default=None),
     mfp: int | None = None,
+    mfp_model_id: int | None = None,
     cart_model_id: int | None = None,
     location: str | None = Query(default=None, max_length=128),
     sort: str | None = None,
@@ -285,6 +296,14 @@ def export_cartridges(
         conds.append(Cartridge.status.in_([_status(k) for k in status]))
     if mfp:
         conds.append(Cartridge.mfp_id == mfp)
+    if mfp_model_id:
+        conds.append(
+            Cartridge.cart_model_id.in_(
+                select(CartCompat.cart_model_id).where(
+                    CartCompat.mfp_model_id == mfp_model_id
+                )
+            )
+        )
     if cart_model_id:
         conds.append(Cartridge.cart_model_id == cart_model_id)
     if location:

@@ -2650,6 +2650,93 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 22. Глобальный фильтр «Модель МФУ» в реестре картриджей: tmp-канон,
+// совместимая и несовместимая модели картриджей; фильтр оставляет только
+// единицы совместимых моделей (по матрице). tmp-данные снимаются в finally.
+{
+  const nav22 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jcall = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, await r.json().catch(() => null)];
+  };
+  const ts = String(Date.now()).slice(-7);
+  const canon = `TASKalfa SM-F${ts}`;
+  const mA = `TK-SM-FA-${ts}`; // совместимая с каноном
+  const mB = `TK-SM-FB-${ts}`; // несовместимая
+  let mmId = null;
+  let cmA = null;
+  let cmB = null;
+  let uA = null;
+  let uB = null;
+  try {
+    const [ms, mm] = await jcall('/api/mfp-models', { display: canon });
+    if (ms !== 201) throw new Error(`22: tmp-канон — ${ms}`);
+    mmId = mm.id;
+    [, cmA] = await jcall('/api/cart-models', { model: mA, color: 'k', resource_pages: 1000 });
+    [, cmB] = await jcall('/api/cart-models', { model: mB, color: 'c', resource_pages: 1000 });
+    if (!cmA?.id || !cmB?.id) throw new Error('22: tmp-модели картриджей не созданы');
+    if (
+      (await jcall(`/api/cart-models/${cmA.id}/compat`, { mfp_model_ids: [mmId] }, 'PUT'))[0] !== 200
+    )
+      throw new Error('22: матрица совместимости не сохранена');
+    const [uaS, ua] = await jcall('/api/cartridges', { cart_model_id: cmA.id });
+    const [ubS, ub] = await jcall('/api/cartridges', { cart_model_id: cmB.id });
+    if (uaS !== 201 || ubS !== 201) throw new Error('22: tmp-единицы не созданы');
+    uA = ua.id;
+    uB = ub.id;
+
+    nav22('/cartridges');
+    await waitFor(
+      () => doc.querySelector('[aria-label="Фильтр по модели МФУ"]'),
+      '22: реестр картриджей не открылся (нет фильтра «Модель МФУ»)',
+    );
+    doc
+      .querySelector('[aria-label="Фильтр по модели МФУ"]')
+      .closest('.ant-select')
+      .querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const opt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes(canon) &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '22: tmp-канон не появился в опциях фильтра «Модель МФУ»',
+    );
+    opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // совместимая единица видна, несовместимая — отфильтрована
+    await waitFor(
+      () => {
+        const body = doc.body.textContent;
+        return body.includes(`${mA} №1`) && !body.includes(`${mB} №1`);
+      },
+      '22: фильтр «Модель МФУ» не отфильтровал несовместимые картриджи',
+    );
+    console.log('OK: 22 — фильтр «Модель МФУ»: в реестре только совместимые картриджи');
+  } finally {
+    // dev-база живая: чистим tmp-единицы, матрицу, модели и канон (порядок:
+    // сначала compat, иначе DELETE модели даст 409)
+    for (const id of [uA, uB]) {
+      if (id != null) await jcall(`/api/cartridges/${id}`, undefined, 'DELETE');
+    }
+    if (cmA?.id) await jcall(`/api/cart-models/${cmA.id}/compat`, { mfp_model_ids: [] }, 'PUT');
+    for (const cm of [cmA, cmB]) {
+      if (cm?.id) await jcall(`/api/cart-models/${cm.id}`, undefined, 'DELETE');
+    }
+    if (mmId != null) await jcall(`/api/mfp-models/${mmId}`, undefined, 'DELETE');
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');

@@ -525,10 +525,11 @@ export default function Cartridges() {
     status: undefined,
     location: undefined,
     model: undefined,
+    mfp_model: undefined,
     sort: undefined,
     order: 'asc',
   });
-  const { page, page_size: pageSize, q, status, location, model, sort, order } = st;
+  const { page, page_size: pageSize, q, status, location, model, mfp_model, sort, order } = st;
 
   const metaList = useAsyncList((signal) => api('/api/cartridges/meta', { signal }), [], {
     initial: null,
@@ -546,6 +547,7 @@ export default function Cartridges() {
       if (status) p.status = status;
       if (location) p.location = location;
       if (model) p.cart_model_id = model;
+      if (mfp_model) p.mfp_model_id = mfp_model;
       if (sort) {
         p.sort = sort;
         p.order = order;
@@ -573,12 +575,13 @@ export default function Cartridges() {
     if (status) p.status = status;
     if (location) p.location = location;
     if (model) p.cart_model_id = model;
+    if (mfp_model) p.mfp_model_id = mfp_model;
     if (sort) {
       p.sort = sort;
       p.order = order;
     }
     return p;
-  }, [page, pageSize, q, status, location, model, sort, order]);
+  }, [page, pageSize, q, status, location, model, mfp_model, sort, order]);
 
   const { data, loading, error, reload } = useAsyncList(
     (signal) => api(`/api/cartridges?${new URLSearchParams(params)}`, { signal }),
@@ -751,6 +754,20 @@ export default function Cartridges() {
           value={model}
           onChange={(v) => setSt({ model: v || undefined, page: 1 })}
           options={(modelsList.data || []).map((m) => ({ value: m.id, label: m.model }))}
+        />
+        <Select
+          allowClear
+          showSearch
+          aria-label="Фильтр по модели МФУ"
+          placeholder="Модель МФУ"
+          optionFilterProp="label"
+          style={{ minWidth: 200 }}
+          value={mfp_model}
+          onChange={(v) => setSt({ mfp_model: v || undefined, page: 1 })}
+          options={(metaList.data?.mfu_models ?? []).map((m) => ({
+            value: m.id,
+            label: m.display,
+          }))}
         />
         <Select
           allowClear
