@@ -1,0 +1,60 @@
+/* Этикетки КЕ (pages/Labels.jsx): сетка карточек и правила печати.
+   Отдельный файл, чтобы не трогать index.css (чужой WIP); правила
+   @media print — глобальный каскад (как .movement-act-*). */
+
+.label-sheet {
+  padding-bottom: 24px;
+}
+
+.label-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.label-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  padding: 10px;
+  background: #fff;
+}
+
+.label-card .label-info {
+  font-size: 13px;
+  line-height: 1.5;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.label-card .label-info .label-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+@media print {
+  /* Печатаем только лист этикеток: шапку, меню и пульты убираем. */
+  body {
+    visibility: hidden;
+  }
+  .label-sheet,
+  .label-sheet * {
+    visibility: visible;
+  }
+  .label-sheet {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    background: #fff;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .label-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

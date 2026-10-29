@@ -11,6 +11,7 @@ import {
   LogoutOutlined,
   MoonOutlined,
   PrinterOutlined,
+  QrcodeOutlined,
   SearchOutlined,
   SettingOutlined,
   SunOutlined,
@@ -47,6 +48,7 @@ const MAIN_ITEMS = [
   { key: '/cart-models', icon: <TagsOutlined />, label: 'Модели картриджей' },
   { key: '/employees', icon: <ContactsOutlined />, label: 'Сотрудники' },
   { key: '/movements', icon: <PrinterOutlined />, label: 'Журнал актов' },
+  { key: '/labels', icon: <QrcodeOutlined />, label: 'Этикетки КЕ' },
   { key: '/licenses', icon: <TrademarkOutlined />, label: 'Лицензии и ПО' },
 ];
 

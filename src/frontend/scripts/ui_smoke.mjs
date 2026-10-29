@@ -2022,9 +2022,18 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   let mm2040 = mmList.find((m) => m.canonical === 'm2040dn');
   if (!mm2040) mm2040 = (await jpost('/api/mfp-models', { display: 'M2040dn' }))[1];
   const mfus = (await jget('/api/ci?type=mfu&page_size=100')).items;
-  const mfp = mfus.find((x) => (x.attributes?.model || '').trim().toLowerCase() === 'm2040dn')
-    || mfus.find((x) => x.attributes?.model);
-  if (!mfp) throw new Error('16: в dev-БД нет ни одного МФУ с моделью');
+  // Живые данные могут занимать слот mono у первых МФУ — берём m2040dn
+  // со СВОБОДНЫМ слотом (иначе пикер отфильтрует его как «слот занят»).
+  const busy = (await jget('/api/cartridges?status=in_use&page=1&page_size=200')).items || [];
+  const busySet = new Set(
+    busy.filter((c) => c.mfp_id).map((c) => `${c.mfp_id}:${c.color}`),
+  );
+  const mfp = mfus.find(
+    (x) =>
+      (x.attributes?.model || '').trim().toLowerCase() === 'm2040dn' &&
+      !busySet.has(`${x.id}:mono`),
+  );
+  if (!mfp) throw new Error('16: нет свободного МФУ m2040dn (слоты mono заняты живыми данными)');
   const [cmStatus, cm] = await jpost('/api/cart-models', { model, color: 'mono', resource_pages: 1000 });
   if (cmStatus !== 201) throw new Error(`16: tmp-модель — ${cmStatus}`);
   await jpost(`/api/cart-models/${cm.id}/compat`, { mfp_model_ids: [mm2040.id] }, 'PUT');
@@ -2734,6 +2743,100 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       if (cm?.id) await jcall(`/api/cart-models/${cm.id}`, undefined, 'DELETE');
     }
     if (mmId != null) await jcall(`/api/mfp-models/${mmId}`, undefined, 'DELETE');
+  }
+}
+
+// 23. Массовая печать этикеток КЕ: условие — тип КЕ; этикетка = QR
+// (конвенция карточки) + доп. поле атрибута типа. tmp-КЕ снимается.
+{
+  const nav23 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jget = async (path) => (await nodeFetch(BASE + path, { headers: H })).json();
+  const jcall = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, await r.json().catch(() => null)];
+  };
+  const types = await jget('/api/ci/types');
+  const ws = types.find((t) => t.code === 'workstation') || types[0];
+  // список типов отдаётся как CITypeDetail — attribute_defs уже внутри
+  const def = (ws.attribute_defs || []).find((d) => d.field_type === 'string');
+  const name = `SMOKE-LBL-${Date.now()}`;
+  const attrVal = `SMOKE-${Date.now()}`;
+  const attrs = def ? { [def.key]: attrVal } : {};
+  let ciId = null;
+  try {
+    const [cst, cbo] = await jcall('/api/ci', {
+      name, ci_type_id: ws.id, status: 'in_service', attributes: attrs,
+    });
+    if (cst !== 201) throw new Error(`23: tmp-КЕ не создан (${cst})`);
+    ciId = cbo.id;
+
+    nav23('/labels');
+    await waitFor(
+      () => doc.querySelector('[aria-label="Тип КЕ для этикеток"]'),
+      '23: страница «Этикетки КЕ» не открылась',
+    );
+    doc
+      .querySelector('[aria-label="Тип КЕ для этикеток"]')
+      .closest('.ant-select')
+      .querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const tOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes(ws.name) &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '23: тип КЕ не появился в опциях выбора',
+    );
+    tOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    // этикетка tmp-КЕ: имя + ID + QR-код
+    const card = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.label-sheet .label-card')].find((c) =>
+          c.textContent.includes(name),
+        ),
+      '23: этикетка tmp-КЕ не появилась',
+    );
+    if (!card.querySelector('svg')) throw new Error('23: QR-код не найден на этикетке');
+    if (!card.textContent.includes(`ID КЕ: ${ciId}`))
+      throw new Error('23: ID КЕ не отображён на этикетке');
+
+    // доп. поле атрибута типа: чекбокс → значение на этикетке
+    if (def) {
+      const wrap = await waitFor(
+        () =>
+          [...doc.querySelectorAll('.ant-checkbox-wrapper')].find((w) =>
+            w.textContent.includes(def.label),
+          ),
+        `23: чекбокс поля «${def.label}» не найден`,
+      );
+      wrap
+        .querySelector('.ant-checkbox-input')
+        .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => {
+          const c = [...doc.querySelectorAll('.label-sheet .label-card')].find((x) =>
+            x.textContent.includes(name),
+          );
+          return c && c.textContent.includes(`${def.label}: ${attrVal}`);
+        },
+        '23: доп. поле не отобразилось на этикетке',
+      );
+    }
+    console.log(`OK: 23 — этикетки: тип КЕ, QR${def ? `, поле «${def.label}»` : ''}`);
+  } finally {
+    if (ciId != null) await jcall(`/api/ci/${ciId}`, undefined, 'DELETE');
   }
 }
 

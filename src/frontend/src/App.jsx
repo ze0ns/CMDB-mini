@@ -26,6 +26,7 @@ const CartModels = lazy(() => import('./pages/CartModels'));
 const Requests = lazy(() => import('./pages/Requests'));
 const Cartridges = lazy(() => import('./pages/Cartridges'));
 const Repairs = lazy(() => import('./pages/Repairs'));
+const Labels = lazy(() => import('./pages/Labels'));
 const Login = lazy(() => import('./pages/Login'));
 const Users = lazy(() => import('./pages/admin/Users'));
 const CITypes = lazy(() => import('./pages/admin/CITypes'));
@@ -132,6 +133,7 @@ export default function App() {
               <Route path="/cart-models" element={<CartModels />} />
               <Route path="/requests" element={<Requests />} />
               <Route path="/repairs" element={<Repairs />} />
+              <Route path="/labels" element={<Labels />} />
               <Route
                 path="/admin/users"
                 element={
