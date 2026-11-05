@@ -11,6 +11,65 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-05: ИНЦИДЕНТ — БД в crash-loop → API 500 — УСТРАНЁН (утром 05.11)
+
+### Симптомы
+- Все API-запросы → 500, `healthz` → 503 (backend unhealthy). Логи backend:
+  ровно один traceback-вид: `psycopg.OperationalError ... FATAL: the
+  database system is in recovery mode` — НИКАКОГО кода приложений.
+
+### Причина (цепочка)
+1. Раздел **/var (sda5, 8.1 ГБ) забит на 100%** (`df`: 0 доступно).
+   Потребители (`du`): `cmdb_prometheus_data` **2.4 ГБ** (sidecar из
+   `docker-compose.monitoring.yml`, `--storage.tsdb.retention.time=30d`,
+   копит с 13.10), образы 4.2 ГБ, build-cache 0.9 ГБ. `cmdb_pgdata` — 128 МБ.
+2. Postgres завершал crash-recovery (redo done), но финальный
+   end-of-recovery checkpoint не мог записать
+   `pg_logical/replorigin_checkpoint.tmp` → `PANIC: No space left on
+   device` → переинициализация → «recovery in progress» → снова PANIC.
+   Crash-loop ~5 Гц (RestartCount 15).
+3. Первый такой PANIC был ЕЩЁ 2026-10-14 04:21 — тогда место
+   освободилось; за 3 недели прометей дорос — PANIC повторился
+   2026-11-05 05:12 UTC, с тех пор БД не поднималась.
+
+### Лечение (выполнено, правило STRICT — 1 docker-команда/сообщение)
+1. `docker system prune -f` → освободил **110 МБ** (build-cache; образы
+   оказались pinned). Для checkpoint хватила пары МБ.
+2. `docker compose restart db` → логи: `checkpoint complete ... database
+   system is ready to accept connections` — recovery финишировал ЧИСТО
+   (БД была переведена в clean shutdown при рестарте).
+3. Проверка: `healthz` → 200; `POST /api/auth/login` + `GET /api/ci/types`
+   через nginx → 200. Инцидент закрыт.
+
+### НЕ СДЕЛАНО (нужно сделать, вернётся через ~2–3 недели!)
+- ОСНОВНАЯ ПРИЧИНА РОСТА: prometheus `retention.time=30d` БЕЗ
+  `retention.size` в `docker-compose.monitoring.yml` — указать
+  `--storage.tsdb.retention.time=14d` И
+  `--storage.tsdb.retention.size=1GB` → `docker compose -f
+  docker-compose.monitoring.yml up -d prometheus`.
+- Мониторинг свободного места на sda5 (??? alert'а в grafana/уведомления).
+
+### Состояние JWT-фичи (не пострадала, всё в working tree, БЕЗ коммита)
+- `security.py`: `issue_integration_token(name, ttl) -> (token, sha256,
+  iat, exp)`, `token_sha256()` — ГОТОВО (компилируется);
+- `schemas.py`: `IntegrationCITokenCreate/Out/Issued`, `IntegrationCIOut`
+  (id/name/type/status/managed_by/inv/location/ip) — ГОТОВО;
+- `app/routers/integration.py` (НОВЫЙ): роутер `/api/integration/cis` +
+  зависимость `integration_token` (bearer → decode_token → sub=«integration»
+  → sha256 совпадает с `integration_setting["ci_list"].sha`) — ГОТОВО,
+  db первым параметром, py_compile OK;
+- НЕ СДЕЛАНО: `patch_token_admin.py` (в /tmp/opencode — версия с ошибками:
+  фейковый хелпер `issue_integration_token_from_security`, пути
+  `/integrationstoken` вместо `/integration-token`) — ПЕРЕПИСАТЬ и
+  выполнить (вставка GET/POST/DELETE `/api/admin/integration-token` в
+  `admin.py` перед якорем `# QR-коды: какие поля КЕ кодируются`; импорт
+  `issue_integration_token` из app.security; datetime/timezone уже в
+  imports); монтирование `integration.router` в `main.py` БЕЗ
+  require_auth (до auth.router); pytest `test_integration_cis.py`;
+  Settings.jsx карточка токена (вкладка «Интеграции»); smoke шаг 24;
+  гейты (pytest/vite/eslint/vitest/smoke admin+viewer/deploy); docs
+  `guide_integration_cis.md`; PUSH по слову «push» (накоплено 5+ коммитов).
+
 ## Session Handoff — 2026‑10‑14: UI Раунд 2, этап R4 — «a11y, тема, формы, мобильность» — ВЫПОЛНЕН
 
 **Goal.** Этап R4 (R4‑1…R4‑8 = старый P3 + находки A/T): клавиатурная
