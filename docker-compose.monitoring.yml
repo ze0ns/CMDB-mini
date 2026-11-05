@@ -20,7 +20,11 @@ services:
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.retention.time=30d
+      # Инцидент 05.11: 30d без потолка по размеру забил раздел /var (2.4G),
+      # PostgreSQL не смог завершить recovery → API 500. Теперь два лимита.
+      # Size-лимит сам подрезает старые данные (~1–2 ГБ потолок тома).
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=1024MB
     volumes:
       - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus

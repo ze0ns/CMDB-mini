@@ -41,13 +41,18 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 3. Проверка: `healthz` → 200; `POST /api/auth/login` + `GET /api/ci/types`
    через nginx → 200. Инцидент закрыт.
 
-### НЕ СДЕЛАНО (нужно сделать, вернётся через ~2–3 недели!)
-- ОСНОВНАЯ ПРИЧИНА РОСТА: prometheus `retention.time=30d` БЕЗ
-  `retention.size` в `docker-compose.monitoring.yml` — указать
-  `--storage.tsdb.retention.time=14d` И
-  `--storage.tsdb.retention.size=1GB` → `docker compose -f
-  docker-compose.monitoring.yml up -d prometheus`.
-- Мониторинг свободного места на sda5 (??? alert'а в grafana/уведомления).
+### Профилактика — ВЫПОЛНЕНА (сразу после восстановления БД)
+- `docker-compose.monitoring.yml`: прометею заданы ДВА лимита —
+  `--storage.tsdb.retention.time=14d` И `--storage.tsdb.retention.size=1024MB`
+  (комментарий в файле объясняет связь с инцидентом). Контейнер
+  пересоздан: `docker compose -f docker-compose.yml -f
+  docker-compose.monitoring.yml up -d prometheus` — старт чистый
+  («Successfully repaired WAL» → «Server is ready»), size-лимит уже
+  высвободил место: /var **100% → 69% (2.5G доступно)**.
+- Финальная сверка: healthz 200, prometheus /-/ready 200, grafana
+  health 200, frontend 200.
+- ИДЕЯ НА БУДУЩЕЕ (не сделано): алерт в grafana/уведомления на
+  свободное место sda5 (<15% = тревога).
 
 ### Состояние JWT-фичи (не пострадала, всё в working tree, БЕЗ коммита)
 - `security.py`: `issue_integration_token(name, ttl) -> (token, sha256,
