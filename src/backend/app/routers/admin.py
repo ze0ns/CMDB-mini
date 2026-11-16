@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
@@ -460,6 +460,11 @@ class InventoryGenerateIn(BaseModel):
     count: int = Field(default=50, ge=1, le=2000)
     type_code: str | None = Field(default=None, max_length=64)
     name_contains: str | None = Field(default=None, max_length=128)
+    location: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Фильтр по локации (точное значение атрибута locations/location)",
+    )
     dry_run: bool = False
 
 
@@ -551,11 +556,11 @@ def put_inventory_settings(payload: InventorySettings, db: DbSession, user: Curr
 def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: CurrentUser):
     """Выдать номера КЕ, у которых их нет.
 
-    Кандидатов отбирают фильтры (тип, подстрока имени); счётчик продолжается
-    с last_seq и пропускает занятые значения — номера уникальны по всей базе.
-    Для типов без атрибута inv определение создаётся автоматически
-    (иначе валидатор КЕ отклонил бы атрибут). dry_run только показывает,
-    что будет выдано, ничего не сохраняя.
+    Кандидатов отбирают фильтры (тип, подстрока имени, локация); счётчик
+    продолжается с last_seq и пропускает занятые значения — номера
+    уникальны по всей базе. Для типов без атрибута inv определение
+    создаётся автоматически (иначе валидатор КЕ отклонил бы атрибут).
+    dry_run только показывает, что будет выдано, ничего не сохраняя.
     """
     settings = inventory.get_settings(db)
     template = settings["template"]
@@ -573,6 +578,15 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
         stmt = stmt.where(CIType.code == payload.type_code)
     if payload.name_contains:
         stmt = stmt.where(CI.name.ilike(f"%{payload.name_contains}%"))
+    if payload.location:
+        # фильтр «Локация»: та же семантика, что глобальный фильтр реестра —
+        # точное значение рабочего ключа locations (исторический location — fallback)
+        stmt = stmt.where(
+            or_(
+                CI.attributes["locations"].astext == payload.location,
+                CI.attributes["location"].astext == payload.location,
+            )
+        )
     candidates = db.execute(stmt).all()
 
     # занятые номера по всей базе — чтобы не выдать дубль

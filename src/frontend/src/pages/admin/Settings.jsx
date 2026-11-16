@@ -633,9 +633,14 @@ function InventoryCard() {
   const typesList = useAsyncList((signal) => api('/api/ci/types', { signal }), [], {
     initial: [],
   });
+  // локации (UI-справочники реестра) — фильтр генерации по локации
+  const locMeta = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], {
+    initial: null,
+  });
   const [genCount, setGenCount] = useState(50);
   const [genType, setGenType] = useState(undefined);
   const [genName, setGenName] = useState('');
+  const [genLocation, setGenLocation] = useState(undefined);
   // P2: live-preview примера номера — сервер рендерит тем же кодом, что и выдача
   const tpl = Form.useWatch('template', form);
   const [preview, setPreview] = useState(null);
@@ -679,6 +684,7 @@ function InventoryCard() {
           count: genCount || 50,
           type_code: genType || undefined,
           name_contains: genName.trim() || undefined,
+          location: genLocation || undefined,
         },
       });
       setResult(r);
@@ -788,6 +794,17 @@ function InventoryCard() {
               value={genName}
               onChange={(e) => setGenName(e.target.value)}
               aria-label="Фильтр по имени КЕ"
+            />
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Локация (все)"
+              style={{ minWidth: 180 }}
+              value={genLocation}
+              onChange={setGenLocation}
+              aria-label="Фильтр по локации КЕ"
+              options={(locMeta.data?.locations ?? []).map((l) => ({ value: l, label: l }))}
             />
             <Popconfirm
               title="Выдать инвентарные номера?"

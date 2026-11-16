@@ -1701,6 +1701,7 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     if (r.status !== 201) throw new Error(`13k: создание КЕ ${n} — ${r.status}`);
     return (await r.json()).id;
   };
+  let idC = null;
   const idA = await mk(`SMOKE-INV-${ts}-A`);
   const idB = await mk(`SMOKE-INV-${ts}-B`);
   try {
@@ -1759,11 +1760,81 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const dA = await (await nodeFetch(BASE + `/api/ci/${idA}`, { headers: H })).json();
     if (!String(dA.attributes?.inv || '').startsWith(`SMOKE-${ts}-`))
       throw new Error(`13k: номер не записан (${dA.attributes?.inv})`);
+    // фильтр локации: КЕ C получает locations (деф заводим при отсутствии),
+    // Select «Локация (все)» + прежний фильтр имени → выдача только ей
+    let wsDefs = (typesNow.find((t) => t.code === 'workstation') || {}).attribute_defs || [];
+    let locDef = wsDefs.find((d) => d.key === 'locations');
+    if (!locDef) {
+      const cr = await nodeFetch(BASE + `/api/ci/types/${wsType.id}/attributes`, {
+        method: 'POST',
+        headers: H,
+        body: JSON.stringify({ key: 'locations', label: 'Локация', field_type: 'string' }),
+      });
+      if (cr.status !== 201) throw new Error(`13k: создание дефа locations — ${cr.status}`);
+      locDef = { key: 'locations', field_type: 'string', options: null };
+    }
+    let locValue = `SMOKE-LOC-${ts}`;
+    if ((locDef.field_type || '') === 'select') {
+      const values = (locDef.options || {}).values || [];
+      if (!values.length) throw new Error('13k: у select-локаций нет значений');
+      locValue = values[0];
+    }
+    {
+      const r = await nodeFetch(BASE + '/api/ci', {
+        method: 'POST',
+        headers: H,
+        body: JSON.stringify({
+          name: `SMOKE-INV-${ts}-C`,
+          ci_type_id: wsType.id,
+          status: 'in_service',
+          attributes: { locations: locValue },
+        }),
+      });
+      if (r.status !== 201) throw new Error(`13k: создание КЕ C — ${r.status}`);
+      idC = (await r.json()).id;
+    }
+    const locSelect = await waitFor(
+      () => card.querySelector('[aria-label="Фильтр по локации КЕ"]')?.closest('.ant-select') || null,
+      '13k: Select «Локация (все)» не найден в карточке',
+    );
+    locSelect.querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const locOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.trim() === locValue &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      `13k: локация «${locValue}» не появилась в опциях`,
+    );
+    locOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => (locSelect.textContent || '').includes(locValue),
+      '13k: локация не выбрана в Select',
+    );
+    [...card.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Сгенерировать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const pop2 = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-popover')].find(
+          (p) => !(p.className || '').includes('hidden') && (p.textContent || '').includes('Выдать'),
+        ),
+      '13k: подтверждение выдачи (локация) не появилось',
+    );
+    [...pop2.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Выдать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => card.textContent.includes('Сгенерировано: 1'), '13k: фильтр локации не отработал');
+    const dC = await (await nodeFetch(BASE + `/api/ci/${idC}`, { headers: H })).json();
+    if (!String(dC.attributes?.inv || '').startsWith(`SMOKE-${ts}-`))
+      throw new Error(`13k: номер с фильтром локации не записан (${dC.attributes?.inv})`);
     goto('/ci?q=SMOKE-INV-' + ts);
     await waitFor(() => text().includes(`SMOKE-${ts}-`), '13k: номер не виден в колонке реестра');
     console.log('OK: 13k — колонка «Инвентарный №», шаблон и выдача номеров из настроек');
   } finally {
-    for (const id of [idA, idB])
+    for (const id of [idA, idB, idC])
       await nodeFetch(`${BASE}/api/ci/${id}`, { method: 'DELETE', headers: H });
     await nodeFetch(BASE + '/api/admin/integrations/inventory', {
       method: 'PUT',

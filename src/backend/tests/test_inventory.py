@@ -68,6 +68,69 @@ def test_inventory_generate_sequence(client, auth, create_ci):
     # инженер генерировать не может
     assert client.post(GENERATE, json={"count": 1}, headers=auth("engineer")).status_code == 403
 
+def test_inventory_generate_location_filter(client, auth, create_ci):
+    """Фильтр локации: только КЕ с точным совпадением locations/location."""
+    assert client.put(SETTINGS, json={"template": "ЛОК-{seq:3}"}, headers=auth("admin")).status_code == 200
+    ws = next(
+        t for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "workstation"
+    )
+    for key in ("locations", "location"):
+        r = client.post(
+            f"/api/ci/types/{ws['id']}/attributes",
+            json={"key": key, "label": "Локация", "field_type": "string"},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 201, r.text
+    create_ci("LOC-Краснодар-1", type_code="workstation", attributes={"locations": "Краснодар"})
+    create_ci("LOC-Краснодар-2", type_code="workstation", attributes={"location": "Краснодар"})
+    create_ci("LOC-Москва-1", type_code="workstation", attributes={"locations": "Москва"})
+    create_ci("LOC-без-локации", type_code="workstation")
+
+    # dry_run: под локацию «Краснодар» попадают оба исторических ключа
+    dry = client.post(
+        GENERATE,
+        json={"count": 10, "location": "Краснодар", "dry_run": True},
+        headers=auth("admin"),
+    )
+    assert dry.status_code == 200, dry.text
+    names = sorted(a["ci_name"] for a in dry.json()["assigned"])
+    assert names == ["LOC-Краснодар-1", "LOC-Краснодар-2"]
+
+    # реальная выдача по локации; счётчик после dry_run не сдвинулся
+    gen = client.post(GENERATE, json={"count": 10, "location": "Краснодар"}, headers=auth("admin"))
+    assert gen.status_code == 200, gen.text
+    assigned = sorted(a["ci_name"] for a in gen.json()["assigned"])
+    assert assigned == ["LOC-Краснодар-1", "LOC-Краснодар-2"]
+    assert [a["inventory_no"] for a in sorted(gen.json()["assigned"], key=lambda a: a["ci_name"])] == [
+        "ЛОК-001",
+        "ЛОК-002",
+    ]
+    # КЕ без локации осталась без номера
+    no_loc = client.get("/api/ci", params={"q": "LOC-без-локации"}, headers=auth("viewer")).json()
+    assert "inv" not in (no_loc["items"][0]["attributes"] or {})
+
+    # несуществующая локация — пустой результат, счётчик не двигается
+    miss = client.post(GENERATE, json={"count": 10, "location": "Нигде"}, headers=auth("admin"))
+    assert miss.status_code == 200 and miss.json()["assigned"] == []
+    assert client.get(SETTINGS, headers=auth("admin")).json()["last_seq"] == 2
+
+    # комбинация фильтров: локация + подстрока имени
+    create_ci("LOC-Краснодар-3", type_code="workstation", attributes={"locations": "Краснодар"})
+    both = client.post(
+        GENERATE,
+        json={"count": 10, "location": "Краснодар", "name_contains": "Краснодар-3"},
+        headers=auth("admin"),
+    ).json()
+    assert [a["ci_name"] for a in both["assigned"]] == ["LOC-Краснодар-3"]
+
+    # валидация длины
+    assert (
+        client.post(GENERATE, json={"count": 1, "location": "Л" * 129}, headers=auth("admin")).status_code
+        == 422
+    )
+
+
 def test_inventory_preview(client, auth):
     """P2: live-preview примера номера — тот же рендер, что и у выдачи."""
     assert client.put(SETTINGS, json={"template": "ПР-{seq:2}-{type}"}, headers=auth("admin")).status_code == 200
