@@ -11,6 +11,40 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-16: Этикетки КЕ — настройка размера (мм) — ВЫПОЛНЕНО (`53e8d0b`)
+
+Размер этикетки: пресеты A4 (38×21/70×36/100×50/105×57) + «свой»
+(ширина 30..120 мм, высота 15..90 мм) прямо на странице /labels;
+мгновенная перегенерация: всё выводится чистой labelLayout({width_mm,
+height_mm}) → QR px/мм, шрифты (клип 11..22/10..19), карточка
+3.6 px/мм (min 240); печать — CSS-переменные листа (--label-w/h/qr в мм,
+card px на экран). Хранение: integration_setting key 'labels'
+{width_mm, height_mm} — app/labels.py (DEFAULT 70×36; по образцу qr.py)
++ admin.py GET/PUT /api/admin/integrations/labels (PUT admin-only,
+аудит labels_size). Загрузка: useEffect один раз, пока пользователь
+не выбрал сам (userChangedSize). «По умолчанию» → PUT; у зрителя 403 →
+понятное сообщение, локальный размер остаётся.
+
+ПОДВОДНЫЕ КАМНИ:
+- jsdom не считает layout: rect всегда 0 — смок проверяет CSS-переменные
+  листа (inline style) и width-атрибут SVG, НЕ getBoundingClientRect;
+- antd InputNumber НЕ пробрасывает aria-label на внутренний input —
+  смок ищет по id (#label-width-mm);
+- clamp(x, a, b) сигнатура: второй параметр — массив [a, b];
+- clampMm: null/undefined/'' → undefined (дефолт), прочее → клип к
+  границе (9999 мм → 120), это осознанное поведение (тест закрепил).
+
+Гейты: pytest 293, vitest 24 (6 labelSize), eslint 0, build;
+admin+viewer smoke ALL PASSED (шаг 24: пресет 105×57 → карточка
+252→378px, QR 75→101; свой 50 мм → сжатие; возврат 70×36; PUT не
+трогается). Deploy: backend restart + frontend recreate.
+
+ПРЕДЫДУЩИЙ КОНТЕКСТ (JWT-фича) — см. секцию ниже; она НЕ тронута и
+остаётся незакоммиченной в working tree (schemas.py, security.py,
+routers/integration.py). Коммитился только admin.py — до этого он был
+чист (в JWT-работе правок admin.py ещё НЕТ, patch_token_admin.py так и
+не выполнен). ВАЖНО: admin.py коммит 53e8d0b содержит ТОЛЬКО labels-блок.
+
 ## Session Handoff — 2026-11-05: ИНЦИДЕНТ — БД в crash-loop → API 500 — УСТРАНЁН (утром 05.11)
 
 ### Симптомы
