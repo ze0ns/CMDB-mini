@@ -4,11 +4,18 @@ import { describe, expect, it } from 'vitest';
 import {
   attrLabelItems,
   baseLabelItems,
+  BASE_LABEL_FIELDS,
   buildQrPayload,
   hasValue,
 } from '../lib/qrPayload';
 
 describe('qrPayload', () => {
+  it('BASE_LABEL_FIELDS: ключи совпадают с baseLabelItems (все поля управляемы)', () => {
+    const ci = { id: 5, name: 'PC', attributes: {} };
+    const keys = baseLabelItems(ci).map((i) => i.key);
+    expect(keys).toEqual(BASE_LABEL_FIELDS.map((f) => f.key));
+  });
+
   it('baseLabelItems: инв. № из исторических ключей, fallback — ID КЕ', () => {
     const base = baseLabelItems({ id: 7, name: 'PC-1', attributes: { inv_no: '123' } });
     expect(base.find((i) => i.key === 'inv').value).toBe('123');

@@ -2898,6 +2898,40 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     if (!card.textContent.includes(`ID КЕ: ${ciId}`))
       throw new Error('23: ID КЕ не отображён на этикетке');
 
+    // поля этикетки управляемы: снять «ID КЕ» → строка пропадает с
+    // карточки (и из инфо-блока, и из QR); вернуть → появляется.
+    const idCb = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-checkbox-wrapper')].find((w) =>
+          w.textContent.trim().startsWith('ID КЕ'),
+        ),
+      '23: чекбокс «ID КЕ» не найден',
+    );
+    idCb.querySelector('.ant-checkbox-input').dispatchEvent(
+      new window.MouseEvent('click', { bubbles: true }),
+    );
+    await waitFor(
+      () => {
+        const c = [...doc.querySelectorAll('.label-sheet .label-card')].find((x) =>
+          x.textContent.includes(name),
+        );
+        return c && !c.textContent.includes(`ID КЕ: ${ciId}`);
+      },
+      '23: после снятия «ID КЕ» строка осталась на этикетке',
+    );
+    idCb.querySelector('.ant-checkbox-input').dispatchEvent(
+      new window.MouseEvent('click', { bubbles: true }),
+    );
+    await waitFor(
+      () => {
+        const c = [...doc.querySelectorAll('.label-sheet .label-card')].find((x) =>
+          x.textContent.includes(name),
+        );
+        return c && c.textContent.includes(`ID КЕ: ${ciId}`);
+      },
+      '23: после возврата «ID КЕ» строка не появилась на этикетке',
+    );
+
     // фильтр локации: Select «Локация (все)» → только tmp-КЕ (или меньше)
     const countText = () => {
       const m = doc.body.textContent.match(/КЕ:\s*(\d+)/);

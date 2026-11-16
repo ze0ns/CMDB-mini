@@ -20,7 +20,7 @@ import PageHeader from '../components/PageHeader';
 import ErrorState from '../components/ErrorState';
 import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
-import { attrLabelItems, baseLabelItems, buildQrPayload, labelStamp } from '../lib/qrPayload';
+import { attrLabelItems, baseLabelItems, BASE_LABEL_FIELDS, buildQrPayload, labelStamp } from '../lib/qrPayload';
 import {
   DEFAULT_LABEL_SIZE,
   H_LIMITS,
@@ -37,8 +37,13 @@ import './labels.css';
 // страницу целиком (сортировка по имени) и предупреждаем, если КЕ больше.
 const PAGE_LIMIT = 500;
 
-function LabelCard({ ci, fields, defs, stamp, layout }) {
-  const items = [...baseLabelItems(ci), ...attrLabelItems(ci, fields, defs)];
+function LabelCard({ ci, baseSelected, fields, defs, stamp, layout }) {
+  // Поля этикетки: выбранные базовые (Имя/ID/инв. №) + отмеченные
+  // атрибуты типа. Снятое поле исчезает и из инфо-блока, и из QR.
+  const items = [
+    ...baseLabelItems(ci).filter((i) => baseSelected.includes(i.key)),
+    ...attrLabelItems(ci, fields, defs),
+  ];
   return (
     <div className="label-card">
       {/* Размер QR из layout: смена размера этикетки перегенерирует код
@@ -55,9 +60,11 @@ function LabelCard({ ci, fields, defs, stamp, layout }) {
         className="label-info"
         style={{ fontSize: layout.textPx, lineHeight: 1.45 }}
       >
-        <div className="label-name" style={{ fontSize: layout.namePx }}>
-          {ci.name}
-        </div>
+        {baseSelected.includes('name') && (
+          <div className="label-name" style={{ fontSize: layout.namePx }}>
+            {ci.name}
+          </div>
+        )}
         {items
           .filter((i) => i.key !== 'name')
           .map((i) => (
@@ -88,6 +95,9 @@ export default function Labels() {
   const [size, setSize] = useState(DEFAULT_LABEL_SIZE);
   const [userChangedSize, setUserChangedSize] = useState(false);
   const [savingSize, setSavingSize] = useState(false);
+  // Поля этикетки: все управляемые, дефолт — как историческая этикетка
+  // (Имя + ID КЕ + инвентарный №)
+  const [baseSelected, setBaseSelected] = useState(BASE_LABEL_FIELDS.map((f) => f.key));
 
   const types = useAsyncList(
     (signal) => api('/api/ci/types', { signal }),
@@ -187,6 +197,9 @@ export default function Labels() {
 
   const toggleField = (key, checked) =>
     setFields((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
+
+  const toggleBase = (key, checked) =>
+    setBaseSelected((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
 
   const doPrint = () => {
     if (!rows.length) {
@@ -298,6 +311,19 @@ export default function Labels() {
             </Button>
           </Space>
 
+          <Space wrap>
+            <Typography.Text type="secondary">Поля этикетки:</Typography.Text>
+            {BASE_LABEL_FIELDS.map((f) => (
+              <Checkbox
+                key={f.key}
+                checked={baseSelected.includes(f.key)}
+                onChange={(e) => toggleBase(f.key, e.target.checked)}
+              >
+                {f.label}
+              </Checkbox>
+            ))}
+          </Space>
+
           {type && defsList.length > 0 && (
             <Space wrap>
               <Typography.Text type="secondary">Доп. поля:</Typography.Text>
@@ -338,6 +364,7 @@ export default function Labels() {
               <LabelCard
                 key={ci.id}
                 ci={ci}
+                baseSelected={baseSelected}
                 fields={fields}
                 defs={defsList}
                 stamp={stamp}

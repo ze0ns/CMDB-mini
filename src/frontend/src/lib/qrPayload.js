@@ -14,6 +14,14 @@ export function hasValue(v) {
   return v !== null && v !== undefined && String(v).trim() !== '';
 }
 
+// Управляемые поля этикетки (чекбоксы страницы Labels): все строки —
+// вкл/выкл, включая ID КЕ. Порядок = порядок на этикетке и в QR.
+export const BASE_LABEL_FIELDS = [
+  { key: 'name', label: 'Имя' },
+  { key: 'id', label: 'ID КЕ' },
+  { key: 'inv', label: 'Инвентарный номер' },
+];
+
 /**
  * Стандартные строки этикетки: Имя, ID КЕ, Инвентарный номер.
  * Инв. № — исторические ключи атрибутов (inv, inv_no, inventory_no),
