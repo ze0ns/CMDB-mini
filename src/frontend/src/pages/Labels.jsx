@@ -1,14 +1,19 @@
-import { PrinterOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  PrinterOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+} from '@ant-design/icons';
 import {
   Alert,
   App as AntdApp,
   Button,
   Checkbox,
+  InputNumber,
   Select,
   Space,
   Typography,
 } from 'antd';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../api';
 import PageHeader from '../components/PageHeader';
@@ -16,25 +21,43 @@ import ErrorState from '../components/ErrorState';
 import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { attrLabelItems, baseLabelItems, buildQrPayload, labelStamp } from '../lib/qrPayload';
+import {
+  DEFAULT_LABEL_SIZE,
+  H_LIMITS,
+  LABEL_PRESETS,
+  W_LIMITS,
+  clampMm,
+  cssVars,
+  findPresetKey,
+  labelLayout,
+} from '../lib/labelSize';
 import './labels.css';
 
 // Массовая печать: PageSizeParam на сервере ограничен 500 — грузим первую
 // страницу целиком (сортировка по имени) и предупреждаем, если КЕ больше.
 const PAGE_LIMIT = 500;
 
-function LabelCard({ ci, fields, defs, stamp }) {
+function LabelCard({ ci, fields, defs, stamp, layout }) {
   const items = [...baseLabelItems(ci), ...attrLabelItems(ci, fields, defs)];
   return (
     <div className="label-card">
+      {/* Размер QR из layout: смена размера этикетки перегенерирует код
+          мгновенно (перерисовка по props), payload не зависит от размера. */}
       <QRCodeSVG
         value={buildQrPayload(items, stamp)}
-        size={110}
+        size={layout.qrPx}
         level="M"
         marginSize={2}
         title="QR-код объекта"
+        className="label-qr"
       />
-      <div className="label-info">
-        <div className="label-name">{ci.name}</div>
+      <div
+        className="label-info"
+        style={{ fontSize: layout.textPx, lineHeight: 1.45 }}
+      >
+        <div className="label-name" style={{ fontSize: layout.namePx }}>
+          {ci.name}
+        </div>
         {items
           .filter((i) => i.key !== 'name')
           .map((i) => (
@@ -48,16 +71,23 @@ function LabelCard({ ci, fields, defs, stamp }) {
 }
 
 /**
- * Массовая печать этикеток КЕ: условие — тип КЕ; на этикетке QR (та же
+ * Массовая печать этикеток КЕ: условие — тип КЕ; на этикетке QR (тот же
  * payload-конвенция, что в карточке) и дополнительные поля из атрибутов
  * выбранного типа (чекбоксы). Печать — window.print() + @media print
  * (labels.css): печатается только лист этикеток.
+ *
+ * Размер этикетки: пресеты A4/свой (мм); применяется мгновенно (QR,
+ * шрифты и сетка пересчитываются), кнопка «Сохранить как по умолчанию»
+ * пишет настройку в backend (admin) — новые сессии откроются с ней.
  */
 export default function Labels() {
   useDocumentTitle('Этикетки КЕ');
   const { message } = AntdApp.useApp();
   const [typeCode, setTypeCode] = useState(undefined);
   const [fields, setFields] = useState([]);
+  const [size, setSize] = useState(DEFAULT_LABEL_SIZE);
+  const [userChangedSize, setUserChangedSize] = useState(false);
+  const [savingSize, setSavingSize] = useState(false);
 
   const types = useAsyncList(
     (signal) => api('/api/ci/types', { signal }),
@@ -78,13 +108,70 @@ export default function Labels() {
     { initial: null },
   );
 
+  // Размер по умолчанию (мм) из настроек; применяем один раз, пока
+  // пользователь сам не выбрал размер (до этого — не перетираем выбор).
+  const sizeCfg = useAsyncList(
+    (signal) => api('/api/admin/integrations/labels', { signal }),
+    [],
+    { initial: null },
+  );
+  useEffect(() => {
+    const cfg = sizeCfg.data;
+    if (cfg?.width_mm && cfg?.height_mm && !userChangedSize) {
+      setSize({ width_mm: cfg.width_mm, height_mm: cfg.height_mm });
+    }
+  }, [sizeCfg.data, userChangedSize]);
+
   const rows = cis.data?.items ?? [];
   const total = cis.data?.total ?? 0;
+
+  const layout = useMemo(() => labelLayout(size), [size]);
 
   // Штамп партии: один на весь набор, пересобирается при смене условий
   // (данные/поля/тип в deps — осознанная «нелогичная» зависимость).
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stamp = useMemo(() => labelStamp(), [cis.data, fields, typeCode]);
+
+  const applyPreset = (key) => {
+    const p = LABEL_PRESETS.find((x) => x.key === key);
+    if (p && p.width_mm && p.height_mm) {
+      setUserChangedSize(true);
+      setSize({ width_mm: p.width_mm, height_mm: p.height_mm });
+    }
+  };
+
+  const applyCustom = (part) => {
+    setUserChangedSize(true);
+    setSize((prev) => {
+      const next = {
+        width_mm: part.width_mm !== undefined ? clampMm(part.width_mm, W_LIMITS) : prev.width_mm,
+        height_mm: part.height_mm !== undefined ? clampMm(part.height_mm, H_LIMITS) : prev.height_mm,
+      };
+      return {
+        width_mm: next.width_mm || prev.width_mm,
+        height_mm: next.height_mm || prev.height_mm,
+      };
+    });
+  };
+
+  const saveDefault = async () => {
+    setSavingSize(true);
+    try {
+      await api('/api/admin/integrations/labels', {
+        method: 'PUT',
+        body: { width_mm: size.width_mm, height_mm: size.height_mm },
+      });
+      message.success(`Размер этикетки по умолчанию: ${size.width_mm}×${size.height_mm} мм`);
+    } catch (e) {
+      message.error(
+        e.status === 403
+          ? 'Менять размер по умолчанию может только администратор (размер применён локально)'
+          : e.message,
+      );
+    } finally {
+      setSavingSize(false);
+    }
+  };
 
   const toggleField = (key, checked) =>
     setFields((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
@@ -145,6 +232,49 @@ export default function Labels() {
             )}
           </Space>
 
+          <Space wrap>
+            <Typography.Text type="secondary">Размер этикетки:</Typography.Text>
+            <Select
+              aria-label="Размер этикетки"
+              placeholder="Размер"
+              style={{ minWidth: 230 }}
+              value={findPresetKey(size)}
+              onChange={applyPreset}
+              options={LABEL_PRESETS.map((p) => ({ value: p.key, label: p.label }))}
+            />
+            <InputNumber
+              id="label-width-mm"
+              aria-label="Ширина этикетки, мм"
+              min={W_LIMITS[0]}
+              max={W_LIMITS[1]}
+              step={5}
+              addonAfter="мм"
+              style={{ width: 150 }}
+              value={size.width_mm}
+              onChange={(v) => applyCustom({ width_mm: v })}
+            />
+            <span aria-hidden>×</span>
+            <InputNumber
+              id="label-height-mm"
+              aria-label="Высота этикетки, мм"
+              min={H_LIMITS[0]}
+              max={H_LIMITS[1]}
+              step={5}
+              addonAfter="мм"
+              style={{ width: 150 }}
+              value={size.height_mm}
+              onChange={(v) => applyCustom({ height_mm: v })}
+            />
+            <Button
+              icon={<SaveOutlined />}
+              loading={savingSize}
+              onClick={saveDefault}
+              title="Сохранить как размер по умолчанию (админ)"
+            >
+              По умолчанию
+            </Button>
+          </Space>
+
           {type && defsList.length > 0 && (
             <Space wrap>
               <Typography.Text type="secondary">Доп. поля:</Typography.Text>
@@ -179,10 +309,17 @@ export default function Labels() {
       ) : rows.length === 0 ? (
         <Typography.Text type="secondary">КЕ этого типа не найдены.</Typography.Text>
       ) : (
-        <div className="label-sheet">
+        <div className="label-sheet" style={cssVars(layout)}>
           <div className="label-grid">
             {rows.map((ci) => (
-              <LabelCard key={ci.id} ci={ci} fields={fields} defs={defsList} stamp={stamp} />
+              <LabelCard
+                key={ci.id}
+                ci={ci}
+                fields={fields}
+                defs={defsList}
+                stamp={stamp}
+                layout={layout}
+              />
             ))}
           </div>
         </div>

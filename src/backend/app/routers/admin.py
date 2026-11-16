@@ -15,6 +15,7 @@ from app import cartlifecycle
 from app import inventory
 from app import lifecycle
 from app import qr as qr_sync
+from app import labels as labels_sync
 from app.integrations import ad as ad_sync
 from app.integrations import org as org_sync
 from app.integrations import cartpages as cartpages_sync
@@ -836,6 +837,48 @@ def put_qr_settings(payload: QrSettings, db: DbSession, user: CurrentUser):
     )
     db.commit()
     return QrSettings(fields=fields)
+
+
+# ---------------------------------------------------------------------------
+# Этикетки КЕ: размер (мм) для страницы печати (`labels`)
+# ---------------------------------------------------------------------------
+class LabelSizeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    width_mm: int = Field(ge=labels_sync.W_RANGE[0], le=labels_sync.W_RANGE[1])
+    height_mm: int = Field(ge=labels_sync.H_RANGE[0], le=labels_sync.H_RANGE[1])
+
+
+@router.get(
+    "/integrations/labels",
+    summary="Этикетки КЕ: размер этикетки по умолчанию (мм)",
+)
+def get_labels_settings(db: DbSession):
+    return labels_sync.get_settings(db)
+
+
+@router.put(
+    "/integrations/labels",
+    response_model=LabelSizeSettings,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Сохранить размер этикетки по умолчанию (мм)",
+)
+def put_labels_settings(payload: LabelSizeSettings, db: DbSession, user: CurrentUser):
+    try:
+        width_mm, height_mm = labels_sync.clean_size(
+            payload.width_mm, payload.height_mm
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    value = labels_sync.save_settings(db, width_mm, height_mm)
+    log_action(
+        db, action=AuditAction.UPDATE, entity_type="integration_setting",
+        entity_id=None, username=user.username,
+        field_name="labels_size",
+        new_value=f"{width_mm}x{height_mm} мм",
+    )
+    db.commit()
+    return LabelSizeSettings(width_mm=width_mm, height_mm=height_mm)
 
 
 # ---------------------------------------------------------------------------

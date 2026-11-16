@@ -2840,6 +2840,128 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 24. Этикетки КЕ: настройка размера (пресеты/свой, мм) — мгновенная
+// перегенерация: карточки и QR перестраиваются под выбранный размер.
+// Настройку «по умолчанию» НЕ сохраняем (PUT не трогаем).
+{
+  const nav24 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const jcall = async (path, body, method = 'POST') => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, await r.json().catch(() => null)];
+  };
+  const sizeSelect = () => doc.querySelector('[aria-label="Размер этикетки"]');
+  // jsdom не считает layout (rect всегда 0) — читаем CSS-переменные листа
+  // (inline style от cssVars) и атрибут width SVG (QRCodeSVG size).
+  const sheetVar = (name) => {
+    const sheet = doc.querySelector('.label-sheet');
+    if (!sheet) return '';
+    return (sheet.style.getPropertyValue(name) || '').trim();
+  };
+  const num = (raw) => parseFloat(raw) || 0;
+  const cardW = () => num(sheetVar('--label-card-px'));
+  const qrSide = () => {
+    const svg = doc.querySelector('.label-sheet .label-card svg');
+    return svg ? num(svg.getAttribute('width')) : 0;
+  };
+  const types = await (async () => {
+    const r = await nodeFetch(BASE + '/api/ci/types', { headers: H });
+    return r.json();
+  })();
+  const ws = types.find((t) => t.code === 'workstation') || types[0];
+  const name = `SMOKE-LBL24-${Date.now()}`;
+  let ciId = null;
+  try {
+    const [cst, cbo] = await jcall('/api/ci', {
+      name, ci_type_id: ws.id, status: 'in_service', attributes: {},
+    });
+    if (cst !== 201) throw new Error(`24: tmp-КЕ не создан (${cst})`);
+    ciId = cbo.id;
+
+    nav24('/labels');
+    await waitFor(() => sizeSelect(), '24: панель размера этикетки не отрисована');
+    const typeSel = doc.querySelector('[aria-label="Тип КЕ для этикеток"]');
+    typeSel.closest('.ant-select').querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const tOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes(ws.name) &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '24: тип КЕ не появился в опциях',
+    );
+    tOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.querySelector('.label-sheet .label-card'),
+      '24: этикетка не отрисована',
+    );
+    const wBefore = cardW();
+    const qBefore = qrSide();
+    if (!wBefore || !qBefore) throw new Error('24: карточка/QR без размеров');
+
+    // пресет «105×57 мм — 12 на лист» → карточка и QR вырастают
+    sizeSelect().closest('.ant-select').querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const bigOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes('105×57') &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '24: пресет 105×57 не найден в опциях',
+    );
+    bigOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => cardW() > wBefore + 40 && qrSide() > qBefore + 10,
+      `24: перегенерация под размер не сработала (w ${wBefore}→${cardW()}, qr ${qBefore}→${qrSide()})`,
+    );
+
+    // «свой размер»: ширина 50 мм → карточка сжимается
+    const widthInput = doc.querySelector('#label-width-mm');
+    if (!widthInput) throw new Error('24: поле «Ширина этикетки, мм» не найдено');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(widthInput, '50');
+    widthInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    widthInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(
+      () => cardW() < wBefore,
+      `24: свой размер не применился (w ${wBefore}→${cardW()})`,
+    );
+
+    // вернуть дефолтный пресет 70×36 (локально; PUT-настройку не трогаем)
+    sizeSelect().closest('.ant-select').querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const defOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.includes('70×36') &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '24: пресет 70×36 не найден в опциях',
+    );
+    defOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => Math.abs(cardW() - wBefore) <= 2,
+      `24: возврат к дефолту не сработал (${cardW()} vs ${wBefore})`,
+    );
+    console.log('OK: 24 — этикетки: размер (пресет/свой), перегенерация и адаптация');
+  } finally {
+    if (ciId != null) await jcall(`/api/ci/${ciId}`, undefined, 'DELETE');
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');
