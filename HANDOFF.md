@@ -11,6 +11,35 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-16: Этикетки КЕ — управляемые поля этикетки (вкл/выкл, включая ID КЕ) — ВЫПОЛНЕНО (`168c4ab`)
+
+Раньше базовые строки этикетки печатались всегда, управляемы были
+только доп. поля. Теперь: lib/qrPayload.js + BASE_LABEL_FIELDS
+(name/id/inv; порядок = порядок на этикетке и в QR; тест-гард
+соответствия BASE_LABEL_FIELDS ↔ baseLabelItems). Labels.jsx:
+state baseSelected (дефолт все 3 — историческая этикетка не меняется),
+toggleBase, чекбоксы «Поля этикетки:» ПЕРЕД «Доп. поля:»; LabelCard
+фильтрует baseLabelItems по baseSelected → снятое поле исчезает И из
+инфо-блока, И из QR-payload; name-чекбокс управляет .label-name;
+проп baseSelected добавлен в вызов LabelCard. Снять можно все поля —
+останется QR.
+
+Smoke 23: uncheck «ID КЕ» (wrapper text trim().startsWith('ID КЕ'))
+→ строка «ID КЕ: ${ciId}» пропадает с tmp-карточки; recheck →
+появляется. Гейты: vitest 25, eslint 0, build; admin+viewer smoke ALL
+PASSED; frontend build+recreate (backend не менялся). Docs: гайд §6
+(перенумерованы пункты: Поля этикетки — 2, Доп. поля — 3).
+
+ЖИВЫЕ ДУБЛИ инв. номеров (ОС2000000_01 #29/#30, ОС93-00177 #34/#1145)
+— всё ещё НЕ разобраны юзером; alembic unique-индекс отложен. JWT-фича
+незавершена (security.py/schemas.py/routers/integration.py в working
+tree, patch_token_admin.py переписать: фейковый хелпер
+issue_integration_token_from_security, пути /integrationstoken →
+правильно: import из app.security, вставить GET/POST/DELETE
+/api/admin/integration-token в admin.py перед якорем «# QR-коды: какие
+поля КЕ кодируются», main.py mount integration.router БЕЗ require_auth
+до auth.router).
+
 ## Session Handoff — 2026-11-16: Этикетки КЕ — фильтр локации — ВЫПОЛНЕНО (фронт-only)
 
 Labels.jsx: Select «Локация (все)» (aria-label="Локация для этикеток",
