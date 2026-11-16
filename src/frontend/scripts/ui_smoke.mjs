@@ -2842,6 +2842,21 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   const name = `SMOKE-LBL-${Date.now()}`;
   const attrVal = `SMOKE-${Date.now()}`;
   const attrs = def ? { [def.key]: attrVal } : {};
+  // локация: деф заводим при отсутствии; select-тип → значение из options,
+  // строковый → уникальное значение (фильтр даст ровно 1 КЕ)
+  let locDef = (ws.attribute_defs || []).find((d) => d.key === 'locations');
+  if (!locDef) {
+    const [lst] = await jcall(`/api/ci/types/${ws.id}/attributes`, {
+      key: 'locations', label: 'Локация', field_type: 'string',
+    });
+    if (lst !== 201) throw new Error(`23: деф locations не создан (${lst})`);
+    locDef = { key: 'locations', field_type: 'string', options: null };
+  }
+  const locValue =
+    (locDef.field_type || '') === 'select'
+      ? ((locDef.options || {}).values || [])[0]
+      : `SMOKE-LOC-${Date.now()}`;
+  if (locValue) attrs.locations = locValue;
   let ciId = null;
   try {
     const [cst, cbo] = await jcall('/api/ci', {
@@ -2882,6 +2897,44 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     if (!card.querySelector('svg')) throw new Error('23: QR-код не найден на этикетке');
     if (!card.textContent.includes(`ID КЕ: ${ciId}`))
       throw new Error('23: ID КЕ не отображён на этикетке');
+
+    // фильтр локации: Select «Локация (все)» → только tmp-КЕ (или меньше)
+    const countText = () => {
+      const m = doc.body.textContent.match(/КЕ:\s*(\d+)/);
+      return m ? parseInt(m[1], 10) : null;
+    };
+    const totalBefore = countText();
+    if (locValue) {
+      const locSel = doc
+        .querySelector('[aria-label="Локация для этикеток"]')
+        .closest('.ant-select');
+      locSel.querySelector('.ant-select-selector')
+        .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+      const locOpt = await waitFor(
+        () =>
+          [...doc.querySelectorAll('.ant-select-item-option')].find(
+            (o) =>
+              o.textContent.trim() === locValue &&
+              !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+          ),
+        `23: локация «${locValue}» не появилась в опциях`,
+      );
+      locOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => {
+          const after = countText();
+          return (
+            after !== null &&
+            totalBefore !== null &&
+            after <= totalBefore &&
+            [...doc.querySelectorAll('.label-sheet .label-card')].some((c) =>
+              c.textContent.includes(name),
+            )
+          );
+        },
+        `23: фильтр локации не применился (КЕ ${totalBefore}→${countText()})`,
+      );
+    }
 
     // доп. поле атрибута типа: чекбокс → значение на этикетке
     if (def) {

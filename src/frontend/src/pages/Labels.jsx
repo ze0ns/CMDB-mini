@@ -98,13 +98,25 @@ export default function Labels() {
   const type = (types.data || []).find((t) => t.code === typeCode);
   const defsList = type?.attribute_defs ?? [];
 
-  // КЕ выбранного типа: одна выборка до 500 (PageSizeParam le=500).
+  // Локации для фильтра (те же значения, что в глобальном фильтре реестра).
+  const locMeta = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], {
+    initial: null,
+  });
+  const [location, setLocation] = useState(undefined);
+
+  // КЕ выбранного типа (+ фильтр локации): одна выборка до 500.
   const cis = useAsyncList(
-    (signal) =>
-      typeCode
-        ? api(`/api/ci?type=${typeCode}&page_size=${PAGE_LIMIT}&sort=name`, { signal })
-        : Promise.resolve(null),
-    [typeCode],
+    (signal) => {
+      if (!typeCode) return Promise.resolve(null);
+      const params = new URLSearchParams({
+        type: typeCode,
+        page_size: String(PAGE_LIMIT),
+        sort: 'name',
+      });
+      if (location) params.set('location', location);
+      return api(`/api/ci?${params}`, { signal });
+    },
+    [typeCode, location],
     { initial: null },
   );
 
@@ -230,6 +242,17 @@ export default function Labels() {
                 КЕ: {total > PAGE_LIMIT ? `>${PAGE_LIMIT}` : total}
               </Typography.Text>
             )}
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              aria-label="Локация для этикеток"
+              placeholder="Локация (все)"
+              style={{ minWidth: 190 }}
+              value={location}
+              onChange={setLocation}
+              options={(locMeta.data?.locations ?? []).map((l) => ({ value: l, label: l }))}
+            />
           </Space>
 
           <Space wrap>
