@@ -11,6 +11,39 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-16: Контроль инвентарных номеров — таблица + запрет дублей — ВЫПОЛНЕНО (`0e2bfd5`)
+
+Backend: ci.py _check_inv_unique (create/patch КЕ; эффективный номер
+inv→inv_no→inventory_no; 422 «уже выдан (КЕ #N)»; свой номер при patch
+— ок) + admin.py GET /api/admin/inventory/issued (q, only_duplicates,
+Page; дубликаты по ЭФФЕКТИВНОМУ значению — кросс-ключевые пары видны;
+полный проход ≤5000 + slice; NULL/'' отфильтровываются самим SQL
+`astext != ''`). Frontend: pages/admin/InventoryIssued.jsx (+роут
+/admin/inventory в App.jsx и меню «Инвентарные №» в AppLayout —
+чужой WIP, коммит стейдж-трюком). ПРЯМОЙ antd Table запрещён eslint'ом
+(no-restricted-imports) — использовать components/DataTable.jsx.
+
+ЖИВЫЕ ДАННЫЕ: 2 исторических дубликата (ОС2000000_01 #29/#30,
+ОС93-00177 #34/#1145 — видны в issued?only_duplicates). ALEMBIC
+unique-индекс на COALESCE(attributes->'inv','inv_no','inventory_no')
+ЗАПЛАНИРОВАН, НЕ НАПИСАН: сначала юзер разбирает дубли (кто из пары
+держит номер), иначе миграция упадёт. После разбора: migration
+op.create_index с текстовым выражением COALESCE + не забыть модели
+(models.py CI __table_args__) — и учесть транзакционные гонки
+генератора (сейчас защиты: used-set + guard 422).
+
+Smoke 25: PATCH чужого номера → 422; q → Всего:2; «Только дубликаты»
+→ пусто. ГАТЧ: при total=0 antd прячет пагинацию — «Всего: 0» не
+появится, ассерт по числу строк tr.ant-table-row. InputNumber/.search
+инпут: value через native setter + Event('input').
+
+Гейты: pytest 296, vitest 24, eslint 0, build; admin+viewer smoke ALL
+PASSED; deploy backend restart + frontend recreate. Docs: гайд §7.1.
+
+JWT-фича всё ещё незавершена (security.py/schemas.py/
+routers/integration.py в working tree, patch_token_admin.py не
+выполнен, main.py не монтирован) — контекст в ранних секциях HANDOFF.
+
 ## Session Handoff — 2026-11-16: Инвентарные номера — фильтр локации при генерации — ВЫПОЛНЕНО (`3c6a037`)
 
 Backend: admin.py InventoryGenerateIn.location (≤128) → фильтр
