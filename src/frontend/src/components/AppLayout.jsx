@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  BarcodeOutlined,
   ContactsOutlined,
   DashboardOutlined,
   DatabaseOutlined,
@@ -58,6 +59,7 @@ const ADMIN_ITEMS = [
   { key: '/admin/settings', icon: <SettingOutlined />, label: 'Настройки' },
   { key: '/admin/sync', icon: <SyncOutlined />, label: 'Синхронизация' },
   { key: '/admin/audit', icon: <HistoryOutlined />, label: 'Журнал аудита' },
+  { key: '/admin/inventory', icon: <BarcodeOutlined />, label: 'Инвентарные №' },
 ];
 
 export default function AppLayout() {

@@ -33,6 +33,7 @@ const CITypes = lazy(() => import('./pages/admin/CITypes'));
 const Settings = lazy(() => import('./pages/admin/Settings'));
 const Sync = lazy(() => import('./pages/admin/Sync'));
 const Audit = lazy(() => import('./pages/admin/Audit'));
+const InventoryIssued = lazy(() => import('./pages/admin/InventoryIssued'));
 
 function Spinner() {
   return (
@@ -171,6 +172,14 @@ export default function App() {
                 element={
                   <AdminRoute>
                     <Audit />
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="/admin/inventory"
+                element={
+                  <AdminRoute>
+                    <InventoryIssued />
                   </AdminRoute>
                 }
               />

@@ -187,6 +187,43 @@ def _ci_ref(ci: CI) -> CIRef:
     return CIRef(id=ci.id, name=ci.name, type_code=ci.ci_type.code, status=ci.status)
 
 
+_INV_KEYS = ("inv", "inv_no", "inventory_no")
+
+
+def _inv_effective(attrs: dict | None) -> str | None:
+    """Действующий инвентарный номер (inv; исторические ключи — fallback)."""
+    attrs = attrs or {}
+    for key in _INV_KEYS:
+        value = attrs.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return None
+
+
+def _check_inv_unique(
+    db: DbSession, attributes: dict | None, exclude_ci_id: int | None = None
+) -> None:
+    """Инвентарный номер КЕ уникален в системе: inv + исторические ключи.
+
+    Один и тот же номер не может числиться за двумя КЕ независимо от
+    того, под каким ключом он записан. Контроль-таблица выданных номеров
+    — GET /api/admin/inventory/issued (duplicate-флаг по тем же ключам).
+    """
+    value = _inv_effective(attributes)
+    if value is None:
+        return
+    stmt = select(CI.id).where(
+        or_(*(CI.attributes[k].astext == value for k in _INV_KEYS))
+    )
+    if exclude_ci_id:
+        stmt = stmt.where(CI.id != exclude_ci_id)
+    dup_id = db.scalar(stmt)
+    if dup_id is not None:
+        raise HTTPException(
+            422, f"Инвентарный номер «{value}» уже выдан (КЕ #{dup_id})"
+        )
+
+
 def _validate_attributes(db: DbSession, ci_type_id: int, attributes: dict) -> None:
     """Проверка атрибутов против AttributeDef (конструктор атрибутов, ТЗ 4.2)."""
     from app.models import AttributeDef
@@ -798,6 +835,7 @@ def create_ci(payload: CICreate, db: DbSession, user: CurrentUser):
     if ct is None:
         raise HTTPException(422, "Тип КЕ не существует")
     _validate_attributes(db, payload.ci_type_id, payload.attributes)
+    _check_inv_unique(db, payload.attributes)
 
     ci = CI(**payload.model_dump())
     _sync_employee_link(db, ci)
@@ -829,6 +867,8 @@ def update_ci(ci_id: int, payload: CIUpdate, db: DbSession, user: CurrentUser):
     type_id = data.get("ci_type_id", ci.ci_type_id)
     if attrs is not None:
         _validate_attributes(db, type_id, attrs)
+        # уникальность инвентарного номера: без своей КЕ в проверке
+        _check_inv_unique(db, attrs, exclude_ci_id=ci.id)
 
     for key, value in data.items():
         setattr(ci, key, value)

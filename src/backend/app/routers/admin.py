@@ -474,6 +474,19 @@ class InventoryAssignOut(BaseModel):
     inventory_no: str
 
 
+class InventoryIssuedOut(BaseModel):
+    """Строка таблицы контроля выданных инвентарных номеров."""
+
+    ci_id: int
+    ci_name: str
+    type_name: str | None = None
+    status: str
+    location: str | None = None
+    inv: str
+    inv_key: str
+    duplicate: bool = False
+
+
 class InventoryGenerateOut(BaseModel):
     assigned: list[InventoryAssignOut]
     last_seq: int
@@ -486,6 +499,91 @@ def _inv_of(attrs: dict | None) -> str | None:
     attrs = attrs or {}
     value = attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no")
     return str(value) if value not in (None, "") else None
+
+
+@router.get(
+    "/inventory/issued",
+    response_model=Page[InventoryIssuedOut],
+    summary="Таблица контроля выданных инвентарных номеров",
+)
+def list_issued_inventory(
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+    q: str | None = Query(
+        default=None, max_length=128, description="Поиск по номеру или имени КЕ"
+    ),
+    only_duplicates: bool = Query(default=False, description="Только дубликаты"),
+):
+    """Все КЕ с инвентарным номером (inv + исторические inv_no/inventory_no).
+
+    duplicate=true — значение номера встречается у нескольких КЕ (номер
+    мог быть записан под разными ключами или внесён до включения контроля
+    уникальности). Новые дубликаты через API невозможны: create/update КЕ
+    проверяют уникальность (422), генератор пропускает занятые значения.
+    """
+    # КЕ с любым из ключей номера: ->> не '' (NULL не проходит сравнение —
+    # отсутствующий ключ отфильтровывается автоматически).
+    present = or_(
+        *(
+            CI.attributes[key].astext != ""
+            for key in ("inv", "inv_no", "inventory_no")
+        )
+    )
+    stmt = select(CI, CIType.name).join(CIType, CI.ci_type_id == CIType.id).where(present)
+    if q:
+        pattern = f"%{q}%"
+        stmt = stmt.where(
+            or_(
+                CI.name.ilike(pattern),
+                *(
+                    CI.attributes[key].astext.ilike(pattern)
+                    for key in ("inv", "inv_no", "inventory_no")
+                ),
+            )
+        )
+    # Масштаб ТЗ ~5000 КЕ: дубликаты считаем по всем строкам, потом режем страницу
+    rows = db.execute(stmt.order_by(CI.name.asc(), CI.id.asc())).all()
+
+    counters: dict[str, int] = {}
+    prepared: list[InventoryIssuedOut] = []
+    for ci, type_name in rows:
+        attrs = ci.attributes or {}
+        inv_key = next(
+            (k for k in ("inv", "inv_no", "inventory_no") if attrs.get(k) not in (None, "")),
+            None,
+        )
+        if inv_key is None:
+            continue
+        value = str(attrs[inv_key])
+        counters[value] = counters.get(value, 0) + 1
+        prepared.append(
+            InventoryIssuedOut(
+                ci_id=ci.id,
+                ci_name=ci.name,
+                type_name=type_name,
+                status=str(ci.status.value) if hasattr(ci.status, "value") else str(ci.status),
+                location=attrs.get("locations") or attrs.get("location"),
+                inv=value,
+                inv_key=inv_key,
+            )
+        )
+    prepared.sort(key=lambda item: (item.inv.lower(), item.ci_id))
+    items_all = []
+    for item in prepared:
+        item.duplicate = counters[item.inv] > 1
+        if only_duplicates and not item.duplicate:
+            continue
+        items_all.append(item)
+
+    total = len(items_all)
+    start = (page - 1) * page_size
+    return Page[InventoryIssuedOut](
+        items=items_all[start : start + page_size],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get(

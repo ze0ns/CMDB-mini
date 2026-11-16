@@ -68,6 +68,135 @@ def test_inventory_generate_sequence(client, auth, create_ci):
     # инженер генерировать не может
     assert client.post(GENERATE, json={"count": 1}, headers=auth("engineer")).status_code == 403
 
+def _ensure_inv_def(client, auth):
+    """Дефы для тестов: inv/inv_no/inventory_no + locations/location."""
+    ws = next(
+        t for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "workstation"
+    )
+    have = {d["key"] for d in ws["attribute_defs"]}
+    for key, label in (
+        ("inv", "Инвентарный номер"),
+        ("inv_no", "Инв. № (legacy)"),
+        ("inventory_no", "Инв. № (ex-ключ)"),
+        ("locations", "Локация"),
+        ("location", "Локация (legacy)"),
+    ):
+        if key not in have:
+            r = client.post(
+                f"/api/ci/types/{ws['id']}/attributes",
+                json={"key": key, "label": label, "field_type": "string"},
+                headers=auth("admin"),
+            )
+            assert r.status_code == 201, r.text
+    return ws
+
+
+ISSUED = "/api/admin/inventory/issued"
+
+
+def test_ci_inv_uniqueness_guard(client, auth, create_ci):
+    """Один инвентарный номер не может быть у двух КЕ (inv + legacy ключи)."""
+    _ensure_inv_def(client, auth)
+    a = create_ci("INV-DUP-A", type_code="workstation", attributes={"inv": "ОС-000001"})
+    # create: тот же номер → 422
+    r = client.post(
+        "/api/ci",
+        json={"name": "INV-DUP-B", "ci_type_id": a["ci_type_id"], "status": "in_service",
+              "attributes": {"inv": "ОС-000001"}},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 422, r.text
+    assert "уже выдан" in r.json()["detail"]
+
+    # update: присвоить чужой номер другой КЕ → 422
+    b = create_ci("INV-DUP-B", type_code="workstation")
+    r = client.patch(
+        f"/api/ci/{b['id']}",
+        json={"attributes": {"inv": "ОС-000001"}},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 422, r.text
+
+    # переустановка СВОЕГО номера — допустима
+    r = client.patch(
+        f"/api/ci/{a['id']}",
+        json={"attributes": {"inv": "ОС-000001"}},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 200, r.text
+
+    # исторический ключ учитывается: inv_no с тем же значением → 422
+    r = client.post(
+        "/api/ci",
+        json={"name": "INV-DUP-C", "ci_type_id": a["ci_type_id"], "status": "in_service",
+              "attributes": {"inv_no": "ОС-000001"}},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 422, r.text
+
+    # пустые значения не считаются занятыми
+    e = create_ci("INV-DUP-E", type_code="workstation", attributes={"inv": ""})
+    r = client.post(
+        "/api/ci",
+        json={"name": "INV-DUP-F", "ci_type_id": a["ci_type_id"], "status": "in_service",
+              "attributes": {"inv": ""}},
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_inventory_issued_table(client, auth, create_ci, db):
+    """Контроль-таблица: строки, фильтры, дубликаты (включая исторические).
+
+    Дубликат создаём прямой записью в БД (минуя API): через API это
+    уже невозможно — create/update проверяют уникальность (422). Ровно
+    так выглядят дубли, внесённые до включения контроля.
+    """
+    from sqlalchemy import update
+
+    from app.models import CI
+
+    _ensure_inv_def(client, auth)
+    a = create_ci("ISS-A", type_code="workstation", attributes={"inv": "ОС-100", "locations": "Краснодар"})
+    b = create_ci("ISS-B", type_code="workstation", attributes={"inv": "ОС-102"})
+    c = create_ci("ISS-C", type_code="workstation", attributes={"inv": "ОС-101", "location": "Москва"})
+    d = create_ci("ISS-D", type_code="workstation")
+
+    # исторический дубликат: ОС-100 под legacy-ключом у другой КЕ (минуя API)
+    db.execute(update(CI).where(CI.id == d["id"]).values(attributes={"inv_no": "ОС-100"}))
+    db.commit()
+
+    r = client.get(ISSUED, headers=auth("viewer"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    by_name = {i["ci_name"]: i for i in body["items"]}
+    assert set(by_name) == {"ISS-A", "ISS-B", "ISS-C", "ISS-D"}
+    row_a = by_name["ISS-A"]
+    assert row_a["inv"] == "ОС-100" and row_a["inv_key"] == "inv"
+    assert row_a["location"] == "Краснодар"
+    assert row_a["duplicate"] is True  # ОС-100 ещё и под inv_no у ISS-D
+    assert by_name["ISS-D"]["inv_key"] == "inv_no"
+    assert by_name["ISS-D"]["duplicate"] is True
+    assert by_name["ISS-C"]["duplicate"] is False  # legacy 'location' — не ключ номера
+    assert by_name["ISS-C"]["location"] == "Москва"
+
+    # фильтр q по номеру и по имени
+    got = client.get(ISSUED, params={"q": "ОС-102"}, headers=auth("admin")).json()
+    assert [i["ci_name"] for i in got["items"]] == ["ISS-B"]
+    got = client.get(ISSUED, params={"q": "ISS-A"}, headers=auth("admin")).json()
+    assert [i["ci_name"] for i in got["items"]] == ["ISS-A"]
+
+    # only_duplicates → только пара ОС-100
+    got = client.get(ISSUED, params={"only_duplicates": True}, headers=auth("admin")).json()
+    assert got["total"] == 2
+    assert {i["ci_name"] for i in got["items"]} == {"ISS-A", "ISS-D"}
+
+    # пагинация
+    got = client.get(ISSUED, params={"page_size": 2, "page": 2}, headers=auth("admin")).json()
+    assert got["total"] == 4 and len(got["items"]) == 2
+
+
 def test_inventory_generate_location_filter(client, auth, create_ci):
     """Фильтр локации: только КЕ с точным совпадением locations/location."""
     assert client.put(SETTINGS, json={"template": "ЛОК-{seq:3}"}, headers=auth("admin")).status_code == 200

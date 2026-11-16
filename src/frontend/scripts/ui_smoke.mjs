@@ -3033,6 +3033,95 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   }
 }
 
+// 25. Контроль инвентарных номеров: страница /admin/inventory + защита
+// от дублей (PATCH чужого номера → 422). tmp-КЕ снимает finally.
+{
+  const nav25 = (path) => {
+    window.history.pushState({}, '', path);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { bubbles: true }));
+  };
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const j = async (path, method = 'GET', body) => {
+    const r = await nodeFetch(BASE + path, {
+      method,
+      headers: H,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return [r.status, r.status === 204 ? null : await r.json().catch(() => null)];
+  };
+  const ts = String(Date.now()).slice(-7);
+  const invA = `INV-SM-${ts}-1`;
+  const invB = `INV-SM-${ts}-2`;
+  const types = (await j('/api/ci/types'))[1];
+  const ws = types.find((t) => t.code === 'workstation') || types[0];
+  if (!(ws.attribute_defs || []).some((d) => d.key === 'inv')) {
+    const [st] = await j(`/api/ci/types/${ws.id}/attributes`, 'POST', {
+      key: 'inv', label: 'Инвентарный номер', field_type: 'string',
+    });
+    if (st !== 201) throw new Error(`25: деф inv не создан (${st})`);
+  }
+  const mk25 = async (name, attrs) => {
+    const [st, bo] = await j('/api/ci', 'POST', {
+      name, ci_type_id: ws.id, status: 'in_service', attributes: attrs,
+    });
+    if (st !== 201) throw new Error(`25: tmp-КЕ ${name} не создан (${st})`);
+    return bo.id;
+  };
+  const idA = await mk25(`SMOKE-INVC-${ts}-A`, { inv: invA });
+  let idB = null;
+  try {
+    idB = await mk25(`SMOKE-INVC-${ts}-B`, { inv: invB });
+
+    // защита: выдать тот же номер второй КЕ нельзя
+    const [pst, pbo] = await j(`/api/ci/${idB}`, 'PATCH', {
+      attributes: { inv: invA },
+    });
+    if (pst !== 422) throw new Error(`25: дубль номера принят (${pst})`);
+    if (!(pbo.detail || '').includes('уже выдан'))
+      throw new Error(`25: неожиданное сообщение: ${pbo.detail}`);
+
+    // таблица контроля: обе КЕ с номерами, q-фильтр, «Только дубликаты»
+    nav25('/admin/inventory');
+    await waitFor(
+      () => doc.querySelector('[aria-label="Поиск по инвентарному номеру"]'),
+      '25: страница «Инвентарные номера» не открылась',
+    );
+    const qInput = doc.querySelector('[aria-label="Поиск по инвентарному номеру"] input')
+      || doc.querySelector('[aria-label="Поиск по инвентарному номеру"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(qInput, `INV-SM-${ts}`);
+    qInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await waitFor(
+      () => {
+        const trs = [...doc.querySelectorAll('tr.ant-table-row')];
+        return (
+          trs.length === 2 &&
+          trs.some((r) => r.textContent.includes(`SMOKE-INVC-${ts}-A`)) &&
+          trs.some((r) => r.textContent.includes(`SMOKE-INVC-${ts}-B`)) &&
+          doc.body.textContent.includes('Всего: 2')
+        );
+      },
+      '25: в таблице контроля нет обеих tmp-КЕ (Всего: 2)',
+    );
+    const dupWrap = [...doc.querySelectorAll('.ant-checkbox-wrapper')].find((w) =>
+      w.textContent.includes('Только дубликаты'),
+    );
+    if (!dupWrap) throw new Error('25: чекбокс «Только дубликаты» не найден');
+    dupWrap.querySelector('.ant-checkbox-input')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => [...doc.querySelectorAll('tr.ant-table-row')].length === 0,
+      '25: фильтр «Только дубликаты» не опустошил таблицу',
+    );
+    console.log('OK: 25 — контроль инв. номеров: таблица, фильтры, запрет дублей (422)');
+  } finally {
+    for (const id of [idA, idB]) {
+      if (id != null) await j(`/api/ci/${id}`, 'DELETE');
+    }
+  }
+}
+
 // 14. R3-2: истёкшая сессия — soft-редирект на /login (без location.assign),
 //     логин возвращает на исходный диплингк (state.from)
 goto('/licenses');
