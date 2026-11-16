@@ -11,6 +11,39 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-16: Инвентарные номера — фильтр локации при генерации — ВЫПОЛНЕНО (`3c6a037`)
+
+Backend: admin.py InventoryGenerateIn.location (≤128) → фильтр
+кандидатов точным совпадением CI.attributes['locations'].astext /
+legacy 'location' (семантика реестра _ci_conditions); сочетается с
+type_code/name_contains; импорт or_ добавлен. Settings.jsx
+(InventoryCard, ЧУЖОЙ WIP — коммит через hash-object стейдж: только
+мои строки, рабочее дерево не тронуто): locMeta (GET /api/ci/meta →
+locations), genLocation state, Select «Локация (все)»
+(aria-label="Фильтр по локации КЕ"), в POST body location.
+
+Тесты: test_inventory_generate_location_filter — ДЕФЫ locations/location
+ЗАВОДЯТСЯ ЧЕРЕЗ POST /api/ci/types/{id}/attributes (валидатор КЕ
+отклоняет неизвестные атрибуты — первая попытка упала 422 «Неизвестный
+атрибут 'locations'»); паттерн из test_ci.py::test_ci_location_filter.
+Smoke 13k расширен: ГАТЧИ — (1) patch-скрипт заменил ПЕРВОЕ вхождение
+`for (const id of [idA, idB])` в 13h вместо 13k — откатил и правил с
+контекстом; (2) суб-чек фильтра нужно держать ДО goto('/ci') — после
+навигации `card` отсоединён (querySelector отрабатывает, но React на
+detached-узел не реагирует → Popconfirm не открывается, timeout
+без ясного следа в логе); (3) для select-типа дефа locations берём
+значение из options.values[0] (валидация select), для строкового —
+SMOKE-LOC-<ts>; комбинируем с фильтром имени → «Сгенерировано: 1»,
+живые КЕ не затронуты.
+
+Гейты: pytest 294, vitest 24, eslint 0, build; admin+viewer smoke
+ALL PASSED; deploy backend restart + frontend recreate (была секунда
+000 после recreate — health-starting, само прошло). Docs: §7 гайда.
+
+JWT-фича по-прежнему НЕ завершена (security.py/schemas.py/
+routers/integration.py в working tree; patch_token_admin.py не
+выполнен; main.py не монтирован) — контекст в ранних секциях.
+
 ## Session Handoff — 2026-11-16: Этикетки КЕ — настройка размера (мм) — ВЫПОЛНЕНО (`53e8d0b`)
 
 Размер этикетки: пресеты A4 (38×21/70×36/100×50/105×57) + «свой»
