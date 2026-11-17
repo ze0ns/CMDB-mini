@@ -11,6 +11,27 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-17: Реестр КЕ — выбор колонок в экспорте CSV — ВЫПОЛНЕНО (`6b0ea52`)
+
+Backend /api/ci/export: параметр cols= (ключи через запятую), белый
+список csv_headers (11 колонок: id,name,type,inv,location,status,ip,os,
+managed_by,description,created_at), неизвестный ключ → 422, дедуп
+с сохранением порядка, пустой cols → csv_default — СТАРЫЙ КОНТРАКТ
+шапки не изменён (все старые клиенты/скрипты работают). Значения —
+csv_value(key, r, status_labels); select НЕ сужается (superset колонок).
+inv/location — паритет с реестром (fallback inv→inv_no→inventory_no,
+locations→location), их в CSV раньше не было.
+
+Frontend CIList.jsx: CSV_COLS (ключи=бэкенд), state exportOpen/
+exportCols (все по умолчанию), кнопка открывает модалку «Экспорт CSV»
+(Checkbox.Group, «Экспорт» disabled при пустом наборе), exportRows
+шлёт cols=exportCols.join(',') и закрывает модалку при успехе.
+
+Smoke 4d: модалка ≥11 чекбоксов, снять «Создано» → в cols нет
+created_at, есть description. Гейты: pytest 298, vitest 26, eslint 0,
+build; admin+viewer smoke ALL PASSED; deploy backend restart +
+frontend build+recreate.
+
 ## Session Handoff — 2026-11-17: Реестр КЕ — колонка «Описание» (+CSV) — ВЫПОЛНЕНО (`1c1df55`)
 
 Фронт-only по данным (description давно в CIOut/CI-модели): CIList.jsx
