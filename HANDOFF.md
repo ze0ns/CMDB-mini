@@ -11,6 +11,25 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-17: Реестр КЕ — колонка «Описание» (+CSV) — ВЫПОЛНЕНО (`1c1df55`)
+
+Фронт-only по данным (description давно в CIOut/CI-модели): CIList.jsx
+колонка после «Ответственного» (colKey 'description' в COL_META —
+скрываемая через настройки колонок), ellipsis, значения с highlight,
+пустое → «—». CSV-экспорт /api/ci/export: шапка «Описание» между
+«Ответственный» и «Создано» (select CI.description + значения);
+контракт-тест test_api_contract.py обновлён (+assert значения из
+create_ci(description=...)).
+
+Smoke 13k: колонка + значение tmp-КЕ (mk(n, description)); ГАТЧ:
+при >50 КЕ в базе tmp-строки НЕ на странице 1 (сортировка по имени) —
+навигация goto(`/ci?q=SMOKE-INV-<ts>`) через URL-параметр (useQueryState
+читает из URL на монтировании). Промежуточный goto('/employees') перед
+переходом в реестр — для remount сохранён.
+
+Гейты: pytest 297, vitest 26, eslint 0, build; admin+viewer smoke ALL
+PASSED; backend restart + frontend build+recreate.
+
 ## Session Handoff — 2026-11-17: Этикетки — инв. № внизу по центру + масштаб шрифта (%) — ВЫПОЛНЕНО (`3b2e640`)
 
 LabelCard перестроен в колонку: .label-main (QR + .label-info) +
