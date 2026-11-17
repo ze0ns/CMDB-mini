@@ -168,6 +168,44 @@ def test_ci_export_csv_contract(client, auth, create_ci):
     assert elines == [lines[0]]  # пустой набор — только шапка
 
 
+def test_ci_export_csv_columns(client, auth, create_ci):
+    """Выбор колонок CSV: cols= → шапка/значения; неизвестный ключ → 422."""
+    create_ci("экспорт-кол", "server", description="сервер видеонаблюдения")
+    r = client.get(
+        "/api/ci/export",
+        params={"q": "экспорт-кол", "cols": "inv,location,description"},
+        headers=auth(),
+    )
+    assert r.status_code == 200, r.text
+    text = r.content.decode("utf-8-sig")
+    lines = [ln for ln in text.split("\r\n") if ln]
+    assert lines[0] == "Инвентарный №;Локация;Описание"
+    assert any("сервер видеонаблюдения" in ln for ln in lines[1:])
+
+    # повтор/другой порядок ключей — шапка повторяет запрошенный порядок
+    r = client.get(
+        "/api/ci/export", params={"q": "экспорт-кол", "cols": "name,id"}, headers=auth()
+    )
+    text = r.content.decode("utf-8-sig")
+    assert text.split("\r\n")[0] == "Имя;ID"
+
+    # пустой cols → дефолтный набор (контракт не меняется)
+    r = client.get(
+        "/api/ci/export", params={"q": "экспорт-кол", "cols": ",, "}, headers=auth()
+    )
+    text = r.content.decode("utf-8-sig")
+    assert text.split("\r\n")[0] == (
+        "ID;Имя;Тип;Статус;IP;ОС;Ответственный;Описание;Создано"
+    )
+
+    # неизвестный ключ → 422
+    r = client.get(
+        "/api/ci/export", params={"cols": "name,hacker"}, headers=auth()
+    )
+    assert r.status_code == 422, r.text
+    assert "hacker" in r.json()["detail"]
+
+
 def test_ci_export_escapes_formulas(client, auth, create_ci):
     create_ci('=HYPERLINK("http://evil")', "server")
     resp = client.get("/api/ci/export", params={"q": "HYPERLINK"}, headers=auth())

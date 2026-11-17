@@ -310,13 +310,35 @@ await waitFor(() => !new URLSearchParams(window.location.search).has('q'), 'clea
 await waitFor(() => totalText() === totalBeforeSearch, 'full list restored');
 console.log('OK: реестр КЕ — очистка поиска возвращает полный список');
 
-// 4d. P2-4/R2-4: экспорт CSV — серверный, наследует фильтры и сортировку
+// 4d. P2-4/R2-4: экспорт CSV — серверный, наследует фильтры и сортировку;
+// колонки выбираются в модалке (снимаем «Создано» → в запросе нет created_at)
 const exportBtn = [...doc.querySelectorAll('button')].find((b) =>
   b.textContent.includes('Экспорт CSV'),
 );
 if (!exportBtn) throw new Error('кнопка «Экспорт CSV» не найдена в реестре КЕ');
 smokeReqs.length = 0;
 exportBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const expModal = await waitFor(
+  () =>
+    [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Экспорт CSV') &&
+      m.querySelector('.ant-checkbox-group'),
+    ),
+  'модалка «Экспорт CSV» с колонками не открылась',
+);
+const colsWraps = [...expModal.querySelectorAll('.ant-checkbox-wrapper')];
+if (colsWraps.length < 11 || !colsWraps.some((w) => w.textContent.trim() === 'Описание'))
+  throw new Error(`в модалке экспорта нет полного списка колонок (${colsWraps.length})`);
+const createdWrap = colsWraps.find((w) => w.textContent.trim() === 'Создано');
+if (!createdWrap) throw new Error('в модалке экспорта нет колонки «Создано»');
+createdWrap.querySelector('.ant-checkbox-input').dispatchEvent(
+  new window.MouseEvent('click', { bubbles: true }),
+);
+const modalExportBtn = [...expModal.querySelectorAll('button')].find((b) =>
+  b.textContent.includes('Экспорт CSV'),
+);
+if (!modalExportBtn) throw new Error('в модалке экспорта нет кнопки «Экспорт CSV»');
+modalExportBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const dl = await waitFor(() => doc.querySelector('a[download]'), 'csv download anchor');
 if (!dl.getAttribute('download').startsWith('cmdb_ci_'))
   throw new Error(`имя CSV-файла реестра: ${dl.getAttribute('download')}`);
@@ -327,7 +349,10 @@ if (!expReq) throw new Error('R2-4: экспорт не ходит на серв
 const expQs = new URLSearchParams(expReq.split('?')[1] || '');
 if (expQs.get('sort') !== 'name' || !expQs.has('order'))
   throw new Error(`R2-4: экспорт не наследует сортировку: ${expReq}`);
-console.log(`OK: реестр КЕ — серверный экспорт CSV (${dl.getAttribute('download')}, ${expQs.get('sort')}/${expQs.get('order')})`);
+const expCols = (expQs.get('cols') || '').split(',');
+if (expCols.includes('created_at') || !expCols.includes('description'))
+  throw new Error(`R2-4: выбор колонок не передан: ${expReq}`);
+console.log(`OK: реестр КЕ — серверный экспорт CSV (${dl.getAttribute('download')}, ${expQs.get('sort')}/${expQs.get('order')}, колонки: ${expCols.length} без «Создано»)`);
 
 // 5. фильтр по типу через query-параметр
 {

@@ -516,9 +516,76 @@ def export_cis(
     location: str | None = Query(default=None, max_length=128),
     sort: str | None = None,
     order: Literal["asc", "desc"] = "asc",
+    cols: str | None = Query(
+        default=None,
+        max_length=256,
+        description="Колонки CSV через запятую (ключи из CSV_COL_HEADERS); "
+        "пусто — набор по умолчанию",
+    ),
 ):
     conds = _ci_conditions(q, status, os, ip, location)
     order_clauses = _ci_order(sort, order)
+
+    # Выбор колонок (P2): ключ -> шапка. Значение строки — _csv_col_value.
+    # inv/location — атрибуты (тот же fallback, что колонки реестра).
+    csv_headers = {
+        "id": "ID",
+        "name": "Имя",
+        "type": "Тип",
+        "inv": "Инвентарный №",
+        "location": "Локация",
+        "status": "Статус",
+        "ip": "IP",
+        "os": "ОС",
+        "managed_by": "Ответственный",
+        "description": "Описание",
+        "created_at": "Создано",
+    }
+    csv_default = ("id", "name", "type", "status", "ip", "os", "managed_by", "description", "created_at")
+    keys: list[str] = []
+    if cols:
+        for raw in cols.split(","):
+            k = raw.strip()
+            if not k:
+                continue
+            if k not in csv_headers:
+                raise HTTPException(422, f"Неизвестная колонка CSV: «{k}»")
+            if k not in keys:
+                keys.append(k)
+    if not keys:
+        keys = list(csv_default)
+
+    def csv_value(key: str, r, status_labels: dict) -> object:
+        if key == "id":
+            return r.id
+        if key == "name":
+            return r.name
+        if key == "type":
+            return r.type_name
+        if key == "inv":
+            attrs = r.attributes or {}
+            return (
+                attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no") or ""
+            )
+        if key == "location":
+            attrs = r.attributes or {}
+            return attrs.get("locations") or attrs.get("location") or ""
+        if key == "status":
+            return status_labels.get(
+                r.status.value if hasattr(r.status, "value") else str(r.status),
+                str(r.status),
+            )
+        if key == "ip":
+            return (r.attributes or {}).get("ip") or ""
+        if key == "os":
+            return (r.attributes or {}).get("os") or ""
+        if key == "managed_by":
+            return r.managed_by or ""
+        if key == "description":
+            return r.description or ""
+        if key == "created_at":
+            return csvx.fmt_dt(r.created_at)
+        raise KeyError(key)  # непройденный whitelist — защита от рассинхрона
 
     def make_rows(page: int, page_size: int):
         with SessionLocal() as s:
@@ -543,25 +610,12 @@ def export_cis(
             # подписи этапов — из настройки `lifecycle` (дефолт = export.py)
             status_labels = lifecycle.labels(s, "ci")
             return [
-                [
-                    r.id,
-                    r.name,
-                    r.type_name,
-                    status_labels.get(
-                        r.status.value if hasattr(r.status, "value") else str(r.status),
-                        str(r.status),
-                    ),
-                    (r.attributes or {}).get("ip") or "",
-                    (r.attributes or {}).get("os") or "",
-                    r.managed_by or "",
-                    r.description or "",
-                    csvx.fmt_dt(r.created_at),
-                ]
+                [csv_value(k, r, status_labels) for k in keys]
                 for r in s.execute(stmt).all()
             ]
 
     return csvx.csv_stream_response(
-        ["ID", "Имя", "Тип", "Статус", "IP", "ОС", "Ответственный", "Описание", "Создано"],
+        [csv_headers[k] for k in keys],
         make_rows,
         "cmdb_ci",
     )

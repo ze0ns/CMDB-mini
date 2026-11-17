@@ -1,5 +1,5 @@
 import { CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
-import { Alert, App as AntdApp, Button, Input, Segmented, Select, Space, Switch, Tag, Typography } from 'antd';
+import { Alert, App as AntdApp, Button, Checkbox, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
@@ -22,6 +22,22 @@ import { highlight } from '../utils/highlight';
 
 const PAGE_SIZE_OPTIONS = ['10', '20', '50', '100'];
 const GROUP_PAGE = 50; // R2-5: строк на группу при серверной группировке
+
+// Колонки CSV-экспорта: ключи = параметр cols бэкенда (/api/ci/export),
+// порядок = порядок в файле. inv/location — паритет с колонками реестра.
+const CSV_COLS = [
+  { value: 'id', label: 'ID' },
+  { value: 'name', label: 'Имя' },
+  { value: 'type', label: 'Тип' },
+  { value: 'inv', label: 'Инвентарный №' },
+  { value: 'location', label: 'Локация' },
+  { value: 'status', label: 'Статус' },
+  { value: 'ip', label: 'IP' },
+  { value: 'os', label: 'ОС' },
+  { value: 'managed_by', label: 'Ответственный' },
+  { value: 'description', label: 'Описание' },
+  { value: 'created_at', label: 'Создано' },
+];
 
 const COL_META = [
   { key: 'type', label: 'Тип' },
@@ -46,6 +62,8 @@ export default function CIList() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportCols, setExportCols] = useState(CSV_COLS.map((c) => c.value));
 
   useDocumentTitle('Реестр КЕ');
 
@@ -235,11 +253,16 @@ export default function CIList() {
   );
 
   // R2-4: экспорт CSV — серверный, наследует фильтры И сортировку; полный
-  // отфильтрованный набор без клиентского cap.
+  // отфильтрованный набор без клиентского cap. Колонки выбираются в модалке.
   const exportRows = async () => {
     setExporting(true);
     try {
-      await downloadCsv('/api/ci/export', { q, type, status, location, sort, order }, 'cmdb_ci');
+      await downloadCsv(
+        '/api/ci/export',
+        { q, type, status, location, sort, order, cols: exportCols.join(',') },
+        'cmdb_ci',
+      );
+      setExportOpen(false);
     } catch (e) {
       message.error(`Не удалось выгрузить CSV: ${e.message}`);
     } finally {
@@ -432,8 +455,8 @@ export default function CIList() {
         <Button
           icon={<DownloadOutlined />}
           loading={exporting}
-          onClick={exportRows}
-          title="Выгрузить текущие фильтры и сортировку в CSV (серверно, весь набор)"
+          onClick={() => setExportOpen(true)}
+          title="Выгрузить текущие фильтры и сортировку в CSV (серверно, весь набор); колонки выбираются"
         >
           Экспорт CSV
         </Button>
@@ -567,6 +590,45 @@ export default function CIList() {
         onClose={() => setFormState((f) => ({ ...f, open: false }))}
         onSaved={reload}
       />
+
+      {/* Экспорт CSV: выбор колонок; фильтры/сортировка наследуются из реестра */}
+      <Modal
+        title="Экспорт CSV"
+        open={exportOpen}
+        onCancel={() => setExportOpen(false)}
+        footer={[
+          <Button key="cancel" onClick={() => setExportOpen(false)}>
+            Отмена
+          </Button>,
+          <Button
+            key="export"
+            type="primary"
+            loading={exporting}
+            disabled={!exportCols.length}
+            onClick={exportRows}
+          >
+            Экспорт CSV
+          </Button>,
+        ]}
+      >
+        <Space direction="vertical" size="small" style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            Выгрузка наследует фильтры и сортировку реестра (серверно, весь
+            отфильтрованный набор). Отметьте колонки файла:
+          </Typography.Text>
+          <Checkbox.Group
+            aria-label="Колонки CSV"
+            options={CSV_COLS}
+            value={exportCols}
+            onChange={setExportCols}
+          />
+          {!exportCols.length && (
+            <Typography.Text type="danger">
+              Отметьте хотя бы одну колонку
+            </Typography.Text>
+          )}
+        </Space>
+      </Modal>
     </>
   );
 }
