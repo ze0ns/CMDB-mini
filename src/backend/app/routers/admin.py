@@ -959,6 +959,12 @@ class LabelSizeSettings(BaseModel):
 
     width_mm: int = Field(ge=labels_sync.W_RANGE[0], le=labels_sync.W_RANGE[1])
     height_mm: int = Field(ge=labels_sync.H_RANGE[0], le=labels_sync.H_RANGE[1])
+    font_scale: int = Field(
+        default=labels_sync.DEFAULT_SIZE["font_scale"],
+        ge=labels_sync.FONT_RANGE[0],
+        le=labels_sync.FONT_RANGE[1],
+        description="Масштаб шрифта этикетки, % (100 = базовый)",
+    )
 
 
 @router.get(
@@ -977,20 +983,26 @@ def get_labels_settings(db: DbSession):
 )
 def put_labels_settings(payload: LabelSizeSettings, db: DbSession, user: CurrentUser):
     try:
-        width_mm, height_mm = labels_sync.clean_size(
-            payload.width_mm, payload.height_mm
+        value = labels_sync.save_settings(
+            db, payload.width_mm, payload.height_mm, payload.font_scale
         )
     except ValueError as e:
         raise HTTPException(422, str(e))
-    value = labels_sync.save_settings(db, width_mm, height_mm)
     log_action(
         db, action=AuditAction.UPDATE, entity_type="integration_setting",
         entity_id=None, username=user.username,
         field_name="labels_size",
-        new_value=f"{width_mm}x{height_mm} мм",
+        new_value=(
+            f"{value['width_mm']}x{value['height_mm']} мм, "
+            f"шрифт {value['font_scale']}%"
+        ),
     )
     db.commit()
-    return LabelSizeSettings(width_mm=width_mm, height_mm=height_mm)
+    return LabelSizeSettings(
+        width_mm=value["width_mm"],
+        height_mm=value["height_mm"],
+        font_scale=value["font_scale"],
+    )
 
 
 # ---------------------------------------------------------------------------

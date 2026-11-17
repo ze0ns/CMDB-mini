@@ -20,9 +20,11 @@ import PageHeader from '../components/PageHeader';
 import ErrorState from '../components/ErrorState';
 import useAsyncList from '../hooks/useAsyncList';
 import useDocumentTitle from '../hooks/useDocumentTitle';
-import { attrLabelItems, baseLabelItems, BASE_LABEL_FIELDS, buildQrPayload, labelStamp } from '../lib/qrPayload';
+import { attrLabelItems, baseLabelItems, BASE_LABEL_FIELDS, buildQrPayload, hasValue, labelStamp } from '../lib/qrPayload';
 import {
+  DEFAULT_FONT_SCALE,
   DEFAULT_LABEL_SIZE,
+  FONT_SCALE_RANGE,
   H_LIMITS,
   LABEL_PRESETS,
   W_LIMITS,
@@ -44,35 +46,46 @@ function LabelCard({ ci, baseSelected, fields, defs, stamp, layout }) {
     ...baseLabelItems(ci).filter((i) => baseSelected.includes(i.key)),
     ...attrLabelItems(ci, fields, defs),
   ];
+  // Инвентарный номер — отдельной строкой ВНИЗУ ПО ЦЕНТРУ (печатная
+  // форма): крупнейшая машиночитаемая подпись под QR. Fallback — ID КЕ
+  // (та же семантика, что и раньше). QR кодирует его как обычное поле.
+  const invItem = items.find((i) => i.key === 'inv');
   return (
     <div className="label-card">
-      {/* Размер QR из layout: смена размера этикетки перегенерирует код
-          мгновенно (перерисовка по props), payload не зависит от размера. */}
-      <QRCodeSVG
-        value={buildQrPayload(items, stamp)}
-        size={layout.qrPx}
-        level="M"
-        marginSize={2}
-        title="QR-код объекта"
-        className="label-qr"
-      />
-      <div
-        className="label-info"
-        style={{ fontSize: layout.textPx, lineHeight: 1.45 }}
-      >
-        {baseSelected.includes('name') && (
-          <div className="label-name" style={{ fontSize: layout.namePx }}>
-            {ci.name}
-          </div>
-        )}
-        {items
-          .filter((i) => i.key !== 'name')
-          .map((i) => (
-            <div key={i.key || `${i.label}:${i.value}`}>
-              {i.label}: {String(i.value)}
+      <div className="label-main">
+        {/* Размер QR из layout: смена размера этикетки перегенерирует код
+            мгновенно (перерисовка по props), payload не зависит от размера. */}
+        <QRCodeSVG
+          value={buildQrPayload(items, stamp)}
+          size={layout.qrPx}
+          level="M"
+          marginSize={2}
+          title="QR-код объекта"
+          className="label-qr"
+        />
+        <div
+          className="label-info"
+          style={{ fontSize: layout.textPx, lineHeight: 1.45 }}
+        >
+          {baseSelected.includes('name') && (
+            <div className="label-name" style={{ fontSize: layout.namePx }}>
+              {ci.name}
             </div>
-          ))}
+          )}
+          {items
+            .filter((i) => i.key !== 'name' && i.key !== 'inv')
+            .map((i) => (
+              <div key={i.key || `${i.label}:${i.value}`}>
+                {i.label}: {String(i.value)}
+              </div>
+            ))}
+        </div>
       </div>
+      {invItem && hasValue(invItem.value) && (
+        <div className="label-inv" style={{ fontSize: layout.textPx }}>
+          {String(invItem.value)}
+        </div>
+      )}
     </div>
   );
 }
@@ -95,6 +108,9 @@ export default function Labels() {
   const [size, setSize] = useState(DEFAULT_LABEL_SIZE);
   const [userChangedSize, setUserChangedSize] = useState(false);
   const [savingSize, setSavingSize] = useState(false);
+  // Масштаб шрифта этикетки, % (60–200, 100 = адаптированный базовый)
+  const [fontScale, setFontScale] = useState(DEFAULT_FONT_SCALE);
+  const [userChangedFont, setUserChangedFont] = useState(false);
   // Поля этикетки: все управляемые, дефолт — как историческая этикетка
   // (Имя + ID КЕ + инвентарный №)
   const [baseSelected, setBaseSelected] = useState(BASE_LABEL_FIELDS.map((f) => f.key));
@@ -142,12 +158,15 @@ export default function Labels() {
     if (cfg?.width_mm && cfg?.height_mm && !userChangedSize) {
       setSize({ width_mm: cfg.width_mm, height_mm: cfg.height_mm });
     }
-  }, [sizeCfg.data, userChangedSize]);
+    if (Number.isFinite(cfg?.font_scale) && !userChangedFont) {
+      setFontScale(cfg.font_scale);
+    }
+  }, [sizeCfg.data, userChangedSize, userChangedFont]);
 
   const rows = cis.data?.items ?? [];
   const total = cis.data?.total ?? 0;
 
-  const layout = useMemo(() => labelLayout(size), [size]);
+  const layout = useMemo(() => labelLayout(size, fontScale), [size, fontScale]);
 
   // Штамп партии: один на весь набор, пересобирается при смене условий
   // (данные/поля/тип в deps — осознанная «нелогичная» зависимость).
@@ -176,18 +195,30 @@ export default function Labels() {
     });
   };
 
+  const applyFontScale = (v) => {
+    setUserChangedFont(true);
+    const fs = clampMm(v, FONT_SCALE_RANGE);
+    setFontScale(fs === undefined ? DEFAULT_FONT_SCALE : fs);
+  };
+
   const saveDefault = async () => {
     setSavingSize(true);
     try {
       await api('/api/admin/integrations/labels', {
         method: 'PUT',
-        body: { width_mm: size.width_mm, height_mm: size.height_mm },
+        body: {
+          width_mm: size.width_mm,
+          height_mm: size.height_mm,
+          font_scale: fontScale,
+        },
       });
-      message.success(`Размер этикетки по умолчанию: ${size.width_mm}×${size.height_mm} мм`);
+      message.success(
+        `По умолчанию: ${size.width_mm}×${size.height_mm} мм, шрифт ${fontScale}%`,
+      );
     } catch (e) {
       message.error(
         e.status === 403
-          ? 'Менять размер по умолчанию может только администратор (размер применён локально)'
+          ? 'Менять настройки по умолчанию может только администратор (применено локально)'
           : e.message,
       );
     } finally {
@@ -300,6 +331,17 @@ export default function Labels() {
               style={{ width: 150 }}
               value={size.height_mm}
               onChange={(v) => applyCustom({ height_mm: v })}
+            />
+            <InputNumber
+              id="label-font-scale"
+              aria-label="Размер шрифта этикетки, %"
+              min={FONT_SCALE_RANGE[0]}
+              max={FONT_SCALE_RANGE[1]}
+              step={10}
+              addonAfter="%"
+              style={{ width: 140 }}
+              value={fontScale}
+              onChange={applyFontScale}
             />
             <Button
               icon={<SaveOutlined />}

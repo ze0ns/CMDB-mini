@@ -2857,6 +2857,16 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       ? ((locDef.options || {}).values || [])[0]
       : `SMOKE-LOC-${Date.now()}`;
   if (locValue) attrs.locations = locValue;
+  // инвентарный номер (деф заводим при отсутствии) — проверяем строку
+  // внизу этикетки (.label-inv)
+  if (!(ws.attribute_defs || []).some((d) => d.key === 'inv')) {
+    const [ist] = await jcall(`/api/ci/types/${ws.id}/attributes`, {
+      key: 'inv', label: 'Инвентарный номер', field_type: 'string',
+    });
+    if (ist !== 201) throw new Error(`23: деф inv не создан (${ist})`);
+  }
+  const invValue = `INV-${attrVal}`;
+  attrs.inv = invValue;
   let ciId = null;
   try {
     const [cst, cbo] = await jcall('/api/ci', {
@@ -2931,6 +2941,22 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       },
       '23: после возврата «ID КЕ» строка не появилась на этикетке',
     );
+
+    // инвентарный номер: строка ВНИЗУ ПО ЦЕНТРУ (.label-inv); в инфо-блоке
+    // его больше нет (QR по-прежнему кодирует его как обычное поле)
+    const invCard = await waitFor(
+      () => {
+        const c = [...doc.querySelectorAll('.label-sheet .label-card')].find((x) =>
+          x.textContent.includes(name),
+        );
+        return c && c.querySelector('.label-inv') ? c : null;
+      },
+      '23: строка инв. № внизу этикетки не отрисована',
+    );
+    if (!invCard.querySelector('.label-inv').textContent.includes(invValue))
+      throw new Error(`23: в нижней строке нет инв. № ${invValue}`);
+    if (invCard.querySelector('.label-info').textContent.includes(invValue))
+      throw new Error('23: инв. № остался в инфо-блоке (должен быть только внизу)');
 
     // фильтр локации: Select «Локация (все)» → только tmp-КЕ (или меньше)
     const countText = () => {
@@ -3114,7 +3140,47 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       () => Math.abs(cardW() - wBefore) <= 2,
       `24: возврат к дефолту не сработал (${cardW()} vs ${wBefore})`,
     );
-    console.log('OK: 24 — этикетки: размер (пресет/свой), перегенерация и адаптация');
+
+    // масштаб шрифта (%): 130 → шрифты инфо-блока, нижней строки и
+    // печатные мм-переменные растут; 100 → возврат
+    const fsInput = doc.querySelector('#label-font-scale');
+    if (!fsInput) throw new Error('24: поле «Размер шрифта этикетки, %» не найдено');
+    const infoPx = () => {
+      const el = doc.querySelector('.label-sheet .label-info');
+      return el ? parseFloat(el.style.fontSize) || 0 : 0;
+    };
+    const invPx = () => {
+      const el = doc.querySelector('.label-sheet .label-inv');
+      return el ? parseFloat(el.style.fontSize) || 0 : 0;
+    };
+    const textMm = () => num(sheetVar('--label-text-mm'));
+    const fsBefore = { info: infoPx(), inv: invPx(), mm: textMm() };
+    if (!fsBefore.info || !fsBefore.mm)
+      throw new Error('24: шрифты карточки без размеров');
+    const setter24 = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    ).set;
+    setter24.call(fsInput, '130');
+    fsInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    fsInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(
+      () =>
+        infoPx() > fsBefore.info &&
+        invPx() > fsBefore.inv &&
+        textMm() > fsBefore.mm,
+      `24: масштаб шрифта не применился (info ${fsBefore.info}→${infoPx()}px, мм ${fsBefore.mm}→${textMm()})`,
+    );
+    setter24.call(fsInput, '100');
+    fsInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    fsInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await waitFor(
+      () =>
+        Math.abs(infoPx() - fsBefore.info) <= 1 &&
+        Math.abs(textMm() - fsBefore.mm) <= 0.2,
+      `24: возврат шрифта к 100% не сработал (${infoPx()} vs ${fsBefore.info})`,
+    );
+    console.log('OK: 24 — этикетки: размер (пресет/свой), шрифт (%), перегенерация');
   } finally {
     if (ciId != null) await jcall(`/api/ci/${ciId}`, undefined, 'DELETE');
   }

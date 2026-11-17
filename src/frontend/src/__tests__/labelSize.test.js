@@ -43,6 +43,21 @@ describe('labelSize', () => {
     expect(l.height_mm).toBe(DEFAULT_LABEL_SIZE.height_mm); // мусор → дефолт
   });
 
+  it('labelLayout: масштаб шрифта применяется поверх адаптации (60–200%)', () => {
+    const base = labelLayout(DEFAULT_LABEL_SIZE);
+    const big = labelLayout(DEFAULT_LABEL_SIZE, 200);
+    const small = labelLayout(DEFAULT_LABEL_SIZE, 60);
+    expect(big.namePx).toBeGreaterThan(base.namePx);
+    expect(big.textPx).toBeGreaterThan(base.textPx);
+    expect(small.namePx).toBeLessThan(base.namePx);
+    expect(small.textPx).toBeGreaterThanOrEqual(8); // абсолютный клип снизу
+    expect(big.namePx).toBeLessThanOrEqual(30); // абсолютный клип сверху
+    // мусор → 100% (как без масштаба)
+    expect(labelLayout(DEFAULT_LABEL_SIZE, 'abc')).toEqual(base);
+    // за границами — клип к диапазону
+    expect(labelLayout(DEFAULT_LABEL_SIZE, 999).namePx).toBeLessThanOrEqual(30);
+  });
+
   it('findPresetKey: точное совпадение → ключ пресета, иначе custom', () => {
     expect(findPresetKey({ width_mm: 100, height_mm: 50 })).toBe('a4_18');
     expect(findPresetKey({ width_mm: 82, height_mm: 41 })).toBe('custom');
@@ -54,5 +69,8 @@ describe('labelSize', () => {
     expect(v['--label-h']).toBe('36mm');
     expect(v['--label-qr']).toBe('19.8mm');
     expect(v['--label-card-px']).toBe('252px');
+    // печатные шрифты (мм) из px-расчёта
+    expect(v['--label-name-mm']).toBe('3.9mm'); // 14px / 3.6
+    expect(v['--label-text-mm']).toBe('3.6mm'); // 13px / 3.6
   });
 });

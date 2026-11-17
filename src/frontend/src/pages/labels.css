@@ -17,13 +17,20 @@
 
 .label-card {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  flex-direction: column;
   border: 1px solid #d9d9d9;
   border-radius: 8px;
   padding: 10px;
   background: #fff;
   width: var(--label-card-px, 260px);
+}
+
+/* QR + инфо-блок: верхняя часть этикетки */
+.label-card .label-main {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 0;
 }
 
 .label-card .label-qr {
@@ -40,6 +47,16 @@
 .label-card .label-info .label-name {
   font-weight: 600;
   font-size: 14px;
+}
+
+/* Инвентарный номер: строка внизу этикетки, по центру (margin-top:auto
+   прижимает к нижнему краю карточки фиксированной печатной высоты). */
+.label-card .label-inv {
+  margin-top: 8px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 13px;
+  word-break: break-all;
 }
 
 @media print {
@@ -74,21 +91,29 @@
     width: var(--label-w, 70mm);
     height: var(--label-h, 36mm);
     padding: 2mm;
-    gap: 2mm;
     border-radius: 2mm;
     break-inside: avoid;
     page-break-inside: avoid;
     overflow: hidden;
+  }
+  .label-card .label-main {
+    gap: 2mm;
+    flex: 1 1 auto;
   }
   .label-card svg {
     width: var(--label-qr, 20mm) !important;
     height: var(--label-qr, 20mm) !important;
   }
   .label-card .label-info {
-    font-size: 3mm !important;
+    font-size: var(--label-text-mm, 3mm) !important;
     line-height: 1.3;
   }
   .label-card .label-info .label-name {
-    font-size: 3.5mm !important;
+    font-size: var(--label-name-mm, 3.5mm) !important;
+  }
+  .label-card .label-inv {
+    margin-top: auto;
+    font-size: var(--label-text-mm, 3mm) !important;
+    line-height: 1.2;
   }
 }
