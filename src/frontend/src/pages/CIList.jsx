@@ -31,6 +31,7 @@ const COL_META = [
   { key: 'ip', label: 'IP' },
   { key: 'os', label: 'ОС' },
   { key: 'managed_by', label: 'Ответственный' },
+  { key: 'description', label: 'Описание' },
 ];
 
 export default function CIList() {
@@ -312,6 +313,13 @@ export default function CIList() {
       sorter: true,
       sortOrder: sortOrderFor('managed_by'),
       render: (v) => v || '—',
+    },
+    {
+      title: 'Описание',
+      colKey: 'description',
+      dataIndex: 'description',
+      ellipsis: true,
+      render: (_, row) => highlight(row.description, q),
     },
     ...(canWrite
       ? [

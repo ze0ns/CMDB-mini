@@ -150,7 +150,7 @@ def test_software_sort_and_license_q(client, auth):
 # R2-4: серверный CSV-экспорт
 # ---------------------------------------------------------------------------
 def test_ci_export_csv_contract(client, auth, create_ci):
-    create_ci("экспорт-я", "server")
+    create_ci("экспорт-я", "server", description="сервер биллинга")
     resp = client.get("/api/ci/export", params={"q": "экспорт", "sort": "name"}, headers=auth())
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
@@ -158,8 +158,9 @@ def test_ci_export_csv_contract(client, auth, create_ci):
     assert resp.content.startswith(b"\xef\xbb\xbf")  # BOM для Excel
     text = resp.content.decode("utf-8-sig")
     lines = [ln for ln in text.split("\r\n") if ln]
-    assert lines[0] == "ID;Имя;Тип;Статус;IP;ОС;Ответственный;Создано"
+    assert lines[0] == "ID;Имя;Тип;Статус;IP;ОС;Ответственный;Описание;Создано"
     assert any("экспорт-я" in ln for ln in lines[1:])
+    assert any("сервер биллинга" in ln for ln in lines[1:])  # описание в выгрузке
     assert any("В эксплуатации" in ln for ln in lines[1:])  # русская метка статуса
 
     empty = client.get("/api/ci/export", params={"q": "нет-таких-ки"}, headers=auth())

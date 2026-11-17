@@ -1692,24 +1692,32 @@ console.log('OK: R4-5 — статусы синхронизации подпис
   ).json();
   const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
   const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
-  const mk = async (n) => {
+  const mk = async (n, description) => {
     const r = await nodeFetch(BASE + '/api/ci', {
       method: 'POST',
       headers: H,
-      body: JSON.stringify({ name: n, ci_type_id: wsType.id, status: 'in_service', attributes: {} }),
+      body: JSON.stringify({
+        name: n, ci_type_id: wsType.id, status: 'in_service', attributes: {}, description,
+      }),
     });
     if (r.status !== 201) throw new Error(`13k: создание КЕ ${n} — ${r.status}`);
     return (await r.json()).id;
   };
   let idC = null;
-  const idA = await mk(`SMOKE-INV-${ts}-A`);
+  const idA = await mk(`SMOKE-INV-${ts}-A`, `описание-${ts}`);
   const idB = await mk(`SMOKE-INV-${ts}-B`);
   try {
-    // колонка в реестре
+    // колонки в реестре: «Описание» (новая, с значением tmp-КЕ) + «Инвентарный №».
+    // Фильтр по имени tmp-КЕ — иначе при >50 КЕ в базе tmp-строки на другой
+    // странице (jsdom-грабли прошлых шагов: значение может не попасть на p.1)
     goto('/employees');
     await waitFor(() => doc.title.includes('Сотрудники'), '13k: промежуточный маршрут');
-    goto('/ci');
+    goto(`/ci?q=${encodeURIComponent(`SMOKE-INV-${ts}`)}`);
     await waitFor(() => doc.title.includes('Реестр КЕ') && text().includes('Всего:'), '13k: реестр');
+    if (!text().includes('Описание'))
+      throw new Error('13k: колонка «Описание» не выведена');
+    if (!text().includes(`описание-${ts}`))
+      throw new Error('13k: описание tmp-КЕ не отображается в реестре');
     if (!text().includes('Инвентарный №'))
       throw new Error('13k: колонка «Инвентарный №» не выведена');
     // карточка настроек: шаблон

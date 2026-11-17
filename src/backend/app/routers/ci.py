@@ -529,6 +529,7 @@ def export_cis(
                     CIType.name.label("type_name"),
                     CI.status,
                     CI.attributes,
+                    CI.description,
                     CI.managed_by,
                     CI.created_at,
                 )
@@ -553,13 +554,14 @@ def export_cis(
                     (r.attributes or {}).get("ip") or "",
                     (r.attributes or {}).get("os") or "",
                     r.managed_by or "",
+                    r.description or "",
                     csvx.fmt_dt(r.created_at),
                 ]
                 for r in s.execute(stmt).all()
             ]
 
     return csvx.csv_stream_response(
-        ["ID", "Имя", "Тип", "Статус", "IP", "ОС", "Ответственный", "Создано"],
+        ["ID", "Имя", "Тип", "Статус", "IP", "ОС", "Ответственный", "Описание", "Создано"],
         make_rows,
         "cmdb_ci",
     )
