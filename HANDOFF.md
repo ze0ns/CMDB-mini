@@ -11,6 +11,43 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-17: Этикетки — инв. № внизу по центру + масштаб шрифта (%) — ВЫПОЛНЕНО (`3b2e640`)
+
+LabelCard перестроен в колонку: .label-main (QR + .label-info) +
+.label-inv (margin-top:auto, text-align:center, bold — прижата к низу
+карточки фиксированной печатной высоты). Строка «Инвентарный номер: …»
+из инфо-блока УБРАНА (items.filter key!=='inv'); QR кодирует как
+раньше (buildQrPayload по полному items). Fallback inv→id сохранён
+(нет номера — внизу ID КЕ).
+
+Масштаб шрифта: labelLayout(size, fontScale) — fontScale в % (60–200,
+DEFAULT_FONT_SCALE=100): БАЗОВЫЕ клипы адаптации сохранены (name
+11–22, text 10–19), затем ×fs и АБСОЛЮТНЫЕ клипы 8–30/8–26; nameMm/
+textMm (px/3.6, round 0.1) → cssVars --label-name-mm/--label-text-mm →
+print-CSS var(...)!important вместо зашитых 3/3.5мм. Labels.jsx:
+state fontScale/userChangedFont, InputNumber #label-font-scale
+(min 60 max 200 step 10, addonAfter %), «По умолчанию» PUT
+{width_mm,height_mm,font_scale}.
+
+Backend: labels.py DEFAULT_SIZE+font_scale:100, FONT_RANGE=(60,200),
+get_settings читает, save_settings(db,w,h,font_scale) валидирует
+(ValueError → 422); admin.py LabelSizeSettings.font_scale default=100
+(extra=forbid — старый клиент PUT без шрифта → 100; PUT admin-only).
+
+Smoke: 23 — tmp-КЕ с attrs.inv (деф заводим) → assert .label-inv
+содержит INV-…, .label-info НЕ содержит; 24 — 130% → infoPx/invPx
+(inline style.fontSize) и --label-text-mm растут, 100% → возврат.
+ГАТЧ: parseFloat(style.fontSize) работает и для px и для mm строк.
+
+Гейты: pytest 297 (+tests/test_labels_settings.py: дефолт, PUT
+130/без font_scale→100, 300/50→422, viewer→403), vitest 26, eslint 0,
+build; admin+viewer smoke ALL PASSED; backend restart + frontend
+build+recreate. Docs: гайд §6 (пункты: Этикетка-4, Размер шрифта-5,
+Печать-6, Размер этикетки-7).
+
+ЖИВЫЕ ДУБЛИ инв. номеров — всё ещё НЕ разобраны юзером (alembic
+unique-индекс отложен). JWT-фича незавершена (см. ранние секции).
+
 ## Session Handoff — 2026-11-16: Этикетки КЕ — управляемые поля этикетки (вкл/выкл, включая ID КЕ) — ВЫПОЛНЕНО (`168c4ab`)
 
 Раньше базовые строки этикетки печатались всегда, управляемы были
