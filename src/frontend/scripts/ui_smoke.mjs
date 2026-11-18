@@ -334,6 +334,11 @@ if (!createdWrap) throw new Error('в модалке экспорта нет к�
 createdWrap.querySelector('.ant-checkbox-input').dispatchEvent(
   new window.MouseEvent('click', { bubbles: true }),
 );
+// состояние чекбокса должно дойти до React (иначе кнопка уйдёт со старым cols)
+await waitFor(
+  () => createdWrap.querySelector('input')?.checked === false,
+  'чекбокс «Создано» не снялся',
+);
 const modalExportBtn = [...expModal.querySelectorAll('button')].find((b) =>
   b.textContent.includes('Экспорт CSV'),
 );
@@ -3028,6 +3033,42 @@ console.log('OK: R4-5 — статусы синхронизации подпис
         `23: фильтр локации не применился (КЕ ${totalBefore}→${countText()})`,
       );
     }
+
+    // фильтр по конкретному полю КЕ: «Инвентарный №» = invValue →
+    // в наборе ровно tmp-КЕ (1)
+    const fieldSel = doc
+      .querySelector('[aria-label="Поле фильтра для этикеток"]')
+      .closest('.ant-select');
+    fieldSel.querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const fOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.trim() === 'Инвентарный №' &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '23: поле «Инвентарный №» не появилось в опциях фильтра',
+    );
+    fOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const valInput =
+      doc.querySelector('[aria-label="Значение поля для этикеток"] input') ||
+      doc.querySelector('[aria-label="Значение поля для этикеток"]');
+    if (!valInput) throw new Error('23: поле «Значение поля» не найдено');
+    const valSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    ).set;
+    valSetter.call(valInput, invValue);
+    valInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await waitFor(
+      () =>
+        countText() === 1 &&
+        [...doc.querySelectorAll('.label-sheet .label-card')].some((c) =>
+          c.textContent.includes(name),
+        ),
+      `23: фильтр по полю не сузил набор до 1 (КЕ ${countText()})`,
+    );
 
     // доп. поле атрибута типа: чекбокс → значение на этикетке
     if (def) {

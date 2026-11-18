@@ -8,6 +8,7 @@ import {
   App as AntdApp,
   Button,
   Checkbox,
+  Input,
   InputNumber,
   Select,
   Space,
@@ -19,6 +20,7 @@ import { api } from '../api';
 import PageHeader from '../components/PageHeader';
 import ErrorState from '../components/ErrorState';
 import useAsyncList from '../hooks/useAsyncList';
+import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
 import { attrLabelItems, baseLabelItems, BASE_LABEL_FIELDS, buildQrPayload, hasValue, labelStamp } from '../lib/qrPayload';
 import {
@@ -121,16 +123,22 @@ export default function Labels() {
     { initial: [] },
   );
   // Список типов отдаётся как CITypeDetail — attribute_defs уже внутри.
+  // useMemo: стабильная ссылка для fieldOptions (exhaustive-deps).
   const type = (types.data || []).find((t) => t.code === typeCode);
-  const defsList = type?.attribute_defs ?? [];
+  const defsList = useMemo(() => type?.attribute_defs ?? [], [type]);
 
   // Локации для фильтра (те же значения, что в глобальном фильтре реестра).
   const locMeta = useAsyncList((signal) => api('/api/ci/meta', { signal }), [], {
     initial: null,
   });
   const [location, setLocation] = useState(undefined);
+  // Фильтр по конкретному полю КЕ (например, «Ответственный» или «Номер»):
+  // серверный field+value (подстрока), поля типа — из конструктора.
+  const [fieldKey, setFieldKey] = useState(undefined);
+  const [fieldValue, setFieldValue] = useState('');
+  const fieldValueDeb = useDebouncedValue(fieldValue);
 
-  // КЕ выбранного типа (+ фильтр локации): одна выборка до 500.
+  // КЕ выбранного типа (+ локация + поле): одна выборка до 500.
   const cis = useAsyncList(
     (signal) => {
       if (!typeCode) return Promise.resolve(null);
@@ -140,9 +148,13 @@ export default function Labels() {
         sort: 'name',
       });
       if (location) params.set('location', location);
+      if (fieldKey && fieldValueDeb.trim()) {
+        params.set('field', fieldKey);
+        params.set('value', fieldValueDeb.trim());
+      }
       return api(`/api/ci?${params}`, { signal });
     },
-    [typeCode, location],
+    [typeCode, location, fieldKey, fieldValueDeb],
     { initial: null },
   );
 
@@ -232,6 +244,21 @@ export default function Labels() {
   const toggleBase = (key, checked) =>
     setBaseSelected((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
 
+  // Поля фильтра: системные (ответственный/имя/номер) + атрибуты выбранного
+  // типа из конструктора (без дублей ключей).
+  const fieldOptions = useMemo(() => {
+    const base = [
+      { value: 'managed_by', label: 'Ответственный' },
+      { value: 'name', label: 'Имя' },
+      { value: 'inv', label: 'Инвентарный №' },
+    ];
+    const seen = new Set(base.map((o) => o.value));
+    const attrs = defsList
+      .filter((d) => !seen.has(d.key))
+      .map((d) => ({ value: d.key, label: d.label }));
+    return [...base, ...attrs];
+  }, [defsList]);
+
   const doPrint = () => {
     if (!rows.length) {
       message.warning('Нет КЕ для печати');
@@ -278,6 +305,9 @@ export default function Labels() {
               onChange={(v) => {
                 setTypeCode(v || undefined);
                 setFields([]);
+                // атрибуты у нового типа другие — фильтр по полю сбрасываем
+                setFieldKey(undefined);
+                setFieldValue('');
               }}
               options={(types.data || []).map((t) => ({ value: t.code, label: t.name }))}
             />
@@ -296,6 +326,27 @@ export default function Labels() {
               value={location}
               onChange={setLocation}
               options={(locMeta.data?.locations ?? []).map((l) => ({ value: l, label: l }))}
+            />
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              aria-label="Поле фильтра для этикеток"
+              placeholder="Поле (все)"
+              style={{ minWidth: 190 }}
+              value={fieldKey}
+              onChange={setFieldKey}
+              disabled={!typeCode}
+              options={fieldOptions}
+            />
+            <Input.Search
+              allowClear
+              aria-label="Значение поля для этикеток"
+              placeholder="Значение поля"
+              style={{ width: 210 }}
+              value={fieldValue}
+              onChange={(e) => setFieldValue(e.target.value)}
+              disabled={!fieldKey}
             />
           </Space>
 

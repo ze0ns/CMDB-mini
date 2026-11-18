@@ -84,6 +84,50 @@ def test_list_filters(client, auth, create_ci):
     assert client.get("/api/ci", params={"status": "archive"}, headers=auth()).json()["total"] == 0
 
 
+def test_list_field_filter(client, auth, create_ci):
+    """Фильтр по конкретному полю (страница «Этикетки КЕ»): field+value."""
+    # дефы номера для server (seed их не содержит)
+    sid = next(
+        t["id"]
+        for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "server"
+    )
+    types = client.get("/api/ci/types", headers=auth("admin")).json()
+    have = {d["key"] for t in types if t["code"] == "server" for d in t["attribute_defs"]}
+    for key, label in (("inv", "Инвентарный номер"), ("inv_no", "Инв. № (legacy)")):
+        if key not in have:
+            r = client.post(
+                f"/api/ci/types/{sid}/attributes",
+                json={"key": key, "label": label, "field_type": "string"},
+                headers=auth("admin"),
+            )
+            assert r.status_code == 201, r.text
+
+    create_ci("ff-a", "server", attributes={"ip": "10.9.0.1"}, description="биллинг")
+    create_ci("ff-b", "server", attributes={"ip": "10.9.0.2", "inv": "ОС-777"})
+    create_ci("ff-c", "server", attributes={"inv_no": "ОС-778"})
+
+    def total(**params):
+        return client.get("/api/ci", params={"q": "ff-", **params}, headers=auth()).json()["total"]
+
+    # системные колонки: подстрока без учёта регистра
+    assert total(field="name", value="FF-B") == 1
+    assert total(field="description", value="биллинг") == 1
+    # inv — исторические ключи (inv_no тоже)
+    assert total(field="inv", value="ОС-777") == 1
+    assert total(field="inv", value="ОС-778") == 1
+    assert total(field="inv", value="777") == 1
+    # ключ атрибута конструктора (ip)
+    assert total(field="ip", value="10.9.0.2") == 1
+    # частичное совпадение — обе КЕ
+    assert total(field="ip", value="10.9.0") == 2
+    # пустое значение / без field — фильтр не применяется
+    assert total(field="ip", value="   ") == 3
+    assert total(value="10.9.0") == 3
+    # Несуществующий ключ атрибута — пустая выборка, без 500
+    assert total(field="no_such_attr", value="x") == 0
+
+
 def test_list_sort(client, auth, create_ci):
     """Серверная сортировка (P1-4): sort/order, стабильный порядок, unknown — без 500."""
     create_ci("zzsort-b")

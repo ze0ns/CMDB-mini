@@ -118,7 +118,9 @@ def _ci_attr_like(key: str, value: str):
     return CI.attributes[key].astext.ilike(f"%{value}%")
 
 
-def _ci_conditions(q, status, os_=None, ip=None, location=None) -> list:
+def _ci_conditions(
+    q, status, os_=None, ip=None, location=None, field=None, value=None
+) -> list:
     conditions = []
     if q:
         pattern = f"%{q}%"
@@ -151,6 +153,29 @@ def _ci_conditions(q, status, os_=None, ip=None, location=None) -> list:
                 CI.attributes["location"].astext == location,
             )
         )
+    if field and value:
+        # Конкретное поле КЕ (страница «Этикетки КЕ»): подстрока без учёта
+        # регистра. Системные колонки — по колонкам; всё остальное — ключ
+        # конструктора атрибутов (JSONB, bound-параметр — инъекция невозможна;
+        # несуществующий ключ даёт пустую выборку). inv — исторические ключи.
+        val = value.strip()
+        if val:
+            if field == "name":
+                conditions.append(CI.name.ilike(f"%{val}%"))
+            elif field == "description":
+                conditions.append(CI.description.ilike(f"%{val}%"))
+            elif field == "managed_by":
+                conditions.append(CI.managed_by.ilike(f"%{val}%"))
+            elif field == "inv":
+                conditions.append(
+                    or_(
+                        _ci_attr_like("inv", val),
+                        _ci_attr_like("inv_no", val),
+                        _ci_attr_like("inventory_no", val),
+                    )
+                )
+            else:
+                conditions.append(_ci_attr_like(field, val))
     return conditions
 
 
@@ -738,6 +763,15 @@ def list_cis(
     location: str | None = Query(
         default=None, max_length=128, description="фильтр по атрибуту Локация"
     ),
+    field: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Фильтр по конкретному полю: name, description, managed_by, "
+        "inv (исторические ключи) или ключ атрибута типа КЕ",
+    ),
+    value: str | None = Query(
+        default=None, max_length=128, description="Значение поля (подстрока)"
+    ),
     sort: str | None = Query(
         default=None,
         description="Серверная сортировка (P1-4): name, status, ci_type_id, managed_by, created_at, updated_at",
@@ -745,7 +779,7 @@ def list_cis(
     order: Literal["asc", "desc"] = Query(default="asc", description="Направление сортировки"),
 ):
     # R2: единый набор фильтров/сортировки со списком и экспортом
-    conditions = _ci_conditions(q, status, os, ip, location)
+    conditions = _ci_conditions(q, status, os, ip, location, field=field, value=value)
 
     count_stmt = select(func.count(CI.id))
     stmt = select(CI)
