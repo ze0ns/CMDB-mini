@@ -11,6 +11,38 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-18: Этикетки КЕ — фильтр по конкретному полю КЕ — ВЫПОЛНЕНО (`ec6e443`)
+
+Backend GET /api/ci: field= + value= (лимиты 64/128) в
+_ci_conditions(field,value) — работает и для grouped. name/description/
+managed_by — колонки; inv — or_(inv, inv_no, inventory_no ilike);
+прочее — CI.attributes[key].astext ilike (bound-параметр — инъекция
+невозможна; несуществующий ключ → пустая выборка, не 500). Пустой/
+пробельный value → фильтр НЕ применяется.
+
+Labels.jsx: Select «Поле (все)» (aria-label «Поле фильтра для
+этикеток») + Input.Search «Значение поля» (aria-label «Значение поля
+для этикеток»); fieldOptions = managed_by/name/inv + attribute_defs
+типа (дубли ключей отброшены, defsList обёрнут в useMemo — иначе
+exhaustive-deps warning); debounce 300мс (useDebouncedValue); params
+field/value в GET /api/ci; смена типа сбрасывает fieldKey/fieldValue
+(у нового типа свои атрибуты); Select disabled без типа, input —
+без поля.
+
+pytest +1 test_list_field_filter (колонки, legacy inv_no, атрибут ip,
+подстрока → 2, пустое value, несуществующий ключ → 0): дефы inv/inv_no
+для server создаём в тесте (seed их не содержит!). Smoke 23: поле
+«Инвентарный №» + уникальное значение tmp-КЕ → КЕ: 1.
+
+ФЛАК: первый viewer-прогон упал на «csv download anchor» (4d) —
+повтор зелёный; укреплено: waitFor(!input.checked) после клика по
+«Создано» перед экспортом. Если повторится — смотреть smokeReqs
+(экспортный запрос вообще не уходил → клик не дошёл до React).
+
+Гейты: pytest 299, vitest 26, eslint 0, build; admin+viewer smoke ALL
+PASSED (viewer — второй прогон стабилен); backend restart + frontend
+build+recreate. Docs: гайд §6 п.1 (фильтр по полю).
+
 ## Session Handoff — 2026-11-17: Реестр КЕ — выбор колонок в экспорте CSV — ВЫПОЛНЕНО (`6b0ea52`)
 
 Backend /api/ci/export: параметр cols= (ключи через запятую), белый
