@@ -11,6 +11,47 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-02: Инв. номера — дубли сняты + DB unique-индекс — ВЫПОЛНЕНО (`9d4f70f`)
+
+1) ЖИВЫЕ ДУБЛИ РАЗОБРАНЫ (block снят):
+   - ОС93-00177 #34/#1145 — развёл ВРУЧНУЮ пользователь ещё раньше
+     (#1145 получил ОС93-00188; серийники/кабинеты разные — обе КЕ
+     настоящие);
+   - ОС2000000_01 #29 (MK-SW-Core, коммутатор) / #30 (Роутер MikroTik
+     RB4011iGS+RM, BRAS) — два РАЗНЫХ устройства, удалять КЕ было
+     нельзя; по решению юзера номер СНЯТ С ОБОИХ (PATCH attributes без
+     ключа inv, прочие атрибуты сохранены; номер легаси — текущий
+     шаблон МПЗЗ_93-{seq:5}). issued?only_duplicates → 0.
+2) Индекс: alembic b7e2f4a91c35 (после d5b8e1f3a7c2) —
+   CREATE UNIQUE INDEX uq_ci_inventory_no ON ci (COALESCE(NULLIF(
+   attributes->>'inv',''), NULLIF(...'inv_no',''), NULLIF(...'inventory_no','')))
+   — то же выражение, что читает приложение (кросс-ключевые дубли тоже
+   ловит); NULLIF даёт NULL для '' → КЕ без номера не ограничены (301
+   в dev). Паритет: models.CI.__table_args__ (Index+text) для create_all.
+   НАКАТАНО НА DEV (docker compose run --rm backend alembic upgrade
+   head; env.py берёт MIGRATION_DATABASE_URL — владелец БД). Проверка
+   прямым UPDATE в BEGIN/ROLLBACK → duplicate key ✓. Миграция на
+   дублях падает намеренно — на других окружениях сначала проверить
+   issued?only_duplicates.
+
+Тесты: issued-тест переписан (исторический дубль создать нельзя →
+проверка legacy-ключа inv_no + IntegrityError при обходе API, запись
+не меняется) + test_inventory_unique_index_in_schema. ВАЖНО: в тестах
+`create_ci(..., attributes={"inv": ...})` требует дефа inv — зови
+_ensure_inv_def (иначе 422 «Неизвестный атрибут»).
+
+ГАТЧ ui_smoke: waitFor — СИНХРОННЫЙ предикат (Promise всегда truthy)
+→ для проверок через API после клика свой poll-цикл (for + sleep).
+Шаг 24 переписан на ассерты по --label-w/--label-h: сохранённый
+дефолт живой (сейчас 50×30 — юзер сохранил с страницы), относительные
+ожидания («карточка сожмётся») на нём ломались.
+
+Гейты: pytest 302, vitest 28, eslint 0; admin+viewer smoke ALL PASSED;
+backend restart + alembic upgrade (фронт не менялся). Docs: гайд §7.1.
+
+Остаётся: JWT-фича незавершена (38 строк в schemas.py + security.py,
+routers/integration.py — в working tree, не коммитить в чужие фичи).
+
 ## Session Handoff — 2026-11-18: Реестр КЕ — выделение → ИТ-Актив с составом — ВЫПОЛНЕНО (`b5b6560`)
 
 Backend POST /api/it-assets/from-cis (ADMIN/ENGINEER): ItAsset +
