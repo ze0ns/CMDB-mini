@@ -736,6 +736,11 @@ if (VIEWER) {
   goto('/ci');
   await waitFor(() => doc.title.includes('Реестр КЕ'), 'viewer CI list');
   await waitFor(() => doc.querySelector('.ant-pagination-total-text'), 'viewer CI list data');
+  // read-only: ни чекбоксов выделения, ни групповой кнопки «Создать ИТ-Актив»
+  if (doc.querySelectorAll('tr.ant-table-row .ant-checkbox-input').length)
+    throw new Error('read-only: чекбоксы выделения строк видны хелпдеску');
+  if ([...doc.querySelectorAll('button')].some((b) => b.textContent.includes('Создать ИТ-Актив')))
+    throw new Error('read-only: «Создать ИТ-Актив» видна хелпдеску');
   if (text().includes('Создать КЕ'))
     throw new Error('read-only: кнопка «Создать КЕ» видна хелпдеску');
   console.log('OK: реестр — создание КЕ скрыто от хелпдеска');
@@ -3167,7 +3172,9 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const qBefore = qrSide();
     if (!wBefore || !qBefore) throw new Error('24: карточка/QR без размеров');
 
-    // пресет «105×57 мм — 12 на лист» → карточка и QR вырастают
+    // пресет «105×57 мм — 12 на лист» → карточка и QR пересчитаны в размер
+    // (ассерты по мм-переменным, а не по относительному росту: сохранённый
+    // дефолт может быть любым — «По умолчанию» пишет админ со страницы)
     sizeSelect().closest('.ant-select').querySelector('.ant-select-selector')
       .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
     const bigOpt = await waitFor(
@@ -3181,23 +3188,27 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     );
     bigOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await waitFor(
-      () => cardW() > wBefore + 40 && qrSide() > qBefore + 10,
-      `24: перегенерация под размер не сработала (w ${wBefore}→${cardW()}, qr ${qBefore}→${qrSide()})`,
+      () =>
+        sheetVar('--label-w') === '105mm' &&
+        sheetVar('--label-h') === '57mm' &&
+        cardW() >= 370 &&
+        qrSide() >= 100,
+      `24: перегенерация под размер не сработала (w ${sheetVar('--label-w')}, card ${cardW()}, qr ${qrSide()})`,
     );
 
-    // «свой размер»: ширина 50 мм → карточка сжимается
+    // «свой размер»: ширина 40 мм → мм-переменная листа обновилась
     const widthInput = doc.querySelector('#label-width-mm');
     if (!widthInput) throw new Error('24: поле «Ширина этикетки, мм» не найдено');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(widthInput, '50');
+    setter.call(widthInput, '40');
     widthInput.dispatchEvent(new window.Event('input', { bubbles: true }));
     widthInput.dispatchEvent(new window.Event('change', { bubbles: true }));
     await waitFor(
-      () => cardW() < wBefore,
-      `24: свой размер не применился (w ${wBefore}→${cardW()})`,
+      () => sheetVar('--label-w') === '40mm',
+      `24: свой размер не применился (--label-w ${sheetVar('--label-w')})`,
     );
 
-    // вернуть дефолтный пресет 70×36 (локально; PUT-настройку не трогаем)
+    // вернуть пресет 70×36 (локально; PUT-настройку не трогаем)
     sizeSelect().closest('.ant-select').querySelector('.ant-select-selector')
       .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
     const defOpt = await waitFor(
@@ -3211,8 +3222,8 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     );
     defOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
     await waitFor(
-      () => Math.abs(cardW() - wBefore) <= 2,
-      `24: возврат к дефолту не сработал (${cardW()} vs ${wBefore})`,
+      () => sheetVar('--label-w') === '70mm' && sheetVar('--label-h') === '36mm',
+      `24: возврат к пресету не сработал (${sheetVar('--label-w')}×${sheetVar('--label-h')})`,
     );
 
     // масштаб шрифта (%): 130 → шрифты инфо-блока, нижней строки и
@@ -3257,6 +3268,113 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     console.log('OK: 24 — этикетки: размер (пресет/свой), шрифт (%), перегенерация');
   } finally {
     if (ciId != null) await jcall(`/api/ci/${ciId}`, undefined, 'DELETE');
+  }
+}
+
+// 26. Реестр КЕ → выделение → «Создать ИТ-Актив»: модалка с автоименем
+// «РМ <ответственный>», создание из UI, состав КЕ у актива. tmp-КЕ и
+// актив снимаются в finally.
+{
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const ts = String(Date.now()).slice(-7);
+  const owner = `SMOKE-ВЛАДЕЛЕЦ-${ts}`;
+  const mk = async (name) => {
+    const r = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({
+        name, ci_type_id: wsType.id, status: 'in_service', attributes: {}, managed_by: owner,
+      }),
+    });
+    if (r.status !== 201) throw new Error(`26: создание КЕ ${name} — ${r.status}`);
+    return (await r.json()).id;
+  };
+  // следы прерванных прогонов
+  {
+    const staleCis = await (
+      await nodeFetch(BASE + '/api/ci?q=SMOKE-RM-&page_size=50', { headers: H })
+    ).json();
+    for (const r0 of staleCis.items || [])
+      await nodeFetch(`${BASE}/api/ci/${r0.id}`, { method: 'DELETE', headers: H });
+    const staleAssets = await (
+      await nodeFetch(BASE + '/api/it-assets?q=SMOKE-RM-&page_size=50', { headers: H })
+    ).json();
+    for (const a0 of staleAssets.items || [])
+      await nodeFetch(`${BASE}/api/it-assets/${a0.id}`, { method: 'DELETE', headers: H });
+  }
+  const idA = await mk(`SMOKE-RM-PC-${ts}`);
+  const idB = await mk(`SMOKE-RM-MON-${ts}`);
+  let assetId = null;
+  try {
+    goto('/employees');
+    await waitFor(() => doc.title.includes('Сотрудники'), '26: промежуточный маршрут');
+    goto('/ci?q=SMOKE-RM-');
+    await waitFor(() => doc.title.includes('Реестр КЕ'), '26: реестр не открылся');
+    await waitFor(() => text().includes('Всего: 2'), '26: обе tmp-КЕ не в выборке');
+
+    // мультивыбор строк (галочки DataTable)
+    const boxes = () => [...doc.querySelectorAll('tr.ant-table-row .ant-checkbox-input')];
+    await waitFor(() => boxes().length >= 2, '26: чекбоксы строк не отрисованы');
+    for (const b of boxes().slice(0, 2))
+      b.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const bulkBtn = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Создать ИТ-Актив')),
+      '26: кнопка «Создать ИТ-Актив» не появилась в полосе выбора',
+    );
+    bulkBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    const modal = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-modal')].find((m) =>
+          (m.textContent || '').includes('Создать ИТ-Актив из выбранных КЕ'),
+        ),
+      '26: модалка создания актива не открылась',
+    );
+    // автоимя: один ответственный у выбранных КЕ → «РМ <ФИО>»
+    const nameInput = modal.querySelector('[aria-label="Название ИТ-актива"]');
+    if (!nameInput) throw new Error('26: поле «Название актива» не найдено');
+    await waitFor(
+      () => (nameInput.value || '').includes(`РМ ${owner}`),
+      `26: автоимя не подставилось (в поле: «${nameInput.value}»)`,
+    );
+    if (!(modal.textContent || '').includes('SMOKE-RM-PC'))
+      throw new Error('26: превью выбранных КЕ не показано');
+    // имя — с маркером tmp (поиск/очистка в finally), не привязываясь к кириллице
+    const valSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    ).set;
+    valSetter.call(nameInput, `SMOKE-RM-Актив-${ts}`);
+    nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    [...modal.querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.includes('Создать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    // актив создан (waitFor синхронный — свой poll-цикл на API)
+    for (let i = 0; i < 40 && assetId == null; i += 1) {
+      const list = await (
+        await nodeFetch(BASE + '/api/it-assets?q=SMOKE-RM-', { headers: H })
+      ).json();
+      const hit = (list.items || []).find((a) => a.name === `SMOKE-RM-Актив-${ts}`);
+      if (hit) assetId = hit.id;
+      else await sleep(250);
+    }
+    if (assetId == null) throw new Error('26: актив не создан из UI');
+    // состав: обе КЕ в активе
+    const detail = await (
+      await nodeFetch(BASE + `/api/it-assets/${assetId}`, { headers: H })
+    ).json();
+    if ((detail.cis || []).map((c) => c.id).sort().join(',') !== [idA, idB].sort().join(','))
+      throw new Error(`26: состав КЕ актива неверен: ${JSON.stringify((detail.cis || []).map((c) => c.id))}`);
+    console.log(`OK: 26 — реестр КЕ: выделение → ИТ-Актив «${detail.name}» с ${detail.cis.length} КЕ`);
+  } finally {
+    if (assetId != null)
+      await nodeFetch(`${BASE}/api/it-assets/${assetId}`, { method: 'DELETE', headers: H });
+    for (const id of [idA, idB])
+      await nodeFetch(`${BASE}/api/ci/${id}`, { method: 'DELETE', headers: H });
   }
 }
 

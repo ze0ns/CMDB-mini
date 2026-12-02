@@ -37,6 +37,7 @@ from app.schemas import (
     ItAssetCIAttach,
     ItAssetCreate,
     ItAssetDetail,
+    ItAssetFromCIs,
     ItAssetOut,
     ItAssetSoftwareAttach,
     ItAssetUpdate,
@@ -301,6 +302,58 @@ def create_asset(payload: ItAssetCreate, db: DbSession, user: CurrentUser):
     log_action(
         db, action=AuditAction.CREATE, entity_type="it_asset", entity_id=asset.id,
         username=user.username, new_value=asset.name,
+    )
+    db.commit()
+    db.refresh(asset)
+    return asset
+
+
+@router.post(
+    "/from-cis",
+    response_model=ItAssetOut,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+    summary="Создать ИТ-актив из выбранных КЕ",
+)
+def create_asset_from_cis(payload: ItAssetFromCIs, db: DbSession, user: CurrentUser):
+    """Атомарно: актив + включение выбранных КЕ (реестр КЕ → выделение).
+
+    Пример: фильтр по ответственному → выделение его ПК/мониторов →
+    «РМ Макарчук» с этим составом. Все КЕ должны существовать (иначе
+    422 — состав не «недоезжает» частично); КЕ, уже привязанные к
+    другим активам, остаются привязанными (связь многие-ко-многим) и
+    добавляются в новый. ci_ids дедуплицируются.
+    """
+    if payload.asset_code and db.scalar(
+        select(ItAsset).where(ItAsset.asset_code == payload.asset_code)
+    ):
+        raise HTTPException(409, "Актив с таким инвентарным номером уже существует")
+    wanted = list(dict.fromkeys(payload.ci_ids))
+    cis = db.scalars(select(CI).where(CI.id.in_(wanted))).all()
+    missing = sorted(set(wanted) - {c.id for c in cis})
+    if missing:
+        raise HTTPException(422, f"КЕ не найдены: {', '.join(map(str, missing))}")
+
+    asset = ItAsset(
+        name=payload.name,
+        asset_code=payload.asset_code,
+        category=payload.category,
+        description=payload.description,
+        owner=payload.owner,
+        status=payload.status,
+    )
+    db.add(asset)
+    db.flush()
+    for ci in cis:
+        db.add(ItAssetCI(it_asset_id=asset.id, ci_id=ci.id))
+    log_action(
+        db, action=AuditAction.CREATE, entity_type="it_asset", entity_id=asset.id,
+        username=user.username, new_value=asset.name,
+    )
+    log_action(
+        db, action=AuditAction.MAPPING, entity_type="it_asset", entity_id=asset.id,
+        username=user.username,
+        new_value=f"{len(cis)} КЕ: {', '.join(str(c.id) for c in cis[:50])}",
     )
     db.commit()
     db.refresh(asset)

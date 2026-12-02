@@ -1,9 +1,10 @@
-import { CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { AppstoreAddOutlined, CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { Alert, App as AntdApp, Button, Checkbox, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
+import BulkAssetModal from '../components/BulkAssetModal';
 import BulkMoveModal from '../components/BulkMoveModal';
 import ColumnSettings from '../components/ColumnSettings';
 import CIFormModal from '../components/CIFormModal';
@@ -60,6 +61,7 @@ export default function CIList() {
   // групповое перемещение: выбранные КЕ (сохраняется между фильтрами/страницами)
   const [selectedKeys, setSelectedKeys] = useState([]);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkAssetOpen, setBulkAssetOpen] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -505,6 +507,13 @@ export default function CIList() {
               <Button size="small" type="primary" icon={<SwapOutlined />} onClick={() => setBulkOpen(true)}>
                 Переместить на сотрудника ({selectedKeys.length})
               </Button>
+              <Button
+                size="small"
+                icon={<AppstoreAddOutlined />}
+                onClick={() => setBulkAssetOpen(true)}
+              >
+                Создать ИТ-Актив ({selectedKeys.length})
+              </Button>
             </Space>
           }
         />
@@ -569,6 +578,17 @@ export default function CIList() {
           rowSelection={canWrite ? selectionConfig : undefined}
         />
       )}
+
+      <BulkAssetModal
+        open={bulkAssetOpen}
+        cis={selectedCis}
+        onClose={() => setBulkAssetOpen(false)}
+        onDone={() => {
+          setBulkAssetOpen(false);
+          selCache.current.clear();
+          setSelectedKeys([]);
+        }}
+      />
 
       <BulkMoveModal
         open={bulkOpen}

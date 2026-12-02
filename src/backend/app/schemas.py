@@ -621,6 +621,22 @@ class ItAssetCIAttach(BaseModel):
     ci_id: int
 
 
+class ItAssetFromCIs(BaseModel):
+    """Создание ИТ-актива из выбранных КЕ (реестр КЕ, групповое выделение)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=256)
+    asset_code: str | None = Field(default=None, max_length=64)
+    category: str = Field(
+        default="equipment", max_length=64, pattern=r"^[a-z][a-z0-9_-]*$"
+    )
+    description: str | None = None
+    owner: str | None = Field(default=None, max_length=256)
+    status: ItAssetStatus = ItAssetStatus.IN_USE
+    ci_ids: list[int] = Field(min_length=1, max_length=500)
+
+
 class ItAssetSoftwareAttach(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
