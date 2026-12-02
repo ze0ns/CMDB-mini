@@ -180,6 +180,23 @@ class CI(Base):
 
     __tablename__ = "ci"
 
+    # Инвентарный номер уникален в системе (третий уровень защиты после
+    # used-сета генератора и guard create/patch): выражение по трём ключам
+    # атрибутов — рабочий `inv` + исторические `inv_no`/`inventory_no`.
+    # Пустые значения → NULL (NULLIF), а NULL в уникальном индексе PG не
+    # конфликтует — КЕ без номера сколько угодно.
+    __table_args__ = (
+        Index(
+            "uq_ci_inventory_no",
+            text(
+                "COALESCE(NULLIF(attributes->>'inv', ''), "
+                "NULLIF(attributes->>'inv_no', ''), "
+                "NULLIF(attributes->>'inventory_no', ''))"
+            ),
+            unique=True,
+        ),
+    )
+
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
     ci_type_id: Mapped[int] = mapped_column(

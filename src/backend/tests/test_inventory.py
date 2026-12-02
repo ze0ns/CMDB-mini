@@ -147,13 +147,15 @@ def test_ci_inv_uniqueness_guard(client, auth, create_ci):
 
 
 def test_inventory_issued_table(client, auth, create_ci, db):
-    """Контроль-таблица: строки, фильтры, дубликаты (включая исторические).
+    """Контроль-таблица: строки, ключи (в т.ч. исторические), фильтры, пагинация.
 
-    Дубликат создаём прямой записью в БД (минуя API): через API это
-    уже невозможно — create/update проверяют уникальность (422). Ровно
-    так выглядят дубли, внесённые до включения контроля.
+    Дубликат теперь невозможен и на уровне БД: уникальный индекс
+    uq_ci_inventory_no по COALESCE(inv, inv_no, inventory_no). Проверка
+    прямого обхода API (IntegrityError) — в конце теста.
     """
+    import pytest
     from sqlalchemy import update
+    from sqlalchemy.exc import IntegrityError
 
     from app.models import CI
 
@@ -163,8 +165,9 @@ def test_inventory_issued_table(client, auth, create_ci, db):
     c = create_ci("ISS-C", type_code="workstation", attributes={"inv": "ОС-101", "location": "Москва"})
     d = create_ci("ISS-D", type_code="workstation")
 
-    # исторический дубликат: ОС-100 под legacy-ключом у другой КЕ (минуя API)
-    db.execute(update(CI).where(CI.id == d["id"]).values(attributes={"inv_no": "ОС-100"}))
+    # legacy-ключ прямой записью (значение уникально — индекс пропускает):
+    # таблица обязана показать inv_key=inv_no
+    db.execute(update(CI).where(CI.id == d["id"]).values(attributes={"inv_no": "ОС-103"}))
     db.commit()
 
     r = client.get(ISSUED, headers=auth("viewer"))
@@ -175,9 +178,9 @@ def test_inventory_issued_table(client, auth, create_ci, db):
     row_a = by_name["ISS-A"]
     assert row_a["inv"] == "ОС-100" and row_a["inv_key"] == "inv"
     assert row_a["location"] == "Краснодар"
-    assert row_a["duplicate"] is True  # ОС-100 ещё и под inv_no у ISS-D
-    assert by_name["ISS-D"]["inv_key"] == "inv_no"
-    assert by_name["ISS-D"]["duplicate"] is True
+    assert row_a["duplicate"] is False
+    assert by_name["ISS-D"]["inv_key"] == "inv_no"  # исторический ключ
+    assert by_name["ISS-D"]["inv"] == "ОС-103"
     assert by_name["ISS-C"]["duplicate"] is False  # legacy 'location' — не ключ номера
     assert by_name["ISS-C"]["location"] == "Москва"
 
@@ -187,14 +190,44 @@ def test_inventory_issued_table(client, auth, create_ci, db):
     got = client.get(ISSUED, params={"q": "ISS-A"}, headers=auth("admin")).json()
     assert [i["ci_name"] for i in got["items"]] == ["ISS-A"]
 
-    # only_duplicates → только пара ОС-100
+    # only_duplicates: дубликатов нет (создать их больше нельзя) → пусто
     got = client.get(ISSUED, params={"only_duplicates": True}, headers=auth("admin")).json()
-    assert got["total"] == 2
-    assert {i["ci_name"] for i in got["items"]} == {"ISS-A", "ISS-D"}
+    assert got["total"] == 0 and got["items"] == []
 
     # пагинация
     got = client.get(ISSUED, params={"page_size": 2, "page": 2}, headers=auth("admin")).json()
     assert got["total"] == 4 and len(got["items"]) == 2
+
+    # Обход API прямым UPDATE (присвоить занятый номер) → IntegrityError:
+    # индекс накрывает и транзакционные гонки, и правки «мимо» валидатора
+    with pytest.raises(IntegrityError):
+        db.execute(update(CI).where(CI.id == d["id"]).values(attributes={"inv": "ОС-100"}))
+        db.flush()
+    db.rollback()
+    after = client.get(ISSUED, params={"q": "ОС-103"}, headers=auth("admin")).json()
+    assert [i["ci_name"] for i in after["items"]] == ["ISS-D"]  # запись не изменилась
+
+
+def test_inventory_unique_index_in_schema(client, auth, create_ci, db):
+    """Индекс есть в схеме (alembic) и не мешает пустым значениям номеров."""
+    import sqlalchemy as sa
+
+    from app.models import CI  # noqa: F401  (таблица в метаданных)
+
+    _ensure_inv_def(client, auth)
+    rows = db.execute(
+        sa.text("SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'ci'")
+    ).all()
+    hit = [r for r in rows if r[0] == "uq_ci_inventory_no"]
+    assert hit, f"индекс uq_ci_inventory_no не накатился: {[r[0] for r in rows]}"
+    definition = hit[0][1].upper()
+    assert "UNIQUE" in definition and "COALESCE" in definition
+
+    # Пустая строка и отсутствие ключа → NULL в выражении: не конфликтуют
+    e = create_ci("EMPTY-IDX-1", type_code="workstation", attributes={"inv": ""})
+    f = create_ci("EMPTY-IDX-2", type_code="workstation", attributes={})
+    g = create_ci("EMPTY-IDX-3", type_code="workstation", attributes={"inv_no": ""})
+    assert len({e["id"], f["id"], g["id"]}) == 3
 
 
 def test_inventory_generate_location_filter(client, auth, create_ci):
