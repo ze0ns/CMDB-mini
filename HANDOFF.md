@@ -11,6 +11,36 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-11-18: Реестр КЕ — выделение → ИТ-Актив с составом — ВЫПОЛНЕНО (`b5b6560`)
+
+Backend POST /api/it-assets/from-cis (ADMIN/ENGINEER): ItAsset +
+ItAssetCI атомарно; ci_ids дедуп (dict.fromkeys), несуществующая КЕ →
+422 со списком id, asset_code занят → 409, пусто → 422; маршрут
+объявлен ДО /{asset_id} (конфликта нет: POST /{asset_id} не
+существует). Аудит CREATE + MAPPING (перечень id ≤50).
+
+Frontend: components/BulkAssetModal.jsx — suggestAssetName (ЭКСПОРТИРУЕТСЯ
+для vitest): ровно один непустой managed_by → «РМ <ФИО>», иначе '';
+владелец подставляется тем же. CIList: кнопка «Создать ИТ-Актив (N)» в
+полосе выбора (canWrite && selectedKeys>0), onDone сбрасывает selCache/
+selectedKeys.
+
+ВАЖНОЕ ПРО ЖИВОЕ: настройка «labels» в БД теперь 50×30 (админ сохранил
+с страницы) — smoke 24 зависел от дефолта, переписан на ассерты по
+мм-переменным --label-w/--label-h (независимо от сохранённого).
+ГАТЧ: waitFor в ui_smoke СИНХРОННЫЙ предикат (Promise === truthy!) —
+для API-опроса после клика свой poll-цикл (for + sleep(250)).
+
+Smoke 26: 2 tmp-КЕ с managed_by SMOKE-ВЛАДЕЛЕЦ-<ts> → /ci?q=SMOKE-RM- →
+галочки tr.ant-table-row .ant-checkbox-input → кнопка → автоимя в
+#? (ария «Название ИТ-актива») → переименовать в SMOKE-RM-Актив-<ts> →
+Создать → GET /api/it-assets?q=SMOKE-RM- + detail (cis == {idA,idB});
+cleanup: DELETE актива (admin-only!) и КЕ. Viewer: нет чекбоксов
+строки/кнопки.
+
+Гейты: pytest 300, vitest 28, eslint 0, build; admin+viewer smoke ALL
+PASSED; backend restart + frontend build+recreate. Docs: гайд §8.
+
 ## Session Handoff — 2026-11-18: Этикетки КЕ — фильтр по конкретному полю КЕ — ВЫПОЛНЕНО (`ec6e443`)
 
 Backend GET /api/ci: field= + value= (лимиты 64/128) в
