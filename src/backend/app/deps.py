@@ -32,6 +32,14 @@ def get_current_user(
                 detail="Недействительный или просроченный токен",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        # Сервисный токен интеграции (typ='integration') не даёт пользовательской
+        # сессии — даже если подписан тем же ключом (fallback-конфигурация).
+        if payload.get("typ") == "integration":
+            raise HTTPException(
+                status_code=401,
+                detail="Пользовательский вход не принимает сервисные токены интеграции",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         user = db.get(User, payload.get("uid"))
         if user is None or not user.is_active:
             raise HTTPException(status_code=401, detail="Пользователь недоступен")

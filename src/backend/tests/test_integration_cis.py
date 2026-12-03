@@ -114,3 +114,89 @@ def test_integration_list_by_responsible(client, auth, db, create_ci):
         headers={"Authorization": f"Bearer {expired}"},
     )
     assert r.status_code == 401, r.text
+
+
+def test_integration_token_claims(db):
+    """Сервисный токен несёт typ='integration' и scope ci:read по умолчанию."""
+    from app.security import decode_integration_token, issue_integration_token
+
+    token, _sha, iat, exp = issue_integration_token("claims", 3600)
+    payload = decode_integration_token(token)
+    assert payload is not None
+    assert payload["sub"] == "integration"
+    assert payload["typ"] == "integration"
+    assert payload["scopes"] == ["ci:read"]
+    assert payload["jti"]
+    assert payload["iat"] == iat and payload["exp"] == exp
+
+
+def test_integration_token_rejected_on_user_api(client, db):
+    """Обратная изоляция: сервисный токен не открывает пользовательский API.
+
+    Даже в fallback-конфигурации (общий секрет) deps.py отказывает по
+    claim'у typ, а не «случайно» из-за отсутствия в БД пользователя.
+    """
+    from app.models import IntegrationSetting
+    from app.security import issue_integration_token
+
+    token, sha, _iat, _exp = issue_integration_token("не-пользователь", 3600)
+    db.merge(IntegrationSetting(key=TOKEN_KEY, value={"sha": sha}))
+    db.commit()
+    h = {"Authorization": f"Bearer {token}"}
+
+    for path in ("/api/auth/me", "/api/ci?page=1", "/api/employees?page=1"):
+        r = client.get(path, headers=h)
+        assert r.status_code == 401, (path, r.text)
+        assert "интеграц" in r.json()["detail"].lower(), (path, r.text)
+
+
+def test_integration_requires_ci_read_scope(client, db):
+    """Валидный токен без scope ci:read → 403 (не 401) на списке КЕ."""
+    from app.models import IntegrationSetting
+    from app.security import issue_integration_token
+
+    token, sha, _iat, _exp = issue_integration_token("без-scope", 3600, scopes=[])
+    db.merge(IntegrationSetting(key=TOKEN_KEY, value={"sha": sha}))
+    db.commit()
+    r = client.get(
+        INTEGRATION_CIS,
+        params={"managed_by": "Иванов"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 403, r.text
+    assert "scope" in r.json()["detail"].lower() or "прав" in r.json()["detail"].lower()
+
+
+def test_integration_secret_isolated_when_configured(
+    client, db, monkeypatch, create_ci, auth
+):
+    """Отдельный INTEGRATION_JWT_SECRET: ключи не взаимозаменяемы.
+
+    Подменяем модульный секрет интеграции на отличный от AUTH_SECRET и
+    проверяем, что: (1) сервисный токен не декодируется основным ключом,
+    (2) пользовательский токен не декодируется ключом интеграции,
+    (3) эндпоинт при этом работает своим ключом.
+    """
+    import app.security as sec
+    from app.models import IntegrationSetting, User
+
+    monkeypatch.setattr(sec, "_integration_secret", "integration-secret-" + "x" * 32)
+
+    token, sha, _iat, _exp = sec.issue_integration_token("изолированный", 3600)
+    db.merge(IntegrationSetting(key=TOKEN_KEY, value={"sha": sha}))
+    db.commit()
+
+    # (1) основной ключ (пользовательский декодер) не принимает сервисный токен
+    assert sec.decode_token(token) is None
+    # (2) ключ интеграции не принимает пользовательский токен
+    user = db.query(User).first()
+    user_token = sec.issue_token(user)
+    assert sec.decode_integration_token(user_token) is None
+    # (3) эндпоинт работает своим ключом
+    create_ci("ИНТ-ИЗО-1", "workstation", attributes={}, role="engineer")
+    r = client.get(
+        INTEGRATION_CIS,
+        params={"managed_by": "Иванов"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200, r.text

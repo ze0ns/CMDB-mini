@@ -78,8 +78,27 @@ if not _secret:
     )
 
 
+# Отдельный ключ подписи сервисных токенов интеграции (defence-in-depth):
+# утечка AUTH_SECRET перестаёт означать выпуск интеграционных токенов и
+# наоборот. Если ключ не задан — падаем на основной секрет (обратная
+# совместимость dev/CI) с предупреждением: в проде задайте отдельный ключ.
+_integration_secret = os.environ.get("INTEGRATION_JWT_SECRET") or ""
+if not _integration_secret:
+    _integration_secret = _secret
+    log.warning(
+        "INTEGRATION_JWT_SECRET не задан — сервисные токены интеграции "
+        "подписываются основным AUTH_SECRET. Задайте отдельный ключ (>=32 "
+        "байт), чтобы утечка одного секрета не давала доступ к другому классу "
+        "токенов."
+    )
+
+
 def get_secret() -> str:
     return _secret
+
+
+def get_integration_secret() -> str:
+    return _integration_secret
 
 
 # ---------------------------------------------------------------------------
@@ -295,13 +314,17 @@ def issue_token(user: User) -> str:
     return jwt.encode(payload, _secret, algorithm="HS256")
 
 
-def issue_integration_token(name: str, ttl_seconds: int) -> tuple[str, str, int, int]:
+def issue_integration_token(
+    name: str, ttl_seconds: int, scopes: list[str] | None = None
+) -> tuple[str, str, int, int]:
     """JWT интеграции (сервисный токен, выдаётся админом в настройках).
 
-    От пользовательского токена отличает sub='integration' и jti.
-    Полный токен никуда не сохраняется: в integration_setting хранится
-    только sha256(token) — по нему эндпоинт проверяет, что токен не
-    отозван (ревокация = удаление записи).
+    От пользовательского токена отличают ``sub='integration'``, явный claim
+    ``typ='integration'`` и набор ``scopes``. Подписывается отдельным ключом
+    ``INTEGRATION_JWT_SECRET`` (fallback — основной секрет). Полный токен
+    никуда не сохраняется: в integration_setting хранится только
+    sha256(token) — по нему эндпоинт проверяет, что токен не отозван
+    (ревокация = удаление записи).
 
     Возвращает (token, token_sha256, iat, exp) — 4 значения.
     """
@@ -312,12 +335,14 @@ def issue_integration_token(name: str, ttl_seconds: int) -> tuple[str, str, int,
     jti = uuid.uuid4().hex
     payload = {
         "sub": "integration",
+        "typ": "integration",
         "name": name,
         "jti": jti,
+        "scopes": list(scopes if scopes is not None else ["ci:read"]),
         "iat": now,
         "exp": now + int(ttl_seconds),
     }
-    token = jwt.encode(payload, _secret, algorithm="HS256")
+    token = jwt.encode(payload, _integration_secret, algorithm="HS256")
     return token, hashlib.sha256(token.encode("utf-8")).hexdigest(), now, now + int(ttl_seconds)
 
 
@@ -332,6 +357,21 @@ def decode_token(token: str) -> dict[str, Any] | None:
 
     try:
         return jwt.decode(token, _secret, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+
+
+def decode_integration_token(token: str) -> dict[str, Any] | None:
+    """Декодировать сервисный токен интеграции (отдельный ключ подписи).
+
+    None при неверной подписи/просрочке. Проверку claim'ов (``typ``,
+    ``scopes``) выполняет вызывающий код — декодер отвечает только за
+    криптографию.
+    """
+    import jwt
+
+    try:
+        return jwt.decode(token, _integration_secret, algorithms=["HS256"])
     except jwt.PyJWTError:
         return None
 

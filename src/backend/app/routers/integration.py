@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from app.deps import DbSession
 from app.models import CI, CIType, IntegrationSetting
 from app.schemas import IntegrationCIOut, Page
-from app.security import decode_token, token_sha256
+from app.security import decode_integration_token, token_sha256
 
 router = APIRouter(prefix="/api/integration", tags=["integration"])
 
@@ -22,6 +22,7 @@ bearer = HTTPBearer(auto_error=False)
 
 _TOKEN_KEY = "ci_list"
 _SUB_INTEGRATION = "integration"
+_TYP_INTEGRATION = "integration"
 
 
 def _get_token_row(db: DbSession) -> dict | None:
@@ -32,21 +33,26 @@ def _get_token_row(db: DbSession) -> dict | None:
 def integration_token(
     db: DbSession,
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
-):
-    """Проверка сервисного JWT: подпись + sub='integration' + не отозван."""
+) -> dict:
+    """Проверка сервисного JWT: подпись + typ/sub + scope + не отозван."""
     if creds is None or not creds.credentials:
         raise HTTPException(
             401,
             "Требуется Bearer-токен интеграции (выпуск — в Настройках)",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_token(creds.credentials)
+    payload = decode_integration_token(creds.credentials)
     if payload is None:
         raise HTTPException(
             401, "Недействительный или просроченный токен",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if payload.get("sub") != _SUB_INTEGRATION:
+    # Обе метки обязательны: пользовательский JWT (sub=username, без typ)
+    # не должен приниматься даже в fallback-конфигурации с общим секретом.
+    if (
+        payload.get("typ") != _TYP_INTEGRATION
+        or payload.get("sub") != _SUB_INTEGRATION
+    ):
         raise HTTPException(
             401, "Требуется сервисный токен интеграции (не пользовательский JWT)"
         )
@@ -54,6 +60,23 @@ def integration_token(
     if stored.get("sha") != token_sha256(creds.credentials):
         raise HTTPException(401, "Токен отозван или заменён")
     return payload
+
+
+def require_scope(scope: str):
+    """Фабрика зависимости: у токена должен быть указанный scope.
+
+    Токен с валидной подписью, но без нужного scope получает 403 (в отличие
+    от 401 «не тот тип токена/отозван») — это различимо на стороне клиента.
+    """
+
+    def checker(payload: dict = Depends(integration_token)) -> dict:
+        if scope not in (payload.get("scopes") or []):
+            raise HTTPException(
+                403, f"Недостаточно прав токена: требуется scope '{scope}'"
+            )
+        return payload
+
+    return checker
 
 
 def _ci_out(ci: CI, type_name: str) -> IntegrationCIOut:
@@ -84,7 +107,7 @@ def list_cis_by_responsible(
     ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    token_payload: dict = Depends(integration_token),
+    token_payload: dict = Depends(require_scope("ci:read")),
 ):
     """КЕ, у которых поле «Ответственный» совпадает с запрошенным (точное,
     без учёта регистра). Все статусы; фильтруйте по status на своей стороне.
