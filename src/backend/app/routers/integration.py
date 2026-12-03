@@ -12,22 +12,17 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 
 from app.deps import DbSession
-from app.models import CI, CIType, IntegrationSetting
+from app.models import CI, CIType
 from app.schemas import IntegrationCIOut, Page
-from app.security import decode_integration_token, token_sha256
+from app.security import decode_integration_token
+from app import integration_tokens
 
 router = APIRouter(prefix="/api/integration", tags=["integration"])
 
 bearer = HTTPBearer(auto_error=False)
 
-_TOKEN_KEY = "ci_list"
 _SUB_INTEGRATION = "integration"
 _TYP_INTEGRATION = "integration"
-
-
-def _get_token_row(db: DbSession) -> dict | None:
-    row = db.get(IntegrationSetting, _TOKEN_KEY)
-    return (row.value or {}) if row else None
 
 
 def integration_token(
@@ -56,10 +51,20 @@ def integration_token(
         raise HTTPException(
             401, "Требуется сервисный токен интеграции (не пользовательский JWT)"
         )
-    stored = _get_token_row(db) or {}
-    if stored.get("sha") != token_sha256(creds.credentials):
-        raise HTTPException(401, "Токен отозван или заменён")
-    return payload
+    entry = integration_tokens.verify(db, creds.credentials, payload)
+    if entry is None:
+        raise HTTPException(401, "Токен отозван, заменён или истёк")
+    # scopes/fields — из записи (источник истины); для легаси-записи scopes
+    # неизвестны (None) → берём из payload, а fields — набор по умолчанию.
+    scopes = entry.get("scopes")
+    if scopes is None:
+        scopes = payload.get("scopes") or []
+    return {
+        **payload,
+        "scopes": list(scopes),
+        "fields": list(entry.get("fields") or []),
+        "entry": entry,
+    }
 
 
 def require_scope(scope: str):

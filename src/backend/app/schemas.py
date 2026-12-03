@@ -346,20 +346,42 @@ class IntegrationCITokenCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str = Field(default="Интеграция: список КЕ", max_length=128)
+    label: str = Field(default="Интеграция: список КЕ", min_length=1, max_length=128)
     ttl_days: int = Field(default=30, ge=1, le=365, description="Срок жизни токена, дней")
+    scopes: list[str] = Field(
+        default_factory=lambda: ["ci:read"],
+        description="Права токена (пока поддерживается только ci:read)",
+    )
+    fields: list[str] | None = Field(
+        default=None,
+        description="Поля ответа; None — набор по умолчанию (без ip)",
+    )
 
 
-class IntegrationCITokenOut(BaseModel):
-    """Метаданные текущего токена (сам JWT показывается один раз при выпуске)."""
+class IntegrationCITokenInfo(BaseModel):
+    """Метаданные одного токена (полный JWT и sha256 не отдаются)."""
 
-    issued: bool
+    jti: str
     label: str | None = None
     created_at: datetime | None = None
+    expires_at: datetime | None = None
     ttl_days: int | None = None
+    scopes: list[str] = Field(default_factory=list)
+    fields: list[str] = Field(default_factory=list)
+    last_used_at: datetime | None = None
+    sha_prefix: str | None = None
+    grace_until: datetime | None = None
 
 
-class IntegrationCITokenIssued(IntegrationCITokenOut):
+class IntegrationCITokenList(BaseModel):
+    """Активные сервисные токены (для панели «Настройки»)."""
+
+    issued: bool
+    max_tokens: int
+    items: list[IntegrationCITokenInfo]
+
+
+class IntegrationCITokenIssued(IntegrationCITokenInfo):
     """Ответ на выпуск: полный JWT — единожды и только в этом ответе."""
 
     model_config = ConfigDict(from_attributes=True)

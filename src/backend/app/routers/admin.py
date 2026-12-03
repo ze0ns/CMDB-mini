@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from app.audit import log_action
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app import cartlifecycle
+from app import integration_tokens
 from app import inventory
 from app import lifecycle
 from app import qr as qr_sync
@@ -33,7 +34,12 @@ from app.models import (
     User,
     ZabbixAssetMapping,
 )
-from app.schemas import Page
+from app.schemas import (
+    IntegrationCITokenCreate,
+    IntegrationCITokenIssued,
+    IntegrationCITokenList,
+    Page,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/admin", tags=["admin-integrations"])
@@ -911,6 +917,116 @@ def generate_cart_inventory(
     return CartInventoryGenerateOut(
         assigned=assigned, last_seq=seq, dry_run=payload.dry_run
     )
+
+
+# ---------------------------------------------------------------------------
+# Интеграции: сервисные токены «список КЕ по ответственному» (`ci_list`)
+# ---------------------------------------------------------------------------
+# Полный JWT отдаётся ТОЛЬКО в ответе на выпуск/ротацию; в БД и аудите —
+# лишь метаданные (jti/label/exp) и sha256-префикс. Отзыв удаляет запись —
+# следующий запрос с токеном получает 401.
+@router.get(
+    "/integration-token",
+    response_model=IntegrationCITokenList,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Активные сервисные токены интеграции (без самих токенов)",
+)
+def get_integration_tokens(db: DbSession):
+    return integration_tokens.list_payload(db)
+
+
+@router.post(
+    "/integration-token",
+    response_model=IntegrationCITokenIssued,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Выпустить сервисный токен (полный JWT — единожды в ответе)",
+)
+def create_integration_token(
+    payload: IntegrationCITokenCreate, db: DbSession, user: CurrentUser
+):
+    try:
+        token, entry = integration_tokens.issue(
+            db,
+            label=payload.label,
+            ttl_days=payload.ttl_days,
+            scopes=payload.scopes,
+            fields=payload.fields,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except integration_tokens.TokenLimitError as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
+    log_action(
+        db,
+        action=AuditAction.CREATE,
+        entity_type="integration_token",
+        username=user.username,
+        field_name="issue",
+        new_value={
+            "jti": entry["jti"],
+            "label": entry["label"],
+            "exp": entry["exp"],
+            "scopes": entry["scopes"],
+            "fields": entry["fields"],
+        },
+    )
+    db.commit()
+    return {**integration_tokens.public_entry(entry), "token": token}
+
+
+@router.delete(
+    "/integration-token/{jti}",
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Отозвать сервисный токен (следующий запрос → 401)",
+)
+def revoke_integration_token(jti: str, db: DbSession, user: CurrentUser):
+    if not integration_tokens.revoke(db, jti):
+        raise HTTPException(404, "Токен не найден")
+    log_action(
+        db,
+        action=AuditAction.DELETE,
+        entity_type="integration_token",
+        username=user.username,
+        field_name="revoke",
+        old_value={"jti": jti},
+    )
+    db.commit()
+    return {"revoked": jti}
+
+
+@router.post(
+    "/integration-token/{jti}/rotate",
+    response_model=IntegrationCITokenIssued,
+    status_code=201,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Ротировать токен: новый JWT, старый — grace до своего exp",
+)
+def rotate_integration_token(
+    jti: str,
+    db: DbSession,
+    user: CurrentUser,
+    ttl_days: int | None = Query(default=None, ge=1, le=365),
+):
+    try:
+        result = integration_tokens.rotate(db, jti, ttl_days=ttl_days)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if result is None:
+        raise HTTPException(404, "Токен не найден или уже истёк")
+    token, entry = result
+    log_action(
+        db,
+        action=AuditAction.UPDATE,
+        entity_type="integration_token",
+        username=user.username,
+        field_name="rotate",
+        old_value={"jti": jti},
+        new_value={"jti": entry["jti"], "exp": entry["exp"]},
+    )
+    db.commit()
+    return {**integration_tokens.public_entry(entry), "token": token}
 
 
 # ---------------------------------------------------------------------------

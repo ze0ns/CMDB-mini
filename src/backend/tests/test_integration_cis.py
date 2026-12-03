@@ -200,3 +200,158 @@ def test_integration_secret_isolated_when_configured(
         headers={"Authorization": f"Bearer {token}"},
     )
     assert r.status_code == 200, r.text
+
+
+# ---------------------------------------------------------------------------
+# Admin API выпуска/списка/отзыва/ротации (шаг 3)
+# ---------------------------------------------------------------------------
+ADMIN_TOKENS = "/api/admin/integration-token"
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_admin_issue_and_list(client, auth, db):
+    """Выпуск: полный JWT один раз; в БД — только sha; GET без секретов."""
+    from app.models import IntegrationSetting
+    from app.security import token_sha256
+
+    h = auth("admin")
+    r = client.post(
+        ADMIN_TOKENS,
+        json={"label": "Скрипт инвентаризации", "ttl_days": 7, "fields": ["id", "name", "ip"]},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["token"] and body["jti"] and body["label"] == "Скрипт инвентаризации"
+    assert body["scopes"] == ["ci:read"]
+    assert body["fields"] == ["id", "name", "ip"]
+    assert body["sha_prefix"] and len(body["sha_prefix"]) == 8
+
+    stored = db.get(IntegrationSetting, TOKEN_KEY).value
+    assert isinstance(stored["tokens"], list) and len(stored["tokens"]) == 1
+    entry = stored["tokens"][0]
+    assert entry["jti"] == body["jti"]
+    assert entry["sha"] == token_sha256(body["token"])
+    assert body["token"] not in str(stored)  # полного JWT в БД нет
+
+    lst = client.get(ADMIN_TOKENS, headers=h).json()
+    assert lst["issued"] is True and lst["max_tokens"] == 5
+    item = lst["items"][0]
+    assert item["jti"] == body["jti"]
+    assert "token" not in item  # GET не отдаёт полный токен
+    assert item["sha_prefix"] == body["sha_prefix"]
+
+    # выпущенный токен работает
+    r = client.get(
+        INTEGRATION_CIS, params={"managed_by": "Иванов"}, headers=_bearer(body["token"])
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_admin_revoke(client, auth):
+    """Отзыв: удаление записи → следующий запрос 401, повторный отзыв 404."""
+    h = auth("admin")
+    issued = client.post(ADMIN_TOKENS, json={"label": "на отзыв"}, headers=h).json()
+    assert client.get(
+        INTEGRATION_CIS, params={"managed_by": "Иванов"}, headers=_bearer(issued["token"])
+    ).status_code == 200
+
+    r = client.delete(f"{ADMIN_TOKENS}/{issued['jti']}", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["revoked"] == issued["jti"]
+
+    r = client.get(
+        INTEGRATION_CIS, params={"managed_by": "Иванов"}, headers=_bearer(issued["token"])
+    )
+    assert r.status_code == 401, r.text
+    assert "отозван" in r.json()["detail"].lower()
+
+    assert client.get(ADMIN_TOKENS, headers=h).json()["items"] == []
+    assert client.delete(f"{ADMIN_TOKENS}/{issued['jti']}", headers=h).status_code == 404
+
+
+def test_admin_rotate_grace(client, auth, db):
+    """Ротация: новый токен работает, старый живёт в grace до своего exp."""
+    from app.models import IntegrationSetting
+
+    h = auth("admin")
+    old = client.post(
+        ADMIN_TOKENS,
+        json={"label": "ротация", "ttl_days": 10, "fields": ["id", "name"]},
+        headers=h,
+    ).json()
+
+    r = client.post(f"{ADMIN_TOKENS}/{old['jti']}/rotate", headers=h)
+    assert r.status_code == 201, r.text
+    new = r.json()
+    assert new["jti"] != old["jti"]
+    assert new["label"] == "ротация" and new["ttl_days"] == 10
+    assert new["fields"] == ["id", "name"]  # поля унаследованы
+
+    # оба токена валидны: старый в grace, новый — основной
+    for token in (old["token"], new["token"]):
+        assert client.get(
+            INTEGRATION_CIS, params={"managed_by": "Иванов"}, headers=_bearer(token)
+        ).status_code == 200
+
+    stored = db.get(IntegrationSetting, TOKEN_KEY).value
+    old_entry = next(e for e in stored["tokens"] if e["jti"] == old["jti"])
+
+    def _dt(value: str):
+        from datetime import datetime
+
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    assert _dt(old_entry["grace_until"]) == _dt(old["expires_at"])
+    assert old_entry["rotated_to"] == new["jti"]
+
+    jtis = {i["jti"] for i in client.get(ADMIN_TOKENS, headers=h).json()["items"]}
+    assert jtis == {old["jti"], new["jti"]}
+
+
+def test_admin_token_limit(client, auth):
+    """До 5 активных токенов; 6-й → 409; после отзыва место освобождается."""
+    h = auth("admin")
+    issued = []
+    for i in range(5):
+        r = client.post(ADMIN_TOKENS, json={"label": f"токен-{i}"}, headers=h)
+        assert r.status_code == 201, r.text
+        issued.append(r.json())
+
+    r = client.post(ADMIN_TOKENS, json={"label": "шестой"}, headers=h)
+    assert r.status_code == 409, r.text
+
+    # отзыв одного освобождает слот
+    assert client.delete(f"{ADMIN_TOKENS}/{issued[0]['jti']}", headers=h).status_code == 200
+    assert client.post(ADMIN_TOKENS, json={"label": "шестой"}, headers=h).status_code == 201
+
+
+def test_admin_token_requires_admin(client, auth):
+    """Выпуск/список/отзыв — только администратор (engineer/viewer → 403)."""
+    for role in ("engineer", "viewer"):
+        assert client.get(ADMIN_TOKENS, headers=auth(role)).status_code == 403
+        assert (
+            client.post(ADMIN_TOKENS, json={"label": "нельзя"}, headers=auth(role)).status_code
+            == 403
+        )
+
+
+def test_admin_token_validation(client, auth, db):
+    """Неизвестные scope/поле и лишние ключи → 422, без записи в БД."""
+    from app.models import IntegrationSetting
+
+    h = auth("admin")
+    assert (
+        client.post(ADMIN_TOKENS, json={"scopes": ["admin:all"]}, headers=h).status_code
+        == 422
+    )
+    assert (
+        client.post(ADMIN_TOKENS, json={"fields": ["password_hash"]}, headers=h).status_code
+        == 422
+    )
+    assert client.post(ADMIN_TOKENS, json={"unknown": 1}, headers=h).status_code == 422
+    db.expire_all()
+    assert db.get(IntegrationSetting, TOKEN_KEY) is None
