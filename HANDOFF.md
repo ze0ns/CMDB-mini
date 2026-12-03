@@ -11,6 +11,33 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 7 из 7 — ВЫПОЛНЕНО (`6ed7e6f`)
+
+UI smoke-шаг 27 в scripts/ui_smoke.mjs (внутри if (!VIEWER)): открывает
+«Настройки → Интеграции», выпускает токен через модалку (label
+smoke-token-<ts>), ждёт модалку «Токен выпущен» (Alert «Скопируйте токен
+сейчас» + полный JWT регуляркой eyJ…), закрывает «Готово», проверяет
+строку в DataTable с ci:read, делает реальный GET
+/api/integration/v1/responsibles (200), отзывает через Popconfirm
+(строка исчезает), повторный GET → 401 и cache-control содержит
+no-store. finally: удаление своих токенов по префиксу label через admin
+API; тот же cleanup перед стартом (устойчивость после падений).
+ГАТЧ: duplicate Cache-Control от nginx даёт header «no-store, no-store»
+→ проверять .includes('no-store'), не строгим равенством.
+
+docs/guide_integration.md: выпуск (роли, label/ttl/scopes/fields, ip=ПДн,
+лимит 5, срок 1..365), curl, контракты /v1/cis (managed_by, employee_id,
+match=exact|contains, status CSV, updated_since, page/page_size≤200,
+AND), нормализация ФИО, /v1/responsibles (page_size≤500), ответы,
+ротация в grace до exp и отзыв (мгновенный 401), коды 401/403/422/429,
+rate-limit 60/мин на jti, no-store, эксплуатация и FAQ.
+
+ФИЧА ЗАВЕРШЕНА (шаги 1–7). Коммиты: dc95557+f16f8e3 (1), 0b72a62+
+1377987 (2), 086358c+41419ad (3), f6b4de2+0d74b5d (4), fe538b6+813e289
+(5), d715914+5571c98 (6), 6ed7e6f (7). Гейты финала: pytest 325, eslint 0,
+vitest 28, vite build ✓, admin+viewer smoke ALL PASSED, миграция
+d8f3a1c62b47 накатана. Пуш — по слову «push» (сейчас ahead=37).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 6 из 7 — ВЫПОЛНЕНО (`d715914`)
 
 UI карточки «Токены доступа к списку КЕ» в Settings.jsx, вкладка
