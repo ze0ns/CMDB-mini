@@ -11,6 +11,46 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 2 из 7 — ВЫПОЛНЕНО (`0b72a62`)
+
+Модель доверия: сервисные токены подписываются ОТДЕЛЬНЫМ ключом
+INTEGRATION_JWT_SECRET (env, >=32 байта). Нет ключа → fallback на
+AUTH_SECRET + log.warning при импорте (dev/CI; в проде задать).
+security.get_integration_secret(); decode_integration_token() отдельно от
+decode_token(). Issue_integration_token(name, ttl_seconds, scopes=None):
+payload += typ='integration', scopes (default ['ci:read']), подпись
+интеграционным ключом; возврат по-прежнему 4 значения.
+
+deps.get_current_user: после decode, если payload['typ']=='integration' →
+401 «Пользовательский вход не принимает сервисные токены интеграции»
+(важно для fallback: общий секрет → подпись валидна, отсекает claim).
+integration_token: decode_integration_token + требуются typ==sub=='integration'
++ sha из настройки. Новая require_scope(scope) → 403 «Недостаточно прав
+токена: требуется scope 'X'»; список КЕ зависит от require_scope('ci:read').
+
+ГАТЧИ: (1) fallback-режим (тесты: INTEGRATION_JWT_SECRET не задан) —
+единственный способ проверить typ-отказ на пользовательском API; при
+заданном отдельном ключе decode_token вернёт None раньше (generic 401).
+(2) monkeypatch app.security._integration_secret работает: функции читают
+модульный global при вызове. (3) 403 (scope) отличим от 401 (тип/отзыв).
+
+Тесты +4 (tests/test_integration_cis.py, всего 7): claims; сервисный
+токен → 401 на /api/auth/me, /api/ci, /api/employees; пустые scopes →
+403; изоляция ключей (сервисный не декодируется основным, пользовательский
+— интеграционным; эндпоинт работает своим). pytest 310. admin+viewer
+smoke ALL PASSED. Живой стенд: user JWT на /api/integration/cis → 401
+«Требуется сервисный токен интеграции»; /api/auth/me → 200.
+
+ОСТАЛОСЬ (шаги 3–7): (3) ХРАНИЛИЩЕ {'tokens':[{'jti','label','sha',
+'created_at','exp','scopes','fields','last_used_at'}]} + admin
+GET/POST/DELETE/rotate (admin.py, якорь '# QR-коды: какие поля КЕ
+кодируются'; IntegrationCIToken* в schemas готовы; /tmp/opencode/
+patch_token_admin.py НЕ выполнять); (4) v1 + match/employee_id/status/
+updated_since + /responsibles + ip по fields токена; (5) rate-limit по
+jti + no-store + метрика + опц. индекс lower(managed_by); (6) карточка
+«Токены доступа» в Settings.jsx (чужой WIP → hash-object); (7) тесты,
+smoke, docs/guide_integration.md.
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 1 из 7 — ВЫПОЛНЕНО (`dc95557`)
 
 Починено в заготовке: integration.py не импортировал func/select
