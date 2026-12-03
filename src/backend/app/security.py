@@ -295,6 +295,37 @@ def issue_token(user: User) -> str:
     return jwt.encode(payload, _secret, algorithm="HS256")
 
 
+def issue_integration_token(name: str, ttl_seconds: int) -> tuple[str, str, int, int]:
+    """JWT интеграции (сервисный токен, выдаётся админом в настройках).
+
+    От пользовательского токена отличает sub='integration' и jti.
+    Полный токен никуда не сохраняется: в integration_setting хранится
+    только sha256(token) — по нему эндпоинт проверяет, что токен не
+    отозван (ревокация = удаление записи).
+
+    Возвращает (token, token_sha256, iat, exp) — 4 значения.
+    """
+    import uuid
+    import jwt
+
+    now = int(time.time())
+    jti = uuid.uuid4().hex
+    payload = {
+        "sub": "integration",
+        "name": name,
+        "jti": jti,
+        "iat": now,
+        "exp": now + int(ttl_seconds),
+    }
+    token = jwt.encode(payload, _secret, algorithm="HS256")
+    return token, hashlib.sha256(token.encode("utf-8")).hexdigest(), now, now + int(ttl_seconds)
+
+
+def token_sha256(token: str) -> str:
+    """sha256 полного токена — то, что хранится в настройке (сам токен — нет)."""
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
+
+
 def decode_token(token: str) -> dict[str, Any] | None:
     """Возвращает payload или None при любой ошибке (просрочка, подпись...)."""
     import jwt

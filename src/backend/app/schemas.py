@@ -341,6 +341,45 @@ class CIUpdate(BaseModel):
     managed_by: str | None = None
 
 
+class IntegrationCITokenCreate(BaseModel):
+    """Выпуск сервисного JWT интеграции (список КЕ по ответственному)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="Интеграция: список КЕ", max_length=128)
+    ttl_days: int = Field(default=30, ge=1, le=365, description="Срок жизни токена, дней")
+
+
+class IntegrationCITokenOut(BaseModel):
+    """Метаданные текущего токена (сам JWT показывается один раз при выпуске)."""
+
+    issued: bool
+    label: str | None = None
+    created_at: datetime | None = None
+    ttl_days: int | None = None
+
+
+class IntegrationCITokenIssued(IntegrationCITokenOut):
+    """Ответ на выпуск: полный JWT — единожды и только в этом ответе."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    token: str
+
+
+class IntegrationCIOut(BaseModel):
+    """Строка списка КЕ для интеграций (минимально необходимый набор)."""
+
+    id: int
+    name: str
+    type: str
+    status: str
+    managed_by: str | None = None
+    inv: str | None = None
+    location: str | None = None
+    ip: str | None = None
+
+
 class RepairReportRow(BaseModel):
     """Отчёт «Техника в ремонте»: строка на КЕ со статусом repair.
 

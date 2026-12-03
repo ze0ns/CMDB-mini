@@ -23,6 +23,7 @@ from app.routers import (
     ci,
     dashboard,
     employees,
+    integration,
     it_assets,
     movements,
 )
@@ -93,6 +94,11 @@ app.include_router(movements.router, dependencies=[Depends(require_auth)])
 app.include_router(audit.router, dependencies=[Depends(require_auth)])
 app.include_router(admin.router, dependencies=[Depends(require_auth)])
 app.include_router(dashboard.router, dependencies=[Depends(require_auth)])
+# Интеграции (внешние системы): СВОЯ схема аутентификации — сервисный JWT
+# (см. app/routers/integration.py), поэтому БЕЗ require_auth; каждый
+# эндпоинт защищён зависимостью integration_token. Пользовательский вход
+# сюда не принимается (sub=='integration' + sha256 из настройки).
+app.include_router(integration.router)
 app.include_router(auth.router)  # login открыт; me/change-password сами требуют вход
 
 
