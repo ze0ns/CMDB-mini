@@ -11,6 +11,49 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 4 из 7 — ВЫПОЛНЕНО (`f6b4de2`)
+
+ПУТЬ: /api/integration/v1/{cis,responsibles}. Неверсионированный
+/api/integration/cis УДАЛЁН (404) — потребителей не было, версия в URL
+сейчас бесплатна. Роутер prefix=/api/integration/v1.
+
+Нормализация ФИО: _norm_expr = lower(btrim(regexp_replace(col, r'\s+',
+' ', 'g'))) — и для CI.managed_by, и для значения параметра
+(_norm_value = ' '.join(split()).lower()). Т.о. «  петров   П. » ==
+«Петров П.». match=Literal['exact','contains'] (default exact; прочее →
+422). contains → norm.contains(value) (LIKE с экранированием).
+
+GET /v1/cis: managed_by и/или employee_id (хотя бы один → иначе 422
+«Укажите ответственного»); status=CSV ключей CIStatus (CIStatus(key),
+неизвестный → 422); updated_since=datetime (naive → UTC, CI.updated_at
+>=); page/page_size ≤200; ip ТОЛЬКО если 'ip' in token_payload['fields']
+(иначе None). Отдельная авторизация прежняя (require_scope('ci:read')).
+
+GET /v1/responsibles: grouped subquery (normalized, min(managed_by),
+count(CI.id)) WHERE managed_by not null и btrim<>'' GROUP BY normalized;
+q → HAVING norm.contains; employee_id = коррелированный scalar subquery
+min(Employee.id) WHERE _norm_expr(Employee.full_name)==normalized (НЕ
+JOIN — дубли ФИО не размножают строки); total = count групп; page_size
+≤500. Схема IntegrationResponsibleOut (managed_by, normalized, count,
+employee_id).
+
+Тесты 18 в tests/test_integration_cis.py (+5): match exact/contains/422;
+status CSV/bogus 422/updated_since; employee_id + обязательность; ip-
+гейтинг (null без поля, значение при fields=['ip']); responsibles
+(нормализация двух написаний в 1 строку count=2, employee_id, q,
+пагинация, page_size 501→422). pytest 321. admin+viewer smoke ALL PASSED.
+Живой стенд: OpenAPI только /v1; старый путь 404; v1 без токена 401,
+пользовательский JWT → 401.
+
+ОСТАЛОСЬ (5–7): (5) rate-limit по jti (app/ratelimit.py
+SlidingWindowLimiter ~60/мин, 429+Retry-After) + Cache-Control: no-store
+на /api/integration/* + метрика cmdb_integration_requests_total{jti} +
+last_used_at (обновлять не чаще раза/мин) + опц. индекс
+lower(managed_by) (down_revision=b7e2f4a91c35); (6) карточка «Токены
+доступа» в Settings.jsx (чужой WIP → hash-object; DataTable); (7)
+расширить тесты, smoke-шаг, docs/guide_integration.md. Пуш — по слову
+«push» (сейчас ahead=31).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 3 из 7 — ВЫПОЛНЕНО (`086358c`)
 
 Хранилище: app/integration_tokens.py, ключ integration_setting['ci_list'],
