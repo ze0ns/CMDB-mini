@@ -195,6 +195,13 @@ class CI(Base):
             ),
             unique=True,
         ),
+        # Интеграции (шаг 5): поиск ответственного по нормализованному ФИО
+        # (lower + схлопнутые пробелы). Паритет с alembic d8f3a1c62b47.
+        Index(
+            "ix_ci_managed_by_lower",
+            text("lower(btrim(regexp_replace(managed_by, '\\s+', ' ', 'g')))"),
+            postgresql_where=text("managed_by IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

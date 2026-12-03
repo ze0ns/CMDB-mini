@@ -19,7 +19,9 @@ from sqlalchemy import and_, func, select
 
 from app import integration_tokens
 from app.deps import DbSession
+from app.metrics import INTEGRATION_REQUESTS
 from app.models import CI, CIType, CIStatus, Employee
+from app.ratelimit import integration_limiter
 from app.schemas import IntegrationCIOut, IntegrationResponsibleOut, Page
 from app.security import decode_integration_token
 
@@ -78,6 +80,22 @@ def integration_token(
     scopes = entry.get("scopes")
     if scopes is None:
         scopes = payload.get("scopes") or []
+
+    # Rate limit по jti: утечка токена не превращается в бесконтрольную
+    # выгрузку всей базы (60 req/мин по умолчанию; 429 + Retry-After).
+    jti = str(payload.get("jti") or "unknown")
+    INTEGRATION_REQUESTS.labels(jti).inc()
+    retry_after = integration_limiter.check(jti)
+    if retry_after > 0:
+        raise HTTPException(
+            429,
+            "Превышен лимит запросов к API интеграций. Повторите позже.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    # Отметка использования — не чаще раза в минуту (иначе WAL на каждый GET).
+    integration_tokens.touch_last_used(db, entry)
+
     return {
         **payload,
         "scopes": list(scopes),

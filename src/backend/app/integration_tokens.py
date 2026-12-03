@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import hmac
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -43,6 +44,8 @@ DEFAULT_FIELDS = ("id", "name", "type", "status", "managed_by", "inv", "location
 ALLOWED_FIELDS = frozenset(DEFAULT_FIELDS) | {"ip"}
 
 _LEGACY_JTI = "legacy"
+
+log = logging.getLogger(__name__)
 
 
 class TokenLimitError(Exception):
@@ -260,6 +263,52 @@ def verify(db, token: str, payload: dict) -> dict | None:
     if legacy and hmac.compare_digest(str(legacy["sha"]), sha):
         return legacy
     return None
+
+
+def touch_last_used(
+    db,
+    entry: dict,
+    *,
+    now: datetime | None = None,
+    min_interval_seconds: int = 60,
+) -> bool:
+    """Отметить использование токена (last_used_at), не чаще раза в минуту.
+
+    Запись в JSONB на каждый запрос раздувала бы WAL; поэтому обновляем
+    только если прошло ``min_interval_seconds``. Коммитит сам (GET-эндпоинт
+    не открывает транзакцию); ошибка записи не должна ломать выдачу данных.
+    Легаси-записи (без tokens[]) не трогаем.
+    """
+    if entry.get("legacy"):
+        return False
+    stamp_now = now or _now()
+    previous = _parse(entry.get("last_used_at"))
+    if previous is not None and (stamp_now - previous).total_seconds() < min_interval_seconds:
+        return False
+
+    jti = entry.get("jti")
+    value = _value(db)
+    tokens = value.get("tokens")
+    if not isinstance(tokens, list):
+        return False
+    stamp = _iso(stamp_now)
+    matched = False
+    for item in tokens:
+        if isinstance(item, dict) and item.get("jti") == jti:
+            item["last_used_at"] = stamp
+            matched = True
+            break
+    if not matched:
+        return False
+
+    _write(db, {"tokens": tokens})
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 — отметка использования не критична
+        db.rollback()
+        log.warning("integration token: не удалось записать last_used_at", exc_info=True)
+        return False
+    return True
 
 
 def revoke(db, jti: str) -> bool:

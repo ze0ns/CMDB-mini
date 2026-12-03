@@ -2,7 +2,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -64,6 +64,16 @@ app.add_middleware(
 
 # Этап 8: метрики Prometheus (счётчики/гистограммы HTTP + доменные показатели)
 app.middleware("http")(metrics_middleware)
+
+
+# Интеграции отдают ПДн (ФИО, инв. номера): запрещаем кеширование ответов
+# любыми прокси/клиентами — и успешных, и ошибочных (401/403/429).
+@app.middleware("http")
+async def integration_no_store(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/integration/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # Блок 3 аудита: не валим 500 на ошибках целостности/типов, а отдаём 409/422
 @app.exception_handler(IntegrityError)

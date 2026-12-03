@@ -93,6 +93,11 @@ LOGIN_LIMITER_KEYS = Gauge(
     "Ключей в in-process лимитере входа (контроль роста состояния, находка C-2)",
     ["kind"],
 )
+INTEGRATION_REQUESTS = Counter(
+    "cmdb_integration_requests_total",
+    "Запросы к API интеграций по jti сервисного токена",
+    ["jti"],
+)
 
 
 async def metrics_middleware(request: Request, call_next):

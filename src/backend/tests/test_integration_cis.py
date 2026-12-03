@@ -534,3 +534,85 @@ def test_v1_responsibles(client, auth, db, create_ci):
     assert client.get(
         INTEGRATION_RESPONSIBLES, params={"page_size": 501}, headers=h
     ).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Hardening: no-store, rate-limit по jti, метрика, last_used_at, индекс
+# ---------------------------------------------------------------------------
+def test_cache_control_no_store(client, auth, db):
+    """Ответы /api/integration/* не кешируются — и успешные, и ошибочные."""
+    r = client.get(INTEGRATION_CIS)
+    assert r.status_code == 401
+    assert r.headers["cache-control"] == "no-store"
+
+    token = _issue(db)
+    r = client.get(
+        INTEGRATION_CIS, params={"managed_by": "X"}, headers=_bearer(token)
+    )
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_rate_limit_per_jti(client, auth, monkeypatch):
+    """Лимит на jti: 3 разрешено → 4-й 429 + Retry-After; чужой jti не задет."""
+    from app.metrics import INTEGRATION_REQUESTS
+    from app.ratelimit import integration_limiter
+
+    integration_limiter.clear()
+    monkeypatch.setattr(integration_limiter, "limit", 3)
+    monkeypatch.setattr(integration_limiter, "window_seconds", 60)
+    try:
+        issued = client.post(
+            ADMIN_TOKENS, json={"label": "rate"}, headers=auth("admin")
+        ).json()
+        h = _bearer(issued["token"])
+        for _ in range(3):
+            r = client.get(INTEGRATION_CIS, params={"managed_by": "X"}, headers=h)
+            assert r.status_code == 200, r.text
+
+        r = client.get(INTEGRATION_CIS, params={"managed_by": "X"}, headers=h)
+        assert r.status_code == 429, r.text
+        assert int(r.headers["retry-after"]) >= 1
+        assert r.headers["cache-control"] == "no-store"
+
+        # метрика по jti: 4 обращения (3 успешных + 1 отклонённое)
+        assert INTEGRATION_REQUESTS.labels(issued["jti"])._value.get() >= 4
+
+        # у другого токена свой bucket — он не заблокирован
+        other = client.post(
+            ADMIN_TOKENS, json={"label": "rate-2"}, headers=auth("admin")
+        ).json()
+        assert client.get(
+            INTEGRATION_CIS, params={"managed_by": "X"}, headers=_bearer(other["token"])
+        ).status_code == 200
+    finally:
+        integration_limiter.clear()
+
+
+def test_last_used_at_throttled(client, auth):
+    """last_used_at пишется при первом запросе и не меняется в пределах минуты."""
+    issued = client.post(
+        ADMIN_TOKENS, json={"label": "used"}, headers=auth("admin")
+    ).json()
+    h = _bearer(issued["token"])
+
+    assert client.get(INTEGRATION_CIS, params={"managed_by": "X"}, headers=h).status_code == 200
+    first = client.get(ADMIN_TOKENS, headers=auth("admin")).json()["items"][0]["last_used_at"]
+    assert first is not None
+
+    assert client.get(INTEGRATION_CIS, params={"managed_by": "X"}, headers=h).status_code == 200
+    second = client.get(ADMIN_TOKENS, headers=auth("admin")).json()["items"][0]["last_used_at"]
+    assert second == first  # троттлинг: не чаще раза в минуту
+
+
+def test_managed_by_lower_index_exists(db):
+    """Миграция d8f3a1c62b47 создала индекс по нормализованному managed_by."""
+    from sqlalchemy import text
+
+    rows = db.execute(
+        text(
+            "SELECT indexname FROM pg_indexes "
+            "WHERE tablename = 'ci' AND indexname = 'ix_ci_managed_by_lower'"
+        )
+    ).all()
+    assert rows

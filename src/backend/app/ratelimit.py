@@ -152,3 +152,87 @@ login_limiter = SlidingWindowLimiter(
     lockout_seconds=_int_env("LOGIN_LOCKOUT_SECONDS", 300),
     max_keys=_int_env("LOGIN_LIMITER_MAX_KEYS", 10000),
 )
+
+
+class RequestRateLimiter:
+    """Скользящее окно запросов: до ``limit`` за ``window_seconds`` на ключ.
+
+    В отличие от ``SlidingWindowLimiter`` (попытки входа + блокировка),
+    считает обычные запросы и не блокирует ключ целиком: как только в окне
+    набралось ``limit`` попаданий, следующий запрос получает Retry-After =
+    время до выхода самого старого попадания из окна. Состояние в памяти
+    процесса, число ключей ограничено ``max_keys``.
+    """
+
+    def __init__(
+        self,
+        limit: int = 60,
+        window_seconds: int = 60,
+        max_keys: int = 10000,
+        sweep_every: int = 256,
+    ) -> None:
+        self.limit = max(1, limit)
+        self.window_seconds = max(1, window_seconds)
+        self.max_keys = max(1, max_keys)
+        self.sweep_every = max(1, sweep_every)
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+        self._ops = 0
+
+    def check(self, key: str) -> int:
+        """Учесть запрос. 0 — разрешено; иначе Retry-After в секундах."""
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            self._tick(now)
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] < cutoff:
+                hits.popleft()
+            if len(hits) >= self.limit:
+                # Слот освободится, когда самое старое попадание выйдет из окна.
+                return max(1, int(hits[0] + self.window_seconds - now) + 1)
+            hits.append(now)
+            self._enforce_capacity()
+            return 0
+
+    def clear(self) -> None:
+        """Полный сброс состояния (используется в тестах)."""
+        with self._lock:
+            self._hits.clear()
+            self._ops = 0
+
+    def sizes(self) -> int:
+        """Число ключей с попаданиями — для метрик/диагностики."""
+        with self._lock:
+            return len(self._hits)
+
+    # --- внутреннее --------------------------------------------------------
+    def _tick(self, now: float) -> None:
+        self._ops += 1
+        if self._ops % self.sweep_every == 0:
+            cutoff = now - self.window_seconds
+            for key in list(self._hits):
+                hits = self._hits[key]
+                while hits and hits[0] < cutoff:
+                    hits.popleft()
+                if not hits:
+                    del self._hits[key]
+            self._enforce_capacity()
+
+    def _enforce_capacity(self) -> None:
+        over = len(self._hits) - self.max_keys
+        if over > 0:
+            oldest = sorted(
+                (k for k, hits in self._hits.items() if hits),
+                key=lambda k: self._hits[k][-1],
+            )
+            for key in oldest[:over]:
+                del self._hits[key]
+
+
+# Глобальный лимитер запросов к API интеграций (на jti токена)
+integration_limiter = RequestRateLimiter(
+    limit=_int_env("INTEGRATION_RATE_LIMIT", 60),
+    window_seconds=_int_env("INTEGRATION_RATE_WINDOW_SECONDS", 60),
+    max_keys=_int_env("INTEGRATION_LIMITER_MAX_KEYS", 10000),
+)
