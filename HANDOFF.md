@@ -11,6 +11,35 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: Этикетки КЕ — статус в фильтре по полю — ВЫПОЛНЕНО (`c313a84`)
+
+Backend GET /api/ci: field=status — CIStatus по подстроке ключа
+(val.lower() in st.value.lower() → CI.status.in_(hits)); не ключ →
+false() (пусто, не 500). Импорт: from sqlalchemy import false.
+Остальные ветки field не менялись.
+
+Frontend Labels.jsx: fieldOptions += {value:'status', label:'Статус'}
+(после inv; seen-множество отсекает одноимённый атрибут из defsList);
+statusOptions = Object.entries(STATUS_META) (import из ../status —
+файл чужой WIP, импорт без правки); контрол значения условный:
+fieldKey==='status' ? Select(aria-label «Статус для этикеток», value
+fieldValue||undefined) : Input.Search; onChange поля СБРАСЫВАЕТ
+fieldValue (enum-ключ несовместим с произвольным текстом). Запрос —
+тот же field+value (дебаунс 300мс общий).
+
+pytest +1 test_list_field_filter_status — 303 passed. Smoke 23: после
+inv-фильтра переключение на «Статус» (ждём именно Select по aria-label
+— если бы остался текстовый инпут, шаг падает), «В ремонте» → КЕ: 0 и
+карточки нет, «В эксплуатации» → tmp-КЕ вернулась.
+
+Гейты: pytest 303, vitest 28, eslint 0, build; admin+viewer smoke ALL
+PASSED; backend restart + frontend build+recreate. Docs: гайд §6 п.1.
+
+ИНВ. НОМЕРА (2026-12-02): дубли разобраны, uq_ci_inventory_no накатан
+на dev (`9d4f70f`) — см. прошлую секцию. Остаётся только JWT-фича
+(38 строк schemas.py + security.py + routers/integration.py в working
+tree, не коммитить в чужие фичи).
+
 ## Session Handoff — 2026-12-02: Инв. номера — дубли сняты + DB unique-индекс — ВЫПОЛНЕНО (`9d4f70f`)
 
 1) ЖИВЫЕ ДУБЛИ РАЗОБРАНЫ (block снят):
