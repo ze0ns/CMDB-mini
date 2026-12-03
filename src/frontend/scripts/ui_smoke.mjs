@@ -3555,6 +3555,105 @@ await waitFor(() => doc.title.includes('Лицензии и ПО') && doc.title.
 console.log(`OK: R3-6 — заголовок вкладки: ${doc.title}`);
 }
 
+// 27. JWT интеграции: выпуск токена в «Настройках» -> JWT показан ОДИН раз
+// -> строка в списке -> рабочий запрос /api/integration/v1 -> отзыв -> 401.
+if (!VIEWER) {
+  const cleanup = async () => {
+    const tok = window.localStorage.getItem('cmdb_token');
+    const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+    try {
+      const list = await (await nodeFetch(BASE + '/api/admin/integration-token', { headers: H })).json();
+      for (const t of list.items || []) {
+        if (String(t.label || '').startsWith('smoke-token-'))
+          await nodeFetch(BASE + `/api/admin/integration-token/${t.jti}`, { method: 'DELETE', headers: H });
+      }
+    } catch (e) {
+      console.log('27 cleanup warning:', e.message);
+    }
+  };
+  await cleanup();
+  const label = `smoke-token-${String(Date.now()).slice(-7)}`;
+  let jwt = null;
+  try {
+    goto('/admin/settings');
+    await waitFor(() => doc.querySelector('.ant-tabs-tab'), '27: настройки не открылись');
+    await waitFor(
+      () => text().includes('Токены доступа к списку КЕ'),
+      '27: карточка токенов не отрисована',
+    );
+
+    const issueBtn = [...doc.querySelectorAll('button')].find(
+      (b) => b.textContent.trim() === 'Выпустить токен',
+    );
+    if (!issueBtn) throw new Error('27: кнопка «Выпустить токен» не найдена');
+    if (issueBtn.disabled) throw new Error('27: лимит токенов исчерпан (кнопка disabled)');
+    smokeReqs.length = 0;
+    issueBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    const modalWith = (title) =>
+      [...doc.querySelectorAll('.ant-modal')].find((m) => (m.textContent || '').includes(title));
+    await waitFor(() => modalWith('Выпуск сервисного токена'), '27: модалка выпуска не открылась');
+    setInput(modalWith('Выпуск сервисного токена').querySelector('#integration-token-label'), label);
+    [...modalWith('Выпуск сервисного токена').querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.trim() === 'Выпустить')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    await waitFor(() => modalWith('Токен выпущен'), '27: JWT не показан после выпуска');
+    if (!smokeReqs.some((r) => r.startsWith('/api/admin/integration-token')))
+      throw new Error('27: выпуск не обратился к admin API');
+    const issuedText = modalWith('Токен выпущен').textContent || '';
+    if (!issuedText.includes('Скопируйте токен сейчас'))
+      throw new Error('27: нет предупреждения «скопируйте токен сейчас»');
+    const m = issuedText.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+    if (!m) throw new Error('27: полный JWT не отрисован в модалке');
+    jwt = m[0];
+    [...modalWith('Токен выпущен').querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.trim() === 'Готово')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    // строка появилась в списке (label + права)
+    const row = () =>
+      [...doc.querySelectorAll('tr.ant-table-row')].find((tr) => tr.textContent.includes(label));
+    await waitFor(row, '27: выпущенный токен не появился в списке');
+    if (!row().textContent.includes('ci:read'))
+      throw new Error('27: в строке токена нет прав ci:read');
+
+    // токен реально работает (200)
+    const okRes = await nodeFetch(BASE + '/api/integration/v1/responsibles?page_size=1', {
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    if (okRes.status !== 200)
+      throw new Error(`26: /v1/responsibles с новым токеном вернул ${okRes.status}`);
+
+    // отзыв через UI -> следующий запрос 401
+    [...row().querySelectorAll('button')]
+      .find((b) => b.textContent.includes('Отозвать'))
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    const popOk = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-popconfirm')]
+          .filter((p) => (p.textContent || '').includes('Отозвать'))
+          .map((p) => [...p.querySelectorAll('button')].find((b) => b.className.includes('ant-btn-primary')))
+          .filter(Boolean)
+          .pop(),
+      '27: Popconfirm отзыва не открылся',
+    );
+    popOk.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => !row(), '27: отозванный токен остался в списке');
+
+    const denied = await nodeFetch(BASE + '/api/integration/v1/responsibles?page_size=1', {
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    if (denied.status !== 401)
+      throw new Error(`26: после отзыва ожидали 401, получили ${denied.status}`);
+    if (!(denied.headers.get('cache-control') || '').includes('no-store'))
+      throw new Error('27: ответ интеграции без cache-control: no-store');
+    console.log('OK: 27 — JWT интеграции: выпуск, показ один раз, список, работа 200, отзыв → 401');
+  } finally {
+    await cleanup();
+  }
+}
+
 // итог: ни одной ошибки рантайма (кроме шумного «not implemented» jsdom)
 const fatal = errors.filter(
   (e) => !e.includes('Not implemented') && !e.includes('Could not parse CSS'),
