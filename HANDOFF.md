@@ -11,6 +11,57 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 5 из 7 — ВЫПОЛНЕНО (`fe538b6`)
+
+Hardening. ratelimit.RequestRateLimiter (НОВЫЙ, рядом с
+SlidingWindowLimiter): скользящее окно попаданий, БЕЗ блокировки ключа
+целиком; check(key) -> 0 (учтено) или Retry-After = время до выхода
+самого старого попадания из окна; max_keys + амортизированная уборка
+(_tick/sweep_every). Глобальный integration_limiter:
+INTEGRATION_RATE_LIMIT=60, INTEGRATION_RATE_WINDOW_SECONDS=60,
+INTEGRATION_LIMITER_MAX_KEYS=10000 (env, .env.example).
+
+routers/integration.integration_token порядок: decode+typ/sub → verify
+(jti+sha) → INTEGRATION_REQUESTS.labels(jti).inc() (учитываются и
+отклонённые) → integration_limiter.check(jti) → 429 + Retry-After →
+touch_last_used → return payload со scopes/fields из записи.
+
+integration_tokens.touch_last_used(db, entry): пишет last_used_at не чаще
+раза в 60 с (prev из entry; иначе WAL на каждый GET), commit + rollback
+при ошибке (логируется, выдача не падает). Легаси (entry['legacy']) —
+no-op (нет tokens[]). В тесте last_used_at виден в GET admin-списка и не
+меняется при втором запросе подряд.
+
+main.py: @app.middleware('http') integration_no_store — для
+request.url.path.startswith('/api/integration/') ставит
+Cache-Control: no-store на ЛЮБОЙ ответ (200/401/403/429). Проверено
+живьём: 401 несёт cache-control: no-store.
+
+metrics.py: Counter cmdb_integration_requests_total{jti}. ГАТЧ: серия на
+jti живёт до перезапуска процесса (кардинальность ограничена числом
+выпущенных токенов за время жизни процесса; при необходимости перейти
+на sha_prefix). /metrics отдаёт HELP/TYPE.
+
+Миграция d8f3a1c62b47 (down_revision=b7e2f4a91c35): частичный индекс
+ix_ci_managed_by_lower по lower(btrim(regexp_replace(managed_by,
+'\s+',' ','g'))) WHERE managed_by IS NOT NULL — ускоряет match=exact
+(contains LIKE '%…%' им не пользуется, ожидаемо). Добавлен и в
+models.CI.__table_args__ (паритет). Накатана на dev (alembic upgrade
+head), проверено pg_indexes.
+
+Тесты 22 в tests/test_integration_cis.py (+4): no-store 401/200; лимит
+3→4-й 429+Retry-After+чужой jti не задет+метрика>=4; last_used_at +
+троттлинг; индекс существует. pytest 325. admin+viewer smoke ALL PASSED.
+
+ОСТАЛОСЬ (6–7): (6) карточка «Токены доступа» в Settings.jsx (вкладка
+«Интеграции»; ЧУЖОЙ WIP → git hash-object/update-index на свои строки;
+DataTable, не прямой antd Table) — список (label/создан/срок/last_used/
+sha_prefix/grace, бейдж «истекает через N дней»), выпуск (модалка:
+label, ttl_days, scopes, fields-чекбоксы), показ JWT единожды + curl,
+отзыв (Popconfirm), ротация; (7) расширить тесты/smoke-шаг,
+docs/guide_integration.md (выпуск, curl, параметры /v1, ревокация,
+лимиты), HANDOFF. Пуш — по слову «push» (сейчас ahead=33).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 4 из 7 — ВЫПОЛНЕНО (`f6b4de2`)
 
 ПУТЬ: /api/integration/v1/{cis,responsibles}. Неверсионированный
