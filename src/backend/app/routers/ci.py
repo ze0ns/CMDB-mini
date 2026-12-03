@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app import export as csvx
@@ -174,6 +174,13 @@ def _ci_conditions(
                         _ci_attr_like("inventory_no", val),
                     )
                 )
+            elif field == "status":
+                # Статус КЕ — enum: значение = ключ (in_service) или его
+                # подстрока (регистронезависимо). Русскую подпись страницы
+                # translating в ключ (см. STATUS_META на фронте). Несовпадение
+                # → пустая выборка (не 500).
+                hits = [st for st in CIStatus if val.lower() in st.value.lower()]
+                conditions.append(CI.status.in_(hits) if hits else false())
             else:
                 conditions.append(_ci_attr_like(field, val))
     return conditions
@@ -767,7 +774,8 @@ def list_cis(
         default=None,
         max_length=64,
         description="Фильтр по конкретному полю: name, description, managed_by, "
-        "inv (исторические ключи) или ключ атрибута типа КЕ",
+        "status (ключ enum или подстрока), inv (исторические ключи) "
+        "или ключ атрибута типа КЕ",
     ),
     value: str | None = Query(
         default=None, max_length=128, description="Значение поля (подстрока)"

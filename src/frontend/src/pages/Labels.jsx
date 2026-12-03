@@ -22,6 +22,7 @@ import ErrorState from '../components/ErrorState';
 import useAsyncList from '../hooks/useAsyncList';
 import useDebouncedValue from '../hooks/useDebouncedValue';
 import useDocumentTitle from '../hooks/useDocumentTitle';
+import { STATUS_META } from '../status';
 import { attrLabelItems, baseLabelItems, BASE_LABEL_FIELDS, buildQrPayload, hasValue, labelStamp } from '../lib/qrPayload';
 import {
   DEFAULT_FONT_SCALE,
@@ -244,13 +245,14 @@ export default function Labels() {
   const toggleBase = (key, checked) =>
     setBaseSelected((prev) => (checked ? [...prev, key] : prev.filter((k) => k !== key)));
 
-  // Поля фильтра: системные (ответственный/имя/номер) + атрибуты выбранного
-  // типа из конструктора (без дублей ключей).
+  // Поля фильтра: системные (ответственный/имя/номер/статус) + атрибуты
+  // выбранного типа из конструктора (без дублей ключей).
   const fieldOptions = useMemo(() => {
     const base = [
       { value: 'managed_by', label: 'Ответственный' },
       { value: 'name', label: 'Имя' },
       { value: 'inv', label: 'Инвентарный №' },
+      { value: 'status', label: 'Статус' },
     ];
     const seen = new Set(base.map((o) => o.value));
     const attrs = defsList
@@ -258,6 +260,13 @@ export default function Labels() {
       .map((d) => ({ value: d.key, label: d.label }));
     return [...base, ...attrs];
   }, [defsList]);
+
+  // Статус — enum: значение в фильтр уходит ключом (in_service), поэтому
+  // для него Select с русскими подписями вместо текстового поля.
+  const statusOptions = useMemo(
+    () => Object.entries(STATUS_META).map(([value, m]) => ({ value, label: m.label })),
+    [],
+  );
 
   const doPrint = () => {
     if (!rows.length) {
@@ -335,19 +344,35 @@ export default function Labels() {
               placeholder="Поле (все)"
               style={{ minWidth: 190 }}
               value={fieldKey}
-              onChange={setFieldKey}
+              onChange={(v) => {
+                // значение привязано к полю (enum-ключ vs произвольный текст)
+                setFieldKey(v);
+                setFieldValue('');
+              }}
               disabled={!typeCode}
               options={fieldOptions}
             />
-            <Input.Search
-              allowClear
-              aria-label="Значение поля для этикеток"
-              placeholder="Значение поля"
-              style={{ width: 210 }}
-              value={fieldValue}
-              onChange={(e) => setFieldValue(e.target.value)}
-              disabled={!fieldKey}
-            />
+            {fieldKey === 'status' ? (
+              <Select
+                allowClear
+                aria-label="Статус для этикеток"
+                placeholder="Статус"
+                style={{ width: 210 }}
+                value={fieldValue || undefined}
+                onChange={(v) => setFieldValue(v || '')}
+                options={statusOptions}
+              />
+            ) : (
+              <Input.Search
+                allowClear
+                aria-label="Значение поля для этикеток"
+                placeholder="Значение поля"
+                style={{ width: 210 }}
+                value={fieldValue}
+                onChange={(e) => setFieldValue(e.target.value)}
+                disabled={!fieldKey}
+              />
+            )}
           </Space>
 
           <Space wrap>

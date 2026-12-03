@@ -128,6 +128,30 @@ def test_list_field_filter(client, auth, create_ci):
     assert total(field="no_such_attr", value="x") == 0
 
 
+def test_list_field_filter_status(client, auth, create_ci):
+    """field=status: ключ enum, подстрока ключа, неизвестное значение → пусто."""
+    create_ci("st-live", "server", status="in_service")
+    create_ci("st-repair", "server", status="repair")
+    create_ci("st-arch", "server", status="archive")
+
+    def total(**params):
+        return client.get("/api/ci", params={"q": "st-", **params}, headers=auth())
+
+    r = total(field="status", value="in_service")
+    assert r.json()["total"] == 1
+    # подстрока ключа (регистронезависимо)
+    assert total(field="status", value="REPA").json()["total"] == 1
+    # не ключ статуса → пусто (не 500)
+    assert total(field="status", value="в ремонте").json()["total"] == 0
+    # вместе с остальными фильтрами
+    both = client.get(
+        "/api/ci",
+        params={"q": "st-", "type": "server", "field": "status", "value": "archive"},
+        headers=auth(),
+    ).json()
+    assert [i["name"] for i in both["items"]] == ["st-arch"]
+
+
 def test_list_sort(client, auth, create_ci):
     """Серверная сортировка (P1-4): sort/order, стабильный порядок, unknown — без 500."""
     create_ci("zzsort-b")

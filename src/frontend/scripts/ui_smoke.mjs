@@ -3075,6 +3075,62 @@ console.log('OK: R4-5 — статусы синхронизации подпис
       `23: фильтр по полю не сузил набор до 1 (КЕ ${countText()})`,
     );
 
+    // фильтр по СТАТУСУ: поле переключается → вместо текстового поля
+    // Select с русскими подписями; «В ремонте» → tmp-КЕ исчезает,
+    // «В эксплуатации» → возвращается
+    const fieldSel2 = doc
+      .querySelector('[aria-label="Поле фильтра для этикеток"]')
+      .closest('.ant-select');
+    fieldSel2.querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const stFieldOpt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.trim() === 'Статус' &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '23: поле «Статус» не появилось в опциях фильтра',
+    );
+    stFieldOpt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    const statusSel = await waitFor(
+      () => doc.querySelector('[aria-label="Статус для этикеток"]'),
+      '23: для поля «Статус» не отрисован Select (осталось текстовое поле)',
+    );
+    const pickStatus = async (label) => {
+      statusSel
+        .closest('.ant-select')
+        .querySelector('.ant-select-selector')
+        .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+      const opt = await waitFor(
+        () =>
+          [...doc.querySelectorAll('.ant-select-item-option')].find(
+            (o) =>
+              o.textContent.trim() === label &&
+              !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+          ),
+        `23: статус «${label}» не найден в опциях`,
+      );
+      opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    };
+    const cardHere = () =>
+      [...doc.querySelectorAll('.label-sheet .label-card')].some((c) =>
+        c.textContent.includes(name),
+      );
+
+    // tmp-КЕ в эксплуатации → фильтр «В ремонте» должен её скрыть
+    await pickStatus('В ремонте');
+    await waitFor(
+      () => countText() === 0 && !cardHere(),
+      `23: фильтр по статусу «В ремонте» не применился (КЕ ${countText()})`,
+    );
+    await pickStatus('В эксплуатации');
+    await waitFor(
+      () => cardHere() && countText() >= 1,
+      `23: статус «В эксплуатации» не вернул tmp-КЕ (КЕ ${countText()})`,
+    );
+
     // доп. поле атрибута типа: чекбокс → значение на этикетке
     if (def) {
       const wrap = await waitFor(
