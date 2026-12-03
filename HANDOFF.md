@@ -11,6 +11,48 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 1 из 7 — ВЫПОЛНЕНО (`dc95557`)
+
+Починено в заготовке: integration.py не импортировал func/select
+(первый запрос → NameError 500); аннотация issue_integration_token
+обещала 5 значений при 4; интеграционный роутер не был примонтирован —
+смонтирован в main.py БЕЗ require_auth (своя схема: sub='integration' +
+сверка sha256 из integration_setting['ci_list']); докстринг
+IntegrationCITokenIssued перенесён первым выражением класса.
+
+Тесты tests/test_integration_cis.py (3): 401 без токена (+
+WWW-Authenticate), 401 на пользовательский JWT, 401 на мусорный Bearer
+(ГАТЧ: значение Authorization в тестах — только ASCII, иначе
+httpx UnicodeEncodeError), 401 при подменённом sha («отозван/заменён»),
+happy-path по managed_by (точное, регистронезависимо, strip; ответ
+inv/type/status), просроченный токен → 401. ГАТЧ: create_ci с
+attributes={"inv":...} требует дефа inv → _ensure_inv_def (копия в
+файле). Порядок FastAPI: подзависимости резолвятся раньше валидации
+параметров эндпоинта → 401 до 422 (проверено).
+
+ОСТАЛОСЬ (план в чате, шаги 2–7): (2) typ='integration'+scopes и
+отдельный INTEGRATION_JWT_SECRET + явный отказ integration-токенов в
+CurrentUser; (3) ХРАНИЛИЩЕ: сейчас ОДНА запись ci_list{sha,label} →
+перейти к {'tokens':[…до 5]} (jti,label,sha,created_at,exp,scopes,
+fields,last_used_at) + admin GET/POST/DELETE/rotate (вставить в
+admin.py перед якорем '# QR-коды: какие поля КЕ кодируются';
+IntegrationCIToken* в schemas уже готовы) — /tmp/opencode/
+patch_token_admin.py НЕ выполнять, переписать; (4) v1 + match/
+employee_id/status/updated_since + GET /responsibles + ip только если
+в fields токена; (5) rate-limit по jti (app/ratelimit.py
+SlidingWindowLimiter), Cache-Control: no-store, метрика
+cmdb_integration_requests_total, опц. индекс lower(managed_by);
+(6) карточка «Токены доступа» в Settings.jsx (вкладка «Интеграции»,
+чужой WIP → hash-object стейдж); (7) расширение тестов + smoke-шаг +
+docs/guide_integration.md.
+
+Живой стенд: /api/integration/cis отвечает 401 и напрямую (:8010), и
+через фронт-прокси (:3000) — для внешнего потребителя это значит
+«доступен из сети через шлюз», отсюда обязательность шага 5.
+
+Гейты шага 1: pytest 306, admin+viewer smoke ALL PASSED, backend
+restart (фронт не менялся).
+
 ## Session Handoff — 2026-12-03: Этикетки КЕ — статус в фильтре по полю — ВЫПОЛНЕНО (`c313a84`)
 
 Backend GET /api/ci: field=status — CIStatus по подстроке ключа
