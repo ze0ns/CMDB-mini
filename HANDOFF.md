@@ -11,6 +11,50 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 3 из 7 — ВЫПОЛНЕНО (`086358c`)
+
+Хранилище: app/integration_tokens.py, ключ integration_setting['ci_list'],
+форма {"tokens":[{jti,label,sha,created_at,exp,ttl_days,scopes,fields,
+last_used_at,grace_until,rotated_to}]}. Полный JWT НЕ хранится (только
+sha256). MAX_TOKENS=5 primary (не-grace); истёкшие prune при issue.
+Легаси {sha,label} читается/проверяется (jti='legacy', scopes из payload)
+и заменяется списком при первой записи. Модуль НЕ коммитит — commit в
+admin.py. clean_scopes/clean_fields: unknown → ValueError (422);
+пусто/None → defaults. ip в ALLOWED_FIELDS, но в DEFAULT_FIELDS НЕТ.
+
+Admin API (admin.py, перед якорем '# QR-коды', dependencies=
+[require_role(Role.ADMIN)]): GET /api/admin/integration-token
+(IntegrationCITokenList: issued,max_tokens,items; sha_prefix 8 симв.,
+без JWT/full sha); POST (201, IntegrationCITokenIssued — token единожды;
+409 TokenLimitError; 422 ValueError); DELETE /{jti} (200 {revoked};
+404); POST /{jti}/rotate?ttl_days= (201; новый с тем же label/scopes/
+fields; старый grace_until=свой exp + rotated_to, слот освобождён;
+легаси/истёкший → 404). log_action entity_type='integration_token',
+field_name issue/revoke/rotate, без значения токена.
+
+Интеграционный роутер: integration_tokens.verify(db, token, payload) —
+jti+sha (hmac.compare_digest) + _is_active(exp/grace); при успехе scopes/
+fields берутся из записи, легаси scopes=None → из payload. Ошибка →
+401 «Токен отозван, заменён или истёк». Схемы: IntegrationCITokenInfo,
+IntegrationCITokenList, IntegrationCITokenIssued; IntegrationCITokenOut
+УДАЛЕНА (потребителей не было). ГАТЧ: формат даты в API — 'Z' (Pydantic),
+в БД — '+00:00' (isoformat) → в тестах сравнивать datetime, не строки.
+
+Тесты 13 в tests/test_integration_cis.py (+6): issue/list/storage-no-jwt,
+revoke, rotate-grace, limit-409, admin-only, validation. pytest 316.
+admin+viewer smoke ALL PASSED. Живой стенд: anonymous 401 / engineer 403 /
+admin 200 {issued:false,max_tokens:5,items:[]}; OpenAPI: 3 пути.
+
+ОСТАЛОСЬ (4–7): (4) /api/integration/v1 + match=exact|contains +
+employee_id + status (CSV ключей) + updated_since (CI.updated_at) +
+GET /responsibles (DISTINCT lower(managed_by)+count) + ip ТОЛЬКО если 'ip'
+в entry['fields'] (иначе null); (5) rate-limit по jti (app/ratelimit.py
+SlidingWindowLimiter ~60/мин, 429+Retry-After) + Cache-Control: no-store +
+метрика cmdb_integration_requests_total{jti} + last_used_at (не чаще
+раза/мин); (6) карточка «Токены доступа» в Settings.jsx (чужой WIP →
+hash-object; DataTable, не прямой antd Table); (7) расширить тесты, smoke-
+шаг, docs/guide_integration.md. Пуш — по слову «push» (сейчас ahead=29).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 2 из 7 — ВЫПОЛНЕНО (`0b72a62`)
 
 Модель доверия: сервисные токены подписываются ОТДЕЛЬНЫМ ключом
