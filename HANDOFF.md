@@ -11,6 +11,49 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 6 из 7 — ВЫПОЛНЕНО (`d715914`)
+
+UI карточки «Токены доступа к списку КЕ» в Settings.jsx, вкладка
+«Интеграции» (<Col xs={24}> после AdCard/CartPagesCard). Компонент
+IntegrationTokensCard (перед export default function Settings).
+
+Список (DataTable, rowKey=jti, без пагинации): Назначение (label),
+Выпущен (fmtDateTime), Срок (expiryCell: grace → Tag blue «grace до …»;
+нет exp → «без срока»; <0 дней → red «истёк»; ≤7 → orange «через N дн.»;
+иначе green), Использован (last_used_at или «—»), Права (Tag по scopes),
+Отпечаток (sha_prefix + «…»), действия.
+
+Выпуск: модалка (label required, ttl_days InputNumber 1..365, scopes
+Select multiple = ci:read, fields Checkbox.Group; DEFAULT_TOKEN_FIELDS =
+все кроме ip). После POST /api/admin/integration-token модалка выпуска
+закрывается, открывается модалка «Токен выпущен»: Alert «Скопируйте токен
+сейчас», полный JWT (Typography copyable, wordBreak break-all) + пример
+curl (copyable). Полный JWT нигде не хранится — только sha256 на сервере.
+
+Ротация: Popconfirm → POST /{jti}/rotate; строка в grace (grace_until) —
+кнопка «Ротировать» disabled, бейдж «grace до …». Отзыв: Popconfirm
+danger → DELETE /{jti} (следующий запрос 401). Ошибки —
+AntdApp.useApp().message + ErrorState; при items.length >= max_tokens
+кнопка выпуска disabled (счётчик «N/5» в заголовке).
+
+ГАТЧ: eslint проекта запрещает destroyOnClose (antd 5.29) → destroyOnHidden;
+прямой antd Table в страницах запрещён → DataTable.
+
+КОММИТ ТОЛЬКО СВОИХ СТРОК: Settings.jsx — чужой WIP (одна строка
+emptyText="Правил пока нет" у ZabbixMappingCard). Собрал blob =
+worktree-файл с возвращённой чужой строкой, git hash-object -w,
+git update-index --cacheinfo 100644,<blob>,path. В коммите 317 вставок,
+0 удалений; чужая строка осталась в worktree (git status снова M — это
+нормально, не коммитить её).
+
+Гейты: eslint 0, vitest 28, vite build ✓; frontend build+recreate → 200;
+admin+viewer smoke ALL PASSED.
+
+ОСТАЛОСЬ (7): smoke-шаг выпуска/отзыва в scripts/ui_smoke.mjs (выпуск →
+JWT показан один раз → список → отзыв → 401), docs/guide_integration.md
+(выпуск, curl, параметры /v1, ревокация, лимиты), финальные гейты,
+HANDOFF. Пуш — по слову «push» (сейчас ahead=35).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 5 из 7 — ВЫПОЛНЕНО (`fe538b6`)
 
 Hardening. ratelimit.RequestRateLimiter (НОВЫЙ, рядом с
