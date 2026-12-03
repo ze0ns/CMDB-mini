@@ -1,28 +1,47 @@
 """Интеграционный доступ: список КЕ по ответственному (JWT из настроек).
 
 Эндпоинт для внешних скриптов/систем: Bearer-токен — сервисный JWT,
-выпускаемый админом в «Настройках» (sub='integration'; полный токен
+выпускаемый админом в «Настройках» (typ/sub='integration'; полный токен
 нигде не хранится — только sha256 в integration_setting). Пользовательские
-JWT (sub=username) отклоняются — независимая схема аутентификации.
+JWT отклоняются — независимая схема аутентификации.
+
+Путь версионирован: ``/api/integration/v1/...`` — версия в URL сейчас
+бесплатна, позже ломала бы потребителей.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
-from app.deps import DbSession
-from app.models import CI, CIType
-from app.schemas import IntegrationCIOut, Page
-from app.security import decode_integration_token
 from app import integration_tokens
+from app.deps import DbSession
+from app.models import CI, CIType, CIStatus, Employee
+from app.schemas import IntegrationCIOut, IntegrationResponsibleOut, Page
+from app.security import decode_integration_token
 
-router = APIRouter(prefix="/api/integration", tags=["integration"])
+router = APIRouter(prefix="/api/integration/v1", tags=["integration"])
 
 bearer = HTTPBearer(auto_error=False)
 
 _SUB_INTEGRATION = "integration"
 _TYP_INTEGRATION = "integration"
+
+# Нормализация ФИО: схлопнуть любые пробельные серии в один пробел + lower.
+# Применяется к колонке и к значению параметра — «Иванов  И.И.» и
+# «иванов и.и.» считаются одним ответственным.
+_WS_RE = r"\s+"
+
+
+def _norm_expr(column):
+    return func.lower(func.btrim(func.regexp_replace(column, _WS_RE, " ", "g")))
+
+
+def _norm_value(value: str) -> str:
+    return " ".join((value or "").split()).lower()
 
 
 def integration_token(
@@ -84,7 +103,7 @@ def require_scope(scope: str):
     return checker
 
 
-def _ci_out(ci: CI, type_name: str) -> IntegrationCIOut:
+def _ci_out(ci: CI, type_name: str, fields: list[str]) -> IntegrationCIOut:
     attrs = ci.attributes or {}
     inv = attrs.get("inv") or attrs.get("inv_no") or attrs.get("inventory_no")
     return IntegrationCIOut(
@@ -95,8 +114,37 @@ def _ci_out(ci: CI, type_name: str) -> IntegrationCIOut:
         managed_by=ci.managed_by,
         inv=str(inv) if inv not in (None, "") else None,
         location=attrs.get("locations") or attrs.get("location"),
-        ip=attrs.get("ip") or None,
+        # ip — PII (сеть + ФИО): отдаётся только если включён в fields токена.
+        ip=(attrs.get("ip") or None) if "ip" in fields else None,
     )
+
+
+def _parse_statuses(raw: str | None) -> list[CIStatus]:
+    """CSV ключей статуса → список CIStatus; неизвестный ключ → 422."""
+    if not raw:
+        return []
+    out: list[CIStatus] = []
+    for token in raw.split(","):
+        key = token.strip().lower()
+        if not key:
+            continue
+        try:
+            status = CIStatus(key)
+        except ValueError:
+            allowed = ", ".join(s.value for s in CIStatus)
+            raise HTTPException(
+                422, f"Неизвестный статус '{key}' (доступны: {allowed})"
+            )
+        if status not in out:
+            out.append(status)
+    return out
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """Naive datetime трактуем как UTC (updated_since в БД — TIMESTAMPTZ)."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 @router.get(
@@ -106,28 +154,141 @@ def _ci_out(ci: CI, type_name: str) -> IntegrationCIOut:
 )
 def list_cis_by_responsible(
     db: DbSession,
-    managed_by: str = Query(
-        ..., min_length=1,
-        description="ФИО ответственного (точное совпадение без учёта регистра)",
+    managed_by: str | None = Query(
+        default=None, min_length=1,
+        description="ФИО ответственного (нормализация пробелов и регистра)",
+    ),
+    employee_id: int | None = Query(
+        default=None, ge=1,
+        description="Стабильный ключ: id сотрудника из справочника",
+    ),
+    match: Literal["exact", "contains"] = Query(
+        default="exact",
+        description="exact — полное совпадение ФИО, contains — подстрока",
+    ),
+    status: str | None = Query(
+        default=None,
+        description="CSV ключей статуса: purchased,deployment,in_service,repair,archive",
+    ),
+    updated_since: datetime | None = Query(
+        default=None,
+        description="КЕ, изменённые не раньше момента (ISO 8601, TIMESTAMPTZ)",
     ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     token_payload: dict = Depends(require_scope("ci:read")),
 ):
-    """КЕ, у которых поле «Ответственный» совпадает с запрошенным (точное,
-    без учёта регистра). Все статусы; фильтруйте по status на своей стороне.
-    Пагинация стандартная (page/page_size ≤ 200)."""
-    where = func.lower(CI.managed_by) == managed_by.strip().lower()
-    count_stmt = select(func.count(CI.id)).where(where)
+    """КЕ по ответственному: ``managed_by`` (ФИО) и/или ``employee_id``.
+
+    Хотя бы один из двух параметров обязателен. Остальные фильтры
+    (``status``, ``updated_since``) комбинируются по AND. Поле ``ip``
+    отдаётся только если оно включено в ``fields`` токена.
+    """
+    conditions = []
+
+    if managed_by is not None:
+        value = _norm_value(managed_by)
+        if not value:
+            raise HTTPException(422, "managed_by: пустое значение")
+        norm = _norm_expr(CI.managed_by)
+        conditions.append(norm == value if match == "exact" else norm.contains(value))
+
+    if employee_id is not None:
+        conditions.append(CI.employee_id == employee_id)
+
+    if not conditions:
+        raise HTTPException(
+            422, "Укажите ответственного: managed_by или employee_id"
+        )
+
+    statuses = _parse_statuses(status)
+    if statuses:
+        conditions.append(CI.status.in_(statuses))
+
+    since = _aware(updated_since)
+    if since is not None:
+        conditions.append(CI.updated_at >= since)
+
+    where = and_(*conditions)
+    total = db.scalar(select(func.count(CI.id)).where(where)) or 0
     stmt = (
         select(CI, CIType.name)
         .join(CIType, CI.ci_type_id == CIType.id)
         .where(where)
         .order_by(CI.name.asc(), CI.id.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
-    total = db.scalar(count_stmt) or 0
-    rows = db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).all()
-    items = [_ci_out(ci, tname) for ci, tname in rows]
+    fields = list(token_payload.get("fields") or [])
+    items = [_ci_out(ci, tname, fields) for ci, tname in db.execute(stmt).all()]
     return Page[IntegrationCIOut](
+        items=items, total=total, page=page, page_size=page_size
+    )
+
+
+@router.get(
+    "/responsibles",
+    response_model=Page[IntegrationResponsibleOut],
+    summary="Ответственные: значения поля, счётчики КЕ, employee_id",
+)
+def list_responsibles(
+    db: DbSession,
+    q: str | None = Query(
+        default=None, description="Подстрока ФИО (contains, без учёта регистра)"
+    ),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=200, ge=1, le=500),
+    token_payload: dict = Depends(require_scope("ci:read")),
+):
+    """Уникальные ответственные (нормализованные) + число КЕ.
+
+    Позволяет потребителю не угадывать написание ФИО: тот же ключ
+    ``employee_id``, что принимает ``/cis``. Только непустые ``managed_by``.
+    """
+    norm = _norm_expr(CI.managed_by)
+    grouped = (
+        select(
+            norm.label("normalized"),
+            func.min(CI.managed_by).label("managed_by"),
+            func.count(CI.id).label("count"),
+        )
+        .where(CI.managed_by.isnot(None), func.btrim(CI.managed_by) != "")
+        .group_by(norm)
+    )
+    if q and q.strip():
+        grouped = grouped.having(norm.contains(_norm_value(q)))
+    sub = grouped.subquery()
+
+    # Сопоставление со справочником: correlated scalar subquery (не JOIN),
+    # чтобы дубликаты ФИО в employee не размножали строки.
+    emp_norm = _norm_expr(Employee.full_name)
+    emp_id = (
+        select(func.min(Employee.id))
+        .where(emp_norm == sub.c.normalized)
+        .scalar_subquery()
+    )
+
+    total = db.scalar(select(func.count()).select_from(sub)) or 0
+    stmt = (
+        select(
+            sub.c.normalized,
+            sub.c.managed_by,
+            sub.c.count,
+            emp_id.label("employee_id"),
+        )
+        .order_by(sub.c.managed_by.asc(), sub.c.normalized.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = [
+        IntegrationResponsibleOut(
+            managed_by=name,
+            normalized=normalized,
+            count=count,
+            employee_id=employee_id,
+        )
+        for normalized, name, count, employee_id in db.execute(stmt).all()
+    ]
+    return Page[IntegrationResponsibleOut](
         items=items, total=total, page=page, page_size=page_size
     )

@@ -6,7 +6,10 @@
 """
 from __future__ import annotations
 
-INTEGRATION_CIS = "/api/integration/cis"
+from datetime import datetime, timedelta, timezone
+
+INTEGRATION_CIS = "/api/integration/v1/cis"
+INTEGRATION_RESPONSIBLES = "/api/integration/v1/responsibles"
 TOKEN_KEY = "ci_list"
 
 
@@ -355,3 +358,179 @@ def test_admin_token_validation(client, auth, db):
     assert client.post(ADMIN_TOKENS, json={"unknown": 1}, headers=h).status_code == 422
     db.expire_all()
     assert db.get(IntegrationSetting, TOKEN_KEY) is None
+
+
+# ---------------------------------------------------------------------------
+# Контракт выборки v1: match/status/updated_since/employee_id/ip + responsibles
+# ---------------------------------------------------------------------------
+def _set_manager(client, auth, ci_id: int, manager: str) -> None:
+    r = client.patch(
+        f"/api/ci/{ci_id}", json={"managed_by": manager}, headers=auth("engineer")
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_v1_match_exact_and_contains(client, auth, db, create_ci):
+    """exact: регистр и лишние пробелы не мешают; contains — подстрока."""
+    token = _issue(db)
+    h = _bearer(token)
+    a = create_ci("V1-EXACT", "server")
+    _set_manager(client, auth, a["id"], "Петров Пётр Петрович")
+    b = create_ci("V1-OTHER", "server")
+    _set_manager(client, auth, b["id"], "Петрова Анна Сергеевна")
+
+    def names(**params):
+        body = client.get(INTEGRATION_CIS, params=params, headers=h).json()
+        return sorted(i["name"] for i in body["items"])
+
+    # exact по умолчанию: лишние пробелы и регистр нормализуются
+    assert names(managed_by="  петров   Пётр Петрович ") == ["V1-EXACT"]
+    # contains: «петров» находит обоих
+    assert names(managed_by="петров", match="contains") == ["V1-EXACT", "V1-OTHER"]
+    # exact с подстрокой — никого
+    assert names(managed_by="петров") == []
+    # недопустимый match — 422
+    r = client.get(INTEGRATION_CIS, params={"managed_by": "x", "match": "prefix"}, headers=h)
+    assert r.status_code == 422, r.text
+
+
+def test_v1_status_and_updated_since(client, auth, db, create_ci):
+    """status — CSV ключей (неизвестный → 422); updated_since — TIMESTAMPTZ."""
+    token = _issue(db)
+    h = _bearer(token)
+    a = create_ci("V1-STAT-A", "server", status="in_service")
+    b = create_ci("V1-STAT-B", "server", status="repair")
+    for ci in (a, b):
+        _set_manager(client, auth, ci["id"], "Сидоров Сидор Сидорович")
+
+    def total(**params):
+        r = client.get(
+            INTEGRATION_CIS,
+            params={"managed_by": "Сидоров Сидор Сидорович", **params},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+        return r.json()["total"]
+
+    assert total(status="in_service") == 1
+    assert total(status="in_service,repair") == 2
+    # неизвестный ключ статуса — 422, а не пустая выборка
+    r = client.get(
+        INTEGRATION_CIS,
+        params={"managed_by": "Сидоров", "match": "contains", "status": "bogus"},
+        headers=h,
+    )
+    assert r.status_code == 422, r.text
+
+    now = datetime.now(timezone.utc)
+    past = (now - timedelta(days=1)).isoformat()
+    future = (now + timedelta(days=1)).isoformat()
+    assert total(updated_since=past) == 2
+    assert total(updated_since=future) == 0
+
+
+def test_v1_employee_id_and_required_responsible(client, auth, db, create_ci):
+    """employee_id — стабильный ключ; без managed_by/employee_id → 422."""
+    from app.models import CI, Employee
+
+    emp = Employee(full_name="Иванов Иван Иванович")
+    db.add(emp)
+    db.commit()
+    db.refresh(emp)
+
+    a = create_ci("V1-EMP", "server")
+    row = db.get(CI, a["id"])
+    row.employee_id = emp.id
+    row.managed_by = "Иванов Иван Иванович"
+    db.commit()
+
+    token = _issue(db)
+    h = _bearer(token)
+    body = client.get(INTEGRATION_CIS, params={"employee_id": emp.id}, headers=h).json()
+    assert body["total"] == 1
+    assert body["items"][0]["name"] == "V1-EMP"
+    assert body["items"][0]["managed_by"] == "Иванов Иван Иванович"
+
+    # ни один идентификатор не передан — 422 (не «вся база»)
+    r = client.get(INTEGRATION_CIS, headers=h)
+    assert r.status_code == 422, r.text
+
+
+def test_v1_ip_only_when_token_allows(client, auth, db, create_ci):
+    """ip — PII: null по умолчанию, отдаётся только при fields=['ip']."""
+    from app.models import CI
+
+    a = create_ci("V1-IP", "server")
+    row = db.get(CI, a["id"])
+    row.managed_by = "IP Тестов"
+    row.attributes = {**(row.attributes or {}), "ip": "10.1.2.3"}
+    db.commit()
+
+    legacy = _issue(db)  # дефолтный набор полей — без ip
+    item = client.get(
+        INTEGRATION_CIS,
+        params={"managed_by": "IP Тестов"},
+        headers=_bearer(legacy),
+    ).json()["items"][0]
+    assert item["ip"] is None
+
+    issued = client.post(
+        ADMIN_TOKENS,
+        json={"label": "с ip", "fields": ["id", "name", "ip"]},
+        headers=auth("admin"),
+    ).json()
+    item = client.get(
+        INTEGRATION_CIS,
+        params={"managed_by": "IP Тестов"},
+        headers=_bearer(issued["token"]),
+    ).json()["items"][0]
+    assert item["ip"] == "10.1.2.3"
+
+
+def test_v1_responsibles(client, auth, db, create_ci):
+    """responsibles: нормализация, счётчики, employee_id, q-фильтр, пагинация."""
+    from app.models import Employee
+
+    emp = Employee(full_name="Смирнов Сергей Сергеевич")
+    db.add(emp)
+    db.commit()
+    db.refresh(emp)
+
+    for name, manager in (
+        ("V1-R1", "Смирнов Сергей Сергеевич"),
+        ("V1-R2", "смирнов  сергей сергеевич"),  # иной регистр + двойной пробел
+        ("V1-R3", "Кузнецов Кузьма Кузьмич"),
+    ):
+        ci = create_ci(name, "server")
+        _set_manager(client, auth, ci["id"], manager)
+
+    token = _issue(db)
+    h = _bearer(token)
+    body = client.get(INTEGRATION_RESPONSIBLES, headers=h).json()
+    # две нормализованные формы: Смирнов (2 КЕ) и Кузнецов (1)
+    assert body["total"] == 2
+    smirnov = next(
+        i for i in body["items"] if i["normalized"] == "смирнов сергей сергеевич"
+    )
+    assert smirnov["count"] == 2
+    assert smirnov["employee_id"] == emp.id  # сопоставление со справочником
+    kuznetsov = next(
+        i for i in body["items"] if i["normalized"] == "кузнецов кузьма кузьмич"
+    )
+    assert kuznetsov["count"] == 1 and kuznetsov["employee_id"] is None
+
+    # q — подстрока без учёта регистра
+    found = client.get(
+        INTEGRATION_RESPONSIBLES, params={"q": "КУЗНЕЦ"}, headers=h
+    ).json()
+    assert found["total"] == 1
+    assert found["items"][0]["normalized"] == "кузнецов кузьма кузьмич"
+
+    # пагинация (page_size ≤ 500)
+    page = client.get(
+        INTEGRATION_RESPONSIBLES, params={"page_size": 1}, headers=h
+    ).json()
+    assert page["total"] == 2 and len(page["items"]) == 1
+    assert client.get(
+        INTEGRATION_RESPONSIBLES, params={"page_size": 501}, headers=h
+    ).status_code == 422

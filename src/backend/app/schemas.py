@@ -402,6 +402,19 @@ class IntegrationCIOut(BaseModel):
     ip: str | None = None
 
 
+class IntegrationResponsibleOut(BaseModel):
+    """Ответственный (значение managed_by) со счётчиком КЕ.
+
+    ``normalized`` — ключ сопоставления (lower + схлопнутые пробелы),
+    ``employee_id`` — id из справочника, если ФИО с ним совпало.
+    """
+
+    managed_by: str
+    normalized: str
+    count: int
+    employee_id: int | None = None
+
+
 class RepairReportRow(BaseModel):
     """Отчёт «Техника в ремонте»: строка на КЕ со статусом repair.
 
