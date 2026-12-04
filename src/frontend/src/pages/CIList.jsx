@@ -1,10 +1,11 @@
-import { AppstoreAddOutlined, CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
+import { AppstoreAddOutlined, ClearOutlined, CopyOutlined, DownloadOutlined, PlusOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
 import { Alert, App as AntdApp, Button, Checkbox, Input, Modal, Segmented, Select, Space, Switch, Tag, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, apiAll } from '../api';
 import { useAuth } from '../auth';
 import BulkAssetModal from '../components/BulkAssetModal';
+import BulkClearFieldModal from '../components/BulkClearFieldModal';
 import BulkMoveModal from '../components/BulkMoveModal';
 import ColumnSettings from '../components/ColumnSettings';
 import CIFormModal from '../components/CIFormModal';
@@ -62,6 +63,7 @@ export default function CIList() {
   const [selectedKeys, setSelectedKeys] = useState([]);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkAssetOpen, setBulkAssetOpen] = useState(false);
+  const [bulkClearOpen, setBulkClearOpen] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -514,6 +516,14 @@ export default function CIList() {
               >
                 Создать ИТ-Актив ({selectedKeys.length})
               </Button>
+              <Button
+                size="small"
+                danger
+                icon={<ClearOutlined />}
+                onClick={() => setBulkClearOpen(true)}
+              >
+                Очистить поле ({selectedKeys.length})
+              </Button>
             </Space>
           }
         />
@@ -595,6 +605,19 @@ export default function CIList() {
         ciIds={selectedKeys}
         cis={selectedCis}
         onClose={() => setBulkOpen(false)}
+        onDone={() => {
+          selCache.current.clear();
+          setSelectedKeys([]);
+          reload();
+        }}
+      />
+
+      <BulkClearFieldModal
+        open={bulkClearOpen}
+        ciIds={selectedKeys}
+        cis={selectedCis}
+        types={types}
+        onClose={() => setBulkClearOpen(false)}
         onDone={() => {
           selCache.current.clear();
           setSelectedKeys([]);

@@ -195,6 +195,39 @@ class CIMoveBulkOut(BaseModel):
     failed: list[MoveFailedItem]
 
 
+class CIBulkClearIn(BaseModel):
+    """Массовая очистка одного поля у выбранных КЕ.
+
+    ``field``:
+    - ``managed_by`` / ``description`` — стандартные nullable-колонки;
+    - ``inv`` — все ключи инвентарного номера (``inv``/``inv_no``/
+      ``inventory_no``);
+    - ``location`` — оба ключа локации (``location``/``locations``);
+    - ``attr:<key>`` — конкретный атрибут из конструктора типа.
+    Обязательные атрибуты и поля, без которых КЕ теряет смысл, не
+    очищаются (попадают в ``failed``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    ci_ids: list[int] = Field(min_length=1, max_length=2000)
+    field: str = Field(
+        pattern=r"^(managed_by|description|inv|location|attr:[a-z][a-z0-9_]{0,63})$"
+    )
+
+
+class CIBulkClearFailed(BaseModel):
+    ci_id: int
+    ci_name: str | None = None
+    error: str
+
+
+class CIBulkClearOut(BaseModel):
+    updated: int
+    skipped: int
+    failed: list[CIBulkClearFailed]
+
+
 class MovementOut(ORMModel):
     id: int
     from_employee_id: int | None

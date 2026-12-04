@@ -11,6 +11,40 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-04: массовая очистка поля в реестре КЕ — ВЫПОЛНЕНО
+
+Реестр КЕ: выделение строк → кнопка «Очистить поле (N)» → модалка выбора
+поля → POST /api/ci/bulk-clear. Чистятся: managed_by, description (NULL),
+inv (все ключи inv/inv_no/inventory_no), location (location+locations),
+attr:<key> (необязательные атрибуты типов и устаревшие ключи «нет в
+конструкторе»). Имя/тип/статус и обязательные атрибуты не очищаются.
+
+Backend (routers/ci.py): _clear_ci_field + bulk_clear_ci_field
+(POST /api/ci/bulk-clear, admin/engineer). Семантика: пустое значение —
+skipped (без аудита), обязательный атрибут/несуществующая КЕ — failed,
+остальные обрабатываются (bulk не блокируется). Дубликаты ci_ids
+игнорируются; лимит 2000. Аудит на каждую КЕ через log_model_changes
+(username автора), managed_by дополнительно синхронизирует employee_id
+(_sync_employee_link). Commit один на запрос.
+
+Schemas: CIBulkClearIn (field pattern: managed_by|description|inv|location|
+attr:<key>), CIBulkClearFailed, CIBulkClearOut{updated,skipped,failed}.
+
+Frontend: components/BulkClearFieldModal.jsx (DataTable не нужен; Select с
+showSearch; стандартные поля + defs выбранных типов без required и без
+RESERVED-ключей + orphan-ключи из attributes; результат — Alert с
+пропущенными/ошибками). CIList.jsx: состояние bulkClearOpen, красная
+кнопка «Очистить поле (N)» в полосе выбора, модалка; onDone чистит выбор и
+делает reload.
+
+Тесты: tests/test_ci_bulk_clear.py (5) — managed_by/description + аудит и
+skipped, inv все ключи, location оба ключа, required → failed без
+изменения + optional чистится, валидация ([]/status/999999) и 403 viewer.
+pytest 330. UI smoke шаг 28: 2 КЕ → выделение → «Очистить поле» →
+«Описание» → «Очищено: 2» → description NULL в БД; admin+viewer ALL
+PASSED. docs/guide_cartridges.md §9. Деплой: backend restart + frontend
+build/recreate (оба 200).
+
 ## Session Handoff — 2026-12-03: JWT интеграции — ШАГ 7 из 7 — ВЫПОЛНЕНО (`6ed7e6f`)
 
 UI smoke-шаг 27 в scripts/ui_smoke.mjs (внутри if (!VIEWER)): открывает

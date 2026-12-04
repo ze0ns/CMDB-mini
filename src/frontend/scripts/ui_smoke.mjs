@@ -3654,6 +3654,126 @@ if (!VIEWER) {
   }
 }
 
+// 28. Массовая очистка поля в реестре КЕ: выделение 2 КЕ -> «Очистить поле»
+// -> выбор «Описание» -> POST bulk-clear -> значения пусты в БД.
+if (!VIEWER) {
+  const tok = window.localStorage.getItem('cmdb_token');
+  const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` };
+  const typesNow = await (await nodeFetch(BASE + '/api/ci/types', { headers: H })).json();
+  const wsType = typesNow.find((t) => t.code === 'workstation') || typesNow[0];
+  const ts = String(Date.now()).slice(-7);
+  const mk = async (name) => {
+    const r = await nodeFetch(BASE + '/api/ci', {
+      method: 'POST',
+      headers: H,
+      body: JSON.stringify({
+        name,
+        ci_type_id: wsType.id,
+        status: 'in_service',
+        description: 'временное описание',
+        attributes: {},
+      }),
+    });
+    if (r.status !== 201) throw new Error(`28: создание КЕ ${name} — ${r.status}`);
+    return (await r.json()).id;
+  };
+  // убираем следы прерванных прогонов
+  {
+    const stale = await (
+      await nodeFetch(BASE + '/api/ci?q=SMOKE-CLEAR-&page_size=50', { headers: H })
+    ).json();
+    for (const r0 of stale.items || [])
+      await nodeFetch(`${BASE}/api/ci/${r0.id}`, { method: 'DELETE', headers: H });
+  }
+  const idA = await mk(`SMOKE-CLEAR-A-${ts}`);
+  const idB = await mk(`SMOKE-CLEAR-B-${ts}`);
+  try {
+    goto('/ci?q=SMOKE-CLEAR-');
+    await waitFor(() => doc.title.includes('Реестр КЕ'), '28: реестр не открылся');
+    await waitFor(() => text().includes('Всего: 2'), '28: обе временные КЕ не в выборке');
+
+    const rowBoxes = () => [...doc.querySelectorAll('tr.ant-table-row .ant-checkbox-input')];
+    if (rowBoxes().length < 2) throw new Error('28: чекбоксы строк не отрисованы');
+    for (let k = 0; k < 2; k++) {
+      const box = rowBoxes().find((b) => !b.checked);
+      if (!box) throw new Error(`28: свободный чекбокс не найден (проход ${k})`);
+      box.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      await waitFor(
+        () => rowBoxes().filter((b) => b.checked).length === k + 1,
+        `28: чекбокс ${k + 1} не отмечен`,
+      );
+    }
+    await waitFor(
+      () => doc.body.textContent.includes('КЕ выбрано: 2'),
+      '28: полоса выбора не появилась',
+    );
+    const clearBtn = await waitFor(
+      () => [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('Очистить поле')),
+      '28: кнопка «Очистить поле» не появилась',
+    );
+    clearBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Очистка поля'),
+      '28: модалка очистки не открылась',
+    );
+    const modal = () =>
+      [...doc.querySelectorAll('.ant-modal')].find((m) =>
+        (m.textContent || '').includes('Очистка поля'),
+      );
+    const fieldSelect = await waitFor(
+      () => {
+        const el = modal()?.querySelector('[aria-label="Поле для очистки"]');
+        return el?.closest('.ant-select') || null;
+      },
+      '28: селект поля не найден',
+    );
+    fieldSelect
+      .querySelector('.ant-select-selector')
+      .dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
+    const opt = await waitFor(
+      () =>
+        [...doc.querySelectorAll('.ant-select-item-option')].find(
+          (o) =>
+            o.textContent.trim() === 'Описание' &&
+            !(o.closest('.ant-select-dropdown')?.className || '').includes('hidden'),
+        ),
+      '28: опция «Описание» не появилась',
+    );
+    opt.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => (fieldSelect.textContent || '').includes('Описание'),
+      '28: поле не выбрано',
+    );
+    smokeReqs.length = 0;
+    [...modal().querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.trim() === 'Очистить')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(
+      () => doc.body.textContent.includes('Очищено: 2'),
+      '28: результат очистки не показан',
+    );
+    if (!smokeReqs.some((r) => r.startsWith('/api/ci/bulk-clear')))
+      throw new Error('28: UI не обратился к /api/ci/bulk-clear');
+    const resultModal = [...doc.querySelectorAll('.ant-modal')].find((m) =>
+      (m.textContent || '').includes('Результат очистки'),
+    );
+    [...resultModal.querySelectorAll('.ant-modal-footer button')]
+      .find((b) => b.textContent.trim() === 'Готово')
+      .dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+    for (const id of [idA, idB]) {
+      const d = await (await nodeFetch(`${BASE}/api/ci/${id}`, { headers: H })).json();
+      if (d.description !== null)
+        throw new Error(`28: описание КЕ #${id} не очищено (${d.description})`);
+    }
+    console.log('OK: 28 — массовая очистка поля: выделение 2 КЕ, «Описание» → NULL в БД');
+  } finally {
+    for (const id of [idA, idB]) {
+      if (id != null) await nodeFetch(`${BASE}/api/ci/${id}`, { method: 'DELETE', headers: H });
+    }
+  }
+}
+
 // итог: ни одной ошибки рантайма (кроме шумного «not implemented» jsdom)
 const fatal = errors.filter(
   (e) => !e.includes('Not implemented') && !e.includes('Could not parse CSS'),

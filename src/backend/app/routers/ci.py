@@ -18,6 +18,7 @@ from app.db import SessionLocal
 from app.deps import CurrentUser, DbSession, PageParam, PageSizeParam, require_role
 from app.models import (
     Alarm,
+    AttributeDef,
     AuditAction,
     AuditLog,
     Cartridge,
@@ -62,6 +63,9 @@ from app.schemas import (
     GraphNode,
     GraphOut,
     GraphTypeMeta,
+    CIBulkClearFailed,
+    CIBulkClearIn,
+    CIBulkClearOut,
     CIMoveBulkIn,
     CIMoveBulkOut,
     MoveFailedItem,
@@ -1269,6 +1273,100 @@ def move_ci_bulk(payload: CIMoveBulkIn, db: DbSession, user: CurrentUser):
         moved.append(MovementOut.model_validate(movement))
     db.commit()
     return CIMoveBulkOut(moved=moved, failed=failed)
+
+
+# Поля, которые можно массово очистить: nullable-колонки + спец-ключи.
+# name/status/ci_type_id не очищаются — без них КЕ теряет смысл.
+_CLEAR_COLUMNS = ("managed_by", "description")
+_LOCATION_KEYS = ("location", "locations")
+
+
+def _clear_ci_field(
+    db, ci: CI, field: str, attr_key: str | None, username: str | None
+) -> str | None:
+    """Очистить одно поле у КЕ. Возвращает текст ошибки или None.
+
+    Вызывается из bulk-эндпоинта; мутирует объект, но НЕ коммитит. Аудит
+    пишется здесь же — до flush, пока доступна история изменений.
+    """
+    if field in _CLEAR_COLUMNS:
+        current = getattr(ci, field)
+        if current is None or (isinstance(current, str) and not current.strip()):
+            return ""  # уже пусто — пропуск без ошибки
+        setattr(ci, field, None)
+        if field == "managed_by":
+            _sync_employee_link(db, ci)
+    elif field == "inv":
+        attrs = ci.attributes or {}
+        if not any(k in attrs for k in _INV_KEYS):
+            return ""
+        ci.attributes = {k: v for k, v in attrs.items() if k not in _INV_KEYS}
+    elif field == "location":
+        attrs = ci.attributes or {}
+        if not any(k in attrs for k in _LOCATION_KEYS):
+            return ""
+        ci.attributes = {k: v for k, v in attrs.items() if k not in _LOCATION_KEYS}
+    else:  # attr:<key>
+        assert attr_key is not None
+        attrs = ci.attributes or {}
+        if attr_key not in attrs:
+            return ""
+        d = db.scalar(
+            select(AttributeDef).where(
+                AttributeDef.ci_type_id == ci.ci_type_id,
+                AttributeDef.key == attr_key,
+            )
+        )
+        if d is not None and d.required:
+            return f"Атрибут «{attr_key}» обязателен для типа"
+        ci.attributes = {k: v for k, v in attrs.items() if k != attr_key}
+    log_model_changes(db, ci, action=AuditAction.UPDATE, username=username)
+    return None
+
+
+@router.post(
+    "/bulk-clear",
+    response_model=CIBulkClearOut,
+    summary="Массово очистить поле у выбранных КЕ",
+    dependencies=[require_role(Role.ADMIN, Role.ENGINEER)],
+)
+def bulk_clear_ci_field(
+    payload: CIBulkClearIn, db: DbSession, user: CurrentUser
+):
+    """Очистить одно поле у набора КЕ (пустая строка/NULL/удаление ключа).
+
+    Семантика ``field`` — см. ``CIBulkClearIn``. Уже пустые значения
+    считаются ``skipped`` и не создают записей аудита; обязательные
+    атрибуты и несуществующие КЕ попадают в ``failed``, не блокируя
+    остальные. Дубликаты ``ci_ids`` игнорируются.
+    """
+    field = payload.field
+    attr_key = field[len("attr:"):] if field.startswith("attr:") else None
+    username = user.username if user else None
+
+    updated = 0
+    skipped = 0
+    failed: list[CIBulkClearFailed] = []
+    seen: set[int] = set()
+    for ci_id in payload.ci_ids:
+        if ci_id in seen:
+            continue
+        seen.add(ci_id)
+        ci = db.get(CI, ci_id)
+        if ci is None:
+            failed.append(CIBulkClearFailed(ci_id=ci_id, error="КЕ не найдена"))
+            continue
+        error = _clear_ci_field(db, ci, field, attr_key, username)
+        if error == "":
+            skipped += 1
+        elif error:
+            failed.append(
+                CIBulkClearFailed(ci_id=ci.id, ci_name=ci.name, error=error)
+            )
+        else:
+            updated += 1
+    db.commit()
+    return CIBulkClearOut(updated=updated, skipped=skipped, failed=failed)
 
 
 @router.get(
