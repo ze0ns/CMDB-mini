@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+import re
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -499,6 +501,48 @@ class InventoryGenerateOut(BaseModel):
     dry_run: bool
 
 
+class InventorySetFieldIn(BaseModel):
+    """Массовое заполнение атрибута у КЕ под фильтрами генерации.
+
+    ``value`` — строка, приводимая к типу атрибута по конструктору
+    (integer/boolean/select/date/json/string). Инвентарные номера сюда
+    не входят: для них есть отдельная выдача со сквозным счётчиком и
+    проверкой уникальности.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{0,63}$",
+        description="Ключ атрибута из конструктора типа",
+    )
+    value: str = Field(min_length=1, max_length=4000)
+    type_code: str | None = Field(default=None, max_length=64)
+    name_contains: str | None = Field(default=None, max_length=128)
+    location: str | None = Field(default=None, max_length=128)
+    dry_run: bool = False
+
+
+class InventorySetFieldItem(BaseModel):
+    ci_id: int
+    ci_name: str
+
+
+class InventorySetFieldFailed(BaseModel):
+    ci_id: int
+    ci_name: str | None = None
+    error: str
+
+
+class InventorySetFieldOut(BaseModel):
+    matched: int
+    updated: int
+    skipped: int
+    failed: list[InventorySetFieldFailed]
+    sample: list[InventorySetFieldItem]
+    dry_run: bool
+
+
 def _inv_of(attrs: dict | None) -> str | None:
     """Текущий инвентарный номер КЕ. Основное поле — inv; исторические ключи
     (inv_no, ex-inventory_no) — fallback."""
@@ -752,6 +796,147 @@ def generate_inventory(payload: InventoryGenerateIn, db: DbSession, user: Curren
         db.rollback()  # dry-run/пустой прогон: ничего не фиксируем
     return InventoryGenerateOut(
         assigned=assigned, last_seq=seq, dry_run=payload.dry_run
+    )
+
+
+# Инвентарные номера не заполняются этим эндпоинтом: уникальность и
+# сквозной счётчик обеспечивает только /inventory/generate.
+_INV_FIELD_KEYS = ("inv", "inv_no", "inventory_no")
+
+
+def _coerce_attr_value(defn: AttributeDef, raw: str):
+    """Привести строку из формы к типу атрибута (как _validate_attributes)."""
+    ft = defn.field_type
+    if ft == "integer":
+        try:
+            return int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("ожидается целое число") from exc
+    if ft == "boolean":
+        v = raw.strip().lower()
+        if v in ("true", "1", "да", "yes"):
+            return True
+        if v in ("false", "0", "нет", "no"):
+            return False
+        raise ValueError("ожидается да/нет (true/false)")
+    if ft == "select":
+        allowed = (defn.options or {}).get("values", [])
+        if allowed and raw not in allowed:
+            raise ValueError("допустимы: " + ", ".join(map(str, allowed)))
+        return raw
+    if ft == "date":
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            raise ValueError("дата в формате YYYY-MM-DD")
+        return raw
+    if ft == "json":
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("ожидается корректный JSON") from exc
+        if not isinstance(parsed, (dict, list)):
+            raise ValueError("ожидается JSON-объект или массив")
+        return parsed
+    return raw
+
+
+@router.post(
+    "/inventory/set-field",
+    response_model=InventorySetFieldOut,
+    dependencies=[require_role(Role.ADMIN)],
+    summary="Массово заполнить поле у КЕ по фильтрам (локация/тип/имя)",
+)
+def set_inventory_field(
+    payload: InventorySetFieldIn, db: DbSession, user: CurrentUser
+):
+    """Установить один атрибут у всех КЕ под фильтрами генерации номеров.
+
+    Фильтры те же, что у /inventory/generate: тип КЕ, подстрока имени,
+    локация. Значение приводится к типу атрибута по конструктору; КЕ, у
+    типа которых атрибут не определён, пропускаются. ``dry_run``
+    показывает счётчики и первые строки, ничего не записывая.
+    """
+    if payload.field in _INV_FIELD_KEYS:
+        raise HTTPException(
+            422,
+            "Инвентарные номера выдаются кнопкой «Сгенерировать» "
+            "(сквозной счётчик и уникальность)",
+        )
+
+    stmt = (
+        select(CI, CIType.code)
+        .join(CIType, CIType.id == CI.ci_type_id)
+        .order_by(CI.id)
+        .limit(5000)
+    )
+    if payload.type_code:
+        stmt = stmt.where(CIType.code == payload.type_code)
+    if payload.name_contains:
+        stmt = stmt.where(CI.name.ilike(f"%{payload.name_contains}%"))
+    if payload.location:
+        stmt = stmt.where(
+            or_(
+                CI.attributes["locations"].astext == payload.location,
+                CI.attributes["location"].astext == payload.location,
+            )
+        )
+    rows = db.execute(stmt).all()
+
+    defs = {
+        (d.ci_type_id, d.key): d for d in db.scalars(select(AttributeDef)).all()
+    }
+    updated = 0
+    skipped = 0
+    failed: list[InventorySetFieldFailed] = []
+    sample: list[InventorySetFieldItem] = []
+    for ci, _type_code in rows:
+        d = defs.get((ci.ci_type_id, payload.field))
+        if d is None:
+            skipped += 1  # у этого типа атрибута нет — не ошибка фильтра
+            continue
+        try:
+            value = _coerce_attr_value(d, payload.value)
+        except ValueError as exc:
+            failed.append(
+                InventorySetFieldFailed(
+                    ci_id=ci.id,
+                    ci_name=ci.name,
+                    error=f"«{payload.field}»: {exc}",
+                )
+            )
+            continue
+        attrs = dict(ci.attributes or {})
+        old = attrs.get(payload.field)
+        if old == value:
+            skipped += 1
+            continue
+        attrs[payload.field] = value
+        ci.attributes = attrs
+        updated += 1
+        if len(sample) < 10:
+            sample.append(InventorySetFieldItem(ci_id=ci.id, ci_name=ci.name))
+        if not payload.dry_run:
+            log_action(
+                db,
+                action=AuditAction.UPDATE,
+                entity_type="ci",
+                entity_id=ci.id,
+                username=user.username if user else None,
+                field_name=payload.field,
+                old_value=old,
+                new_value=value,
+            )
+
+    if payload.dry_run or updated == 0:
+        db.rollback()  # предпросмотр/пустой прогон — ничего не фиксируем
+    else:
+        db.commit()
+    return InventorySetFieldOut(
+        matched=len(rows),
+        updated=updated,
+        skipped=skipped,
+        failed=failed,
+        sample=sample,
+        dry_run=payload.dry_run,
     )
 
 

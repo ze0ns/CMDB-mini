@@ -1875,6 +1875,15 @@ console.log('OK: R4-5 — статусы синхронизации подпис
     const dC = await (await nodeFetch(BASE + `/api/ci/${idC}`, { headers: H })).json();
     if (!String(dC.attributes?.inv || '').startsWith(`SMOKE-${ts}-`))
       throw new Error(`13k: номер с фильтром локации не записан (${dC.attributes?.inv})`);
+    // массовое заполнение поля: блок и контролы под фильтрами генерации
+    if (!(card.textContent || '').includes('Массовое заполнение поля'))
+      throw new Error('13k: блок «Массовое заполнение поля» не выведен');
+    if (!card.querySelector('[aria-label="Поле для массового заполнения"]'))
+      throw new Error('13k: Select «Поле для массового заполнения» не найден');
+    if (!card.querySelector('[aria-label="Значение поля"]'))
+      throw new Error('13k: Input «Значение поля» не найден');
+    if (![...card.querySelectorAll('button')].some((b) => b.textContent.includes('Предпросмотр')))
+      throw new Error('13k: кнопка «Предпросмотр» не найдена');
     goto('/ci?q=SMOKE-INV-' + ts);
     await waitFor(() => text().includes(`SMOKE-${ts}-`), '13k: номер не виден в колонке реестра');
     console.log('OK: 13k — колонка «Инвентарный №», шаблон и выдача номеров из настроек');

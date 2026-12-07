@@ -11,6 +11,41 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-07: массовое заполнение поля КЕ — ВЫПОЛНЕНО
+
+В карточке «Инвентарные номера» (Настройки → «Документы и номера»)
+появилась секция **«Массовое заполнение поля»**: один атрибут
+устанавливается у всех КЕ под теми же фильтрами, что и выдача (тип КЕ,
+подстрока имени, локация). Пустые фильтры — все КЕ.
+
+Бэкенд: `POST /api/admin/inventory/set-field` (только ADMIN) в
+`routers/admin.py`. Схемы `InventorySetFieldIn/Item/Failed/Out`.
+`field` — ключ атрибута (regex `^[a-z][a-z0-9_]{0,63}$`), `value` —
+строка; приводится к типу по AttributeDef (`_coerce_attr_value`:
+integer/boolean/date/select/json/string). Инвентарные ключи
+(`inv`/`inv_no`/`inventory_no`) → 422 (только генератор со счётчиком и
+уникальностью). Атрибут не определён у типа → `skipped`; неверное
+значение → `failed` с причиной; совпадение старого значения → `skipped`.
+`dry_run` считает и откатывает транзакцию; при `updated==0` — rollback.
+Каждая запись пишется в аудит (`log_action`, field_name/old/new).
+Ответ: `{matched, updated, skipped, failed[], sample[], dry_run}`.
+
+Фронт (`Settings.jsx`, `InventoryCard`): состояния
+`setFieldKey/setValue/setting/fillResult`, `fieldOptions` (useMemo —
+атрибуты выбранного типа, без инвентарных ключей), `onSetField(dryRun)`;
+UI — Select поля, Input значения, «Предпросмотр», Popconfirm
+«Заполнить», Alert с результатом и списком ошибок (до 5).
+
+Тесты: `tests/test_inventory_set_field.py` — 3 (фильтры/аудит;
+приведение типов/skipped/dry_run; guard 422/403). pytest 334, eslint 0,
+vitest 28, vite build ✓; admin+viewer smoke ALL PASSED (в шаг 13k
+добавлена проверка блока и контролов). Деплой: restart backend +
+build/recreate frontend (200). Документация: `guide_cartridges.md` §7.2.
+
+Коммит — только свои файлы (admin.py, test_inventory_set_field.py,
+Settings.jsx — лишь свои строки, ui_smoke.mjs, guide_cartridges.md,
+HANDOFF).
+
 ## Session Handoff — 2026-12-07: поле bu_cod в реестре и экспорте — ВЫПОЛНЕНО
 
 Реестр КЕ: добавлена колонка «Код по БУ» (атрибут bu_cod; в живой

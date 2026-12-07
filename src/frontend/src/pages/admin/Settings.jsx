@@ -32,7 +32,7 @@ import {
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useAuth } from '../../auth';
 import DataTable from '../../components/DataTable';
@@ -645,6 +645,11 @@ function InventoryCard() {
   const [genType, setGenType] = useState(undefined);
   const [genName, setGenName] = useState('');
   const [genLocation, setGenLocation] = useState(undefined);
+  // Массовое заполнение поля: атрибут + значение под теми же фильтрами
+  const [setFieldKey, setSetFieldKey] = useState(undefined);
+  const [setValue, setSetValue] = useState('');
+  const [setting, setSetting] = useState(false);
+  const [fillResult, setFillResult] = useState(null);
   // P2: live-preview примера номера — сервер рендерит тем же кодом, что и выдача
   const tpl = Form.useWatch('template', form);
   const [preview, setPreview] = useState(null);
@@ -699,6 +704,66 @@ function InventoryCard() {
       message.error(e.message);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  // Поля для массового заполнения: атрибуты типа (или всех типов, если
+  // фильтр «Тип КЕ» пуст). Инвентарные номера исключены — для них есть
+  // генератор со сквозным счётчиком и уникальностью.
+  const fieldOptions = useMemo(() => {
+    const all = typesList.data ?? [];
+    const scope = genType ? all.filter((t) => t.code === genType) : all;
+    const map = new Map();
+    for (const t of scope) {
+      for (const d of t.attribute_defs ?? []) {
+        if (['inv', 'inv_no', 'inventory_no'].includes(d.key)) continue;
+        if (!map.has(d.key)) map.set(d.key, `${d.label} (${d.key})`);
+      }
+    }
+    return [...map.entries()]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+  }, [typesList.data, genType]);
+
+  // при смене типа выбранный атрибут может исчезнуть из списка
+  useEffect(() => {
+    if (setFieldKey && !fieldOptions.some((o) => o.value === setFieldKey)) {
+      setSetFieldKey(undefined);
+    }
+  }, [fieldOptions, setFieldKey]);
+
+  const onSetField = async (dryRun) => {
+    if (!setFieldKey) {
+      message.warning('Выберите поле');
+      return;
+    }
+    if (!setValue.trim()) {
+      message.warning('Введите значение');
+      return;
+    }
+    setSetting(true);
+    setFillResult(null);
+    try {
+      const r = await api('/api/admin/inventory/set-field', {
+        method: 'POST',
+        body: {
+          field: setFieldKey,
+          value: setValue,
+          type_code: genType || undefined,
+          name_contains: genName.trim() || undefined,
+          location: genLocation || undefined,
+          dry_run: dryRun,
+        },
+      });
+      setFillResult(r);
+      if (!dryRun && r.updated) message.success(`Обновлено КЕ: ${r.updated}`);
+      if (!dryRun && !r.updated && !r.failed?.length) {
+        message.info('Нет КЕ, которым нужно установить значение');
+      }
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setSetting(false);
     }
   };
 
@@ -848,6 +913,97 @@ function InventoryCard() {
                   </ul>
                 ) : (
                   'Нет КЕ без номера под выбранные фильтры.'
+                )
+              }
+            />
+          )}
+
+          <Divider plain style={{ margin: '20px 0 12px' }}>
+            Массовое заполнение поля
+          </Divider>
+          <Typography.Text type="secondary">
+            Установить значение атрибута у всех КЕ под фильтрами выше (тип,
+            имя, локация). Пустые фильтры — все КЕ. Значение приводится к типу
+            атрибута (число, да/нет, дата <code>YYYY-MM-DD</code>, JSON,
+            список). Инвентарные номера — только кнопкой «Сгенерировать».
+          </Typography.Text>
+          <Space wrap style={{ marginTop: 12 }}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Поле (атрибут)"
+              style={{ minWidth: 240 }}
+              value={setFieldKey}
+              onChange={setSetFieldKey}
+              aria-label="Поле для массового заполнения"
+              options={fieldOptions}
+            />
+            <Input
+              allowClear
+              placeholder="Значение"
+              style={{ width: 220 }}
+              value={setValue}
+              onChange={(e) => setSetValue(e.target.value)}
+              aria-label="Значение поля"
+            />
+            <Button
+              onClick={() => onSetField(true)}
+              loading={setting}
+              disabled={!loaded || !setFieldKey}
+            >
+              Предпросмотр
+            </Button>
+            <Popconfirm
+              title="Заполнить поле у КЕ?"
+              description="Значение будет установлено у всех КЕ под выбранными фильтрами."
+              okText="Заполнить"
+              cancelText="Отмена"
+              onConfirm={() => onSetField(false)}
+            >
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={setting}
+                disabled={!loaded || !setFieldKey}
+              >
+                Заполнить
+              </Button>
+            </Popconfirm>
+          </Space>
+          {fillResult && (
+            <Alert
+              type={
+                fillResult.failed.length
+                  ? 'warning'
+                  : fillResult.updated
+                    ? 'success'
+                    : 'info'
+              }
+              showIcon
+              style={{ marginTop: 12 }}
+              message={`${
+                fillResult.dry_run ? 'Будет обновлено' : 'Обновлено'
+              }: ${fillResult.updated} из ${fillResult.matched}${
+                fillResult.skipped ? `, пропущено: ${fillResult.skipped}` : ''
+              }${
+                fillResult.failed.length
+                  ? `, ошибок: ${fillResult.failed.length}`
+                  : ''
+              }`}
+              description={
+                fillResult.failed.length ? (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {fillResult.failed.slice(0, 5).map((f) => (
+                      <li key={f.ci_id}>
+                        {f.ci_name ?? `КЕ #${f.ci_id}`}: {f.error}
+                      </li>
+                    ))}
+                  </ul>
+                ) : fillResult.sample.length ? (
+                  fillResult.sample.map((s) => s.ci_name).join(', ')
+                ) : (
+                  'Нет подходящих КЕ под фильтр.'
                 )
               }
             />
