@@ -268,7 +268,7 @@ if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/' &
 if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title не обновлён: ${doc.title}`);
 console.log('OK: реестр КЕ — таблица и пагинация загружены');
 // колонки из атрибутов: инвентарный номер и локация
-for (const col of ['Инвентарный №', 'Локация', 'МОЛ по бух.учёт'])
+for (const col of ['Инвентарный №', 'Локация', 'Код по БУ'])
   if (!text().includes(col)) throw new Error(`колонка «${col}» не выведена в реестре`);
 console.log('OK: реестр КЕ — breadcrumbs и заголовок вкладки');
 
@@ -331,8 +331,8 @@ if (colsWraps.length < 12 || !colsWraps.some((w) => w.textContent.trim() === 'О
   throw new Error(`в модалке экспорта нет полного списка колонок (${colsWraps.length})`);
 const createdWrap = colsWraps.find((w) => w.textContent.trim() === 'Создано');
 if (!createdWrap) throw new Error('в модалке экспорта нет колонки «Создано»');
-if (!colsWraps.some((w) => w.textContent.trim() === 'МОЛ по бух.учёт'))
-  throw new Error('в модалке экспорта нет колонки «МОЛ по бух.учёт» (bu_cod)');
+if (!colsWraps.some((w) => w.textContent.trim() === 'Код по БУ'))
+  throw new Error('в модалке экспорта нет колонки «Код по БУ» (bu_cod)');
 createdWrap.querySelector('.ant-checkbox-input').dispatchEvent(
   new window.MouseEvent('click', { bubbles: true }),
 );

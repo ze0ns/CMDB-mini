@@ -13,7 +13,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ## Session Handoff — 2026-12-07: поле bu_cod в реестре и экспорте — ВЫПОЛНЕНО
 
-Реестр КЕ: добавлена колонка «МОЛ по бух.учёт» (атрибут bu_cod; в живой
+Реестр КЕ: добавлена колонка «Код по БУ» (атрибут bu_cod; в живой
 БД так подписан во всех типах). Значение читается из attributes.bu_cod,
 пусто → «—». Колонка добавлена в COL_META (панель «Колонки») — по
 умолчанию видима (hiddenCols в localStorage её не содержит).
@@ -21,7 +21,7 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 Экспорт CSV: bu_cod добавлен в CSV_COLS фронта (чекбокс «МОЛ по
 бух.учёт», по умолчанию отмечен) и в whitelist серверного
 /api/ci/export (routers/ci.py: csv_headers + csv_value →
-attributes.bu_cod). Заголовок CSV — «МОЛ по бух.учёт». export.py НЕ
+attributes.bu_cod). Заголовок CSV — «Код по БУ». export.py НЕ
 трогали (там чужой WIP про метку deployment).
 
 Тесты: test_api_contract.py::test_ci_export_bu_cod_column (создаёт деф
@@ -29,7 +29,7 @@ bu_cod при необходимости, КЕ с bu_cod=БУ-42, cols=name,bu_c
 значение). pytest 331. Smoke: проверка колонки в реестре, наличия
 чекбокса в модалке экспорта (12 колонок) и bu_cod в cols запроса;
 admin+viewer ALL PASSED. Живой экспорт проверен curl:
-«Имя;МОЛ по бух.учёт».
+«Имя;Код по БУ».
 
 Коммит — только свои файлы (CIList.jsx, routers/ci.py,
 test_api_contract.py, ui_smoke.mjs, HANDOFF).

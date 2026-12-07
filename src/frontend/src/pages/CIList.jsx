@@ -33,7 +33,7 @@ const CSV_COLS = [
   { value: 'type', label: 'Тип' },
   { value: 'inv', label: 'Инвентарный №' },
   { value: 'location', label: 'Локация' },
-  { value: 'bu_cod', label: 'МОЛ по бух.учёт' },
+  { value: 'bu_cod', label: 'Код по БУ' },
   { value: 'status', label: 'Статус' },
   { value: 'ip', label: 'IP' },
   { value: 'os', label: 'ОС' },
@@ -46,7 +46,7 @@ const COL_META = [
   { key: 'type', label: 'Тип' },
   { key: 'inv', label: 'Инвентарный №' },
   { key: 'location', label: 'Локация' },
-  { key: 'bu_cod', label: 'МОЛ по бух.учёт' },
+  { key: 'bu_cod', label: 'Код по БУ' },
   { key: 'status', label: 'Статус' },
   { key: 'ip', label: 'IP' },
   { key: 'os', label: 'ОС' },
@@ -312,10 +312,10 @@ export default function CIList() {
       render: (_, row) => row.attributes?.locations ?? row.attributes?.location ?? '—',
     },
     {
-      title: 'МОЛ по бух.учёт',
+      title: 'Код по БУ',
       colKey: 'bu_cod',
       width: 120,
-      // МОЛ по бух.учёту хранится в атрибутах (bu_cod) — отдельной колонки в БД нет
+      // Код по БУ хранится в атрибутах (bu_cod) — отдельной колонки в БД нет
       render: (_, row) => row.attributes?.bu_cod ?? '—',
     },
     {

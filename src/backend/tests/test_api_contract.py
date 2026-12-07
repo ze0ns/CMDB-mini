@@ -207,7 +207,7 @@ def test_ci_export_csv_columns(client, auth, create_ci):
 
 
 def test_ci_export_bu_cod_column(client, auth):
-    """bu_cod (МОЛ по бух.учёту) — отдельная колонка CSV из attributes."""
+    """bu_cod (Код по БУ) — отдельная колонка CSV из attributes."""
     srv = next(
         t
         for t in client.get("/api/ci/types", headers=auth("admin")).json()
@@ -216,7 +216,7 @@ def test_ci_export_bu_cod_column(client, auth):
     if not any(d["key"] == "bu_cod" for d in srv["attribute_defs"]):
         r = client.post(
             f"/api/ci/types/{srv['id']}/attributes",
-            json={"key": "bu_cod", "label": "МОЛ по бух.учёт", "field_type": "string"},
+            json={"key": "bu_cod", "label": "Код по БУ", "field_type": "string"},
             headers=auth("admin"),
         )
         assert r.status_code == 201, r.text
@@ -239,7 +239,7 @@ def test_ci_export_bu_cod_column(client, auth):
     )
     assert resp.status_code == 200, resp.text
     lines = [ln for ln in resp.content.decode("utf-8-sig").split("\r\n") if ln]
-    assert lines[0] == "Имя;МОЛ по бух.учёт"
+    assert lines[0] == "Имя;Код по БУ"
     assert any("БУ-42" in ln for ln in lines[1:])
 
 
