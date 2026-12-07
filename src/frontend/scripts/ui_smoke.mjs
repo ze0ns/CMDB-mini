@@ -268,7 +268,7 @@ if (![...doc.querySelectorAll('a')].some((a) => a.getAttribute('href') === '/' &
 if (!doc.title.includes('Реестр КЕ')) throw new Error(`document.title не обновлён: ${doc.title}`);
 console.log('OK: реестр КЕ — таблица и пагинация загружены');
 // колонки из атрибутов: инвентарный номер и локация
-for (const col of ['Инвентарный №', 'Локация'])
+for (const col of ['Инвентарный №', 'Локация', 'МОЛ по бух.учёт'])
   if (!text().includes(col)) throw new Error(`колонка «${col}» не выведена в реестре`);
 console.log('OK: реестр КЕ — breadcrumbs и заголовок вкладки');
 
@@ -327,10 +327,12 @@ const expModal = await waitFor(
   'модалка «Экспорт CSV» с колонками не открылась',
 );
 const colsWraps = [...expModal.querySelectorAll('.ant-checkbox-wrapper')];
-if (colsWraps.length < 11 || !colsWraps.some((w) => w.textContent.trim() === 'Описание'))
+if (colsWraps.length < 12 || !colsWraps.some((w) => w.textContent.trim() === 'Описание'))
   throw new Error(`в модалке экспорта нет полного списка колонок (${colsWraps.length})`);
 const createdWrap = colsWraps.find((w) => w.textContent.trim() === 'Создано');
 if (!createdWrap) throw new Error('в модалке экспорта нет колонки «Создано»');
+if (!colsWraps.some((w) => w.textContent.trim() === 'МОЛ по бух.учёт'))
+  throw new Error('в модалке экспорта нет колонки «МОЛ по бух.учёт» (bu_cod)');
 createdWrap.querySelector('.ant-checkbox-input').dispatchEvent(
   new window.MouseEvent('click', { bubbles: true }),
 );
@@ -355,7 +357,7 @@ const expQs = new URLSearchParams(expReq.split('?')[1] || '');
 if (expQs.get('sort') !== 'name' || !expQs.has('order'))
   throw new Error(`R2-4: экспорт не наследует сортировку: ${expReq}`);
 const expCols = (expQs.get('cols') || '').split(',');
-if (expCols.includes('created_at') || !expCols.includes('description'))
+if (expCols.includes('created_at') || !expCols.includes('description') || !expCols.includes('bu_cod'))
   throw new Error(`R2-4: выбор колонок не передан: ${expReq}`);
 console.log(`OK: реестр КЕ — серверный экспорт CSV (${dl.getAttribute('download')}, ${expQs.get('sort')}/${expQs.get('order')}, колонки: ${expCols.length} без «Создано»)`);
 

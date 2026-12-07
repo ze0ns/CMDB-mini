@@ -570,6 +570,7 @@ def export_cis(
         "type": "Тип",
         "inv": "Инвентарный №",
         "location": "Локация",
+        "bu_cod": "МОЛ по бух.учёт",
         "status": "Статус",
         "ip": "IP",
         "os": "ОС",
@@ -606,6 +607,8 @@ def export_cis(
         if key == "location":
             attrs = r.attributes or {}
             return attrs.get("locations") or attrs.get("location") or ""
+        if key == "bu_cod":
+            return (r.attributes or {}).get("bu_cod") or ""
         if key == "status":
             return status_labels.get(
                 r.status.value if hasattr(r.status, "value") else str(r.status),

@@ -206,6 +206,43 @@ def test_ci_export_csv_columns(client, auth, create_ci):
     assert "hacker" in r.json()["detail"]
 
 
+def test_ci_export_bu_cod_column(client, auth):
+    """bu_cod (МОЛ по бух.учёту) — отдельная колонка CSV из attributes."""
+    srv = next(
+        t
+        for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "server"
+    )
+    if not any(d["key"] == "bu_cod" for d in srv["attribute_defs"]):
+        r = client.post(
+            f"/api/ci/types/{srv['id']}/attributes",
+            json={"key": "bu_cod", "label": "МОЛ по бух.учёт", "field_type": "string"},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 201, r.text
+    r = client.post(
+        "/api/ci",
+        json={
+            "name": "экспорт-бу",
+            "ci_type_id": srv["id"],
+            "status": "in_service",
+            "attributes": {"bu_cod": "БУ-42"},
+        },
+        headers=auth("engineer"),
+    )
+    assert r.status_code == 201, r.text
+
+    resp = client.get(
+        "/api/ci/export",
+        params={"q": "экспорт-бу", "cols": "name,bu_cod"},
+        headers=auth(),
+    )
+    assert resp.status_code == 200, resp.text
+    lines = [ln for ln in resp.content.decode("utf-8-sig").split("\r\n") if ln]
+    assert lines[0] == "Имя;МОЛ по бух.учёт"
+    assert any("БУ-42" in ln for ln in lines[1:])
+
+
 def test_ci_export_escapes_formulas(client, auth, create_ci):
     create_ci('=HYPERLINK("http://evil")', "server")
     resp = client.get("/api/ci/export", params={"q": "HYPERLINK"}, headers=auth())
