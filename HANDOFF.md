@@ -11,6 +11,42 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-08: этап 5 improvement-плана — декомпозиция Settings.jsx — ВЫПОЛНЕНО (`163881a`)
+
+Монолитный `src/frontend/src/pages/admin/Settings.jsx` (2111 строк) разбит на
+13 файлов в новой директории `src/frontend/src/pages/admin/settings/`:
+
+- `shared.jsx` — общие сущности: хук `useSettingsLoader(url, form)` и компонент
+  `LifecycleSection({ title, stages, setStages })` (используются несколькими карточками);
+- по одной карточке в файле: `ZabbixCard`, `ZabbixMappingCard`, `AdCard`, `AuthCard`,
+  `OrgCard`, `InventoryCard`, `QrCard`, `CartLifecycleCard`, `CartInventoryCard`,
+  `LifecycleCard`, `CartPagesCard`;
+- `IntegrationTokensCard.jsx` — вместе со своими хелперами `TOKEN_FIELDS`,
+  `DEFAULT_TOKEN_FIELDS` и `expiryCell` (внутри одного файла, намеренно не вынесены);
+- `Settings.jsx` оставлен контейнером (~98 строк): Tabs + PageHeader + рендер карточек.
+
+Правила разреза: поведение не менялось ни в одной строке — побайтовая сверка всех
+17 объявлений (AST через espree) подтвердила эквивалентность с версией из HEAD.
+Импорты в новых файлах генерируются автоматически по факту использования, только
+необходимые; относительные пути (`../../api`) скорректированы на `../../../api`.
+
+**Незакоммиченный WIP пользователя (не трогать):** в `settings/ZabbixMappingCard.jsx`
+строка 145 — `emptyText="Правил пока нет"` вместо `"Правила не заданы"`. В коммит
+вошёл оригинальный текст; правка пользователя сохранена как рабочее изменение.
+Также незакоммичен чужой WIP: `export.py`, `App.jsx`, `AppLayout.jsx`, `DataTable.jsx`,
+`GlobalSearch.jsx`, `GroupedTable.jsx`, `index.css`, `CICard.jsx`, `Dashboard.jsx`,
+`ItAssets.jsx`, `Licenses.jsx`, `Login.jsx`, `Topology.jsx`, `Sync.jsx`, `.opencode/`.
+
+Гейты пройдены: eslint (0 ошибок), vitest 28/28, vite build ✓,
+smoke admin ALL PASSED, smoke viewer (UI_VIEWER=1) ALL PASSED. Бэкенд не менялся.
+
+Осталось по improvement-плану: этапы 1–3 (пиннинг зависимостей, .gitignore,
+разгрузка HANDOFF.md — сейчас файл содержит ~640 строк исторических сессий;
+рекомендуется вынести в `docs/handoff-history/` и оставить актуальные ~2 секции)
+и консолидация CI-воркфлоу.
+
+---
+
 ## Session Handoff — 2026-12-07: массовое заполнение поля КЕ — ВЫПОЛНЕНО
 
 В карточке «Инвентарные номера» (Настройки → «Документы и номера»)
