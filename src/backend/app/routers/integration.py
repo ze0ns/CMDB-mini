@@ -180,6 +180,13 @@ def list_cis_by_responsible(
         default=None, ge=1,
         description="Стабильный ключ: id сотрудника из справочника",
     ),
+    employee_email: str | None = Query(
+        default=None,
+        description=(
+            "Точный email сотрудника (без учёта регистра); "
+            "резолвится в employee_id по справочнику"
+        ),
+    ),
     match: Literal["exact", "contains"] = Query(
         default="exact",
         description="exact — полное совпадение ФИО, contains — подстрока",
@@ -196,9 +203,10 @@ def list_cis_by_responsible(
     page_size: int = Query(default=50, ge=1, le=200),
     token_payload: dict = Depends(require_scope("ci:read")),
 ):
-    """КЕ по ответственному: ``managed_by`` (ФИО) и/или ``employee_id``.
+    """КЕ по ответственному: ``managed_by`` (ФИО), ``employee_id`` и/или
+    ``employee_email`` (точный email, резолвится в ``employee_id``).
 
-    Хотя бы один из двух параметров обязателен. Остальные фильтры
+    Хотя бы один из трёх параметров обязателен. Остальные фильтры
     (``status``, ``updated_since``) комбинируются по AND. Поле ``ip``
     отдаётся только если оно включено в ``fields`` токена.
     """
@@ -214,9 +222,33 @@ def list_cis_by_responsible(
     if employee_id is not None:
         conditions.append(CI.employee_id == employee_id)
 
+    if employee_email is not None:
+        key = employee_email.strip().lower()
+        if not key:
+            raise HTTPException(422, "employee_email: пустое значение")
+        emp = db.scalar(
+            select(Employee).where(func.lower(Employee.email) == key)
+        )
+        if emp is None:
+            raise HTTPException(
+                422, f"Сотрудник с email {employee_email!r} не найден"
+            )
+        dups = db.scalar(
+            select(func.count(Employee.id)).where(
+                func.lower(Employee.email) == key, Employee.id != emp.id
+            )
+        ) or 0
+        if dups:
+            raise HTTPException(
+                422,
+                f"Email {employee_email!r} встречается у {dups + 1} "
+                "сотрудников — используйте employee_id",
+            )
+        conditions.append(CI.employee_id == emp.id)
+
     if not conditions:
         raise HTTPException(
-            422, "Укажите ответственного: managed_by или employee_id"
+            422, "Укажите ответственного: managed_by, employee_id или employee_email"
         )
 
     statuses = _parse_statuses(status)

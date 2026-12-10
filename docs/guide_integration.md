@@ -83,12 +83,13 @@ curl -s \
 ### 3.1 `GET /api/integration/v1/cis`
 
 Список КЕ по ответственному. Обязателен хотя бы один из параметров
-`managed_by` / `employee_id`.
+`managed_by` / `employee_id` / `employee_email`.
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `managed_by` | string | — | ФИО ответственного. Регистр и повторные пробелы не важны |
 | `employee_id` | int ≥ 1 | — | Стабильный ключ: `id` сотрудника из справочника |
+| `employee_email` | string | — | Точный email сотрудника (без учёта регистра); резолвится в `employee_id` по справочнику. Подстрока НЕ ищется. Неизвестный email или дубликат → `422` |
 | `match` | `exact` / `contains` | `exact` | `exact` — полное совпадение нормализованного ФИО; `contains` — подстрока |
 | `status` | CSV | — | Ключи статусов: `purchased,deployment,in_service,repair,archive` |
 | `updated_since` | ISO 8601 | — | Только КЕ, изменённые не раньше момента (например, `2026-12-01T00:00:00Z`) |
@@ -113,6 +114,10 @@ curl -H "Authorization: Bearer $TOK" \
 # инкрементальная выгрузка по стабильному employee_id
 curl -H "Authorization: Bearer $TOK" \
   "https://cmdb.example.local/api/integration/v1/cis?employee_id=17&updated_since=2026-12-01T00:00:00Z&page_size=200"
+
+# всё оборудование сотрудника по точному email (одношагово)
+curl -H "Authorization: Bearer $TOK" \
+  "https://cmdb.example.local/api/integration/v1/cis?employee_email=petrov_kv@ptgs.ru"
 ```
 
 ### 3.2 `GET /api/integration/v1/responsibles`
@@ -146,7 +151,7 @@ curl -H "Authorization: Bearer $TOK" \
 
 `normalized` — ключ сопоставления: используйте его, если хотите связать
 строки из разных источников; для запросов в `/cis` передавайте исходное
-`managed_by` или `employee_id`.
+`managed_by` или `employee_id` (либо `employee_email`).
 
 ---
 
@@ -178,7 +183,7 @@ curl -H "Authorization: Bearer $TOK" \
 |---|---|---|
 | `401` | Нет заголовка, битый/просроченный/отозванный токен | Проверьте `Authorization: Bearer …`; при отзыве — выпустите новый |
 | `403` | В токене нет права `ci:read` (или `typ` не `integration`) | Выпустите токен с `ci:read` |
-| `422` | Нет `managed_by` и `employee_id`; пустое ФИО; неизвестный `status`; `page_size` вне диапазона | Исправьте параметры |
+| `422` | Нет `managed_by`, `employee_id` и `employee_email`; пустое ФИО/email; неизвестный `status` или email; дубликат email; `page_size` вне диапазона | Исправьте параметры |
 | `429` | Превышен лимит запросов | Подождите время из заголовка `Retry-After` (секунды) |
 
 **Лимит запросов:** по умолчанию **60 запросов в минуту на один токен**

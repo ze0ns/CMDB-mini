@@ -11,6 +11,53 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-10: одношаговый доступ «email → оборудование сотрудника» — ВЫПОЛНЕНО
+
+Добавлены два способа получить список КЕ, закреплённых за сотрудником, зная
+только его email (раньше требовалась цепочка «поиск по q → id → /cis»):
+
+1. **Внутренний API:** `GET /api/employees/by-email/{email}/cis` — точное
+   сопоставление email без учёта регистра (`lower(employee.email)`), строгая
+   семантика (подстрока ≠ совпадение, в отличие от `q`). Ответ —
+   `Page[CIOut]`, как у соседнего `/employees/{id}/cis` (общий хелпер
+   `_cis_page`, учитывает fallback `managed_by` через `_responsible_filter`).
+   Ошибки: 404 — email не найден; 409 — email у нескольких сотрудников
+   (данные AD не гарантируют уникальность) с подсказкой уточнить по id;
+   422 — пустое значение.
+2. **Интеграционный API:** параметр `employee_email` в
+   `GET /api/integration/v1/cis` (scope `ci:read`) — резолвится в
+   `employee_id` по справочнику; неизвестный email / дубликат / пустое
+   значение → 422. Теперь обязателен хотя бы один из трёх идентификаторов:
+   `managed_by` / `employee_id` / `employee_email`.
+
+Тесты (+3, всего 337 passed): `test_cis_by_email_exact_one_step`,
+`test_cis_by_email_duplicate_returns_409` (tests/test_employees.py),
+`test_v1_employee_email_exact` (tests/test_integration_cis.py).
+Документация: `docs/guide_integration.md` — таблица параметров, пример
+curl, таблица ошибок.
+
+Известные ограничения (осознанно не закрывались): индекс по
+`lower(email)` не создавался (справочник ~83 записи, seq-scan дёшев);
+fallback-канал `managed_by` в `_responsible_filter` по-прежнему
+регистрозависим (`==`), в отличие от нормализации в интеграционном `/cis`
+— расхождение поведение существующих эндпоинтов не менял. RBAC: чтение
+доступно любой аутентифицированной роли (как и раньше).
+
+Гейты: pytest 337 passed; eslint 0; vitest 28/28; vite build ✓;
+smoke admin ALL PASSED; smoke viewer ALL PASSED; деплой backend +
+рестарт nginx (после пересоздания backend-контейнера nginx обязан
+рестартаться — кэширует IP upstream'ов, без этого :443 даёт 502).
+Живая проверка: `by-email/petrov_kv@ptgs.ru/cis` → 158 КЕ одним запросом.
+
+Незакоммиченный WIP пользователя (не трогать): `settings/ZabbixMappingCard.jsx`
+строка 145 — `emptyText="Правил пока нет"`; чужой WIP: `export.py`,
+`App.jsx`, `AppLayout.jsx`, `DataTable.jsx`, `GlobalSearch.jsx`,
+`GroupedTable.jsx`, `index.css`, `CICard.jsx`, `Dashboard.jsx`,
+`ItAssets.jsx`, `Licenses.jsx`, `Login.jsx`, `Topology.jsx`, `Sync.jsx`,
+`status.js`, `.opencode/`.
+
+---
+
 ## Session Handoff — 2026-12-08: этап 5 improvement-плана — декомпозиция Settings.jsx — ВЫПОЛНЕНО (`163881a`)
 
 Монолитный `src/frontend/src/pages/admin/Settings.jsx` (2111 строк) разбит на

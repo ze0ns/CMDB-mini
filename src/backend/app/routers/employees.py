@@ -221,20 +221,8 @@ def trigger_employee_sync(db: DbSession, user: CurrentUser):
     return result
 
 
-@router.get(
-    "/{employee_id}/cis",
-    response_model=Page[CIOut],
-    summary="КЕ, закреплённые за сотрудником",
-)
-def employee_cis(
-    employee_id: int,
-    db: DbSession,
-    page: PageParam = 1,
-    page_size: PageSizeParam = 50,
-):
-    emp = db.get(Employee, employee_id)
-    if emp is None:
-        raise HTTPException(404, "Сотрудник не найден")
+def _cis_page(db, emp: Employee, page: int, page_size: int) -> Page[CIOut]:
+    """Общая пагинация КЕ, закреплённых за сотрудником (см. _responsible_filter)."""
     cond = _responsible_filter(emp)
     total = db.scalar(select(func.count(CI.id)).where(cond)) or 0
     rows = db.scalars(
@@ -250,6 +238,59 @@ def employee_cis(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get(
+    "/{employee_id}/cis",
+    response_model=Page[CIOut],
+    summary="КЕ, закреплённые за сотрудником",
+)
+def employee_cis(
+    employee_id: int,
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+):
+    emp = db.get(Employee, employee_id)
+    if emp is None:
+        raise HTTPException(404, "Сотрудник не найден")
+    return _cis_page(db, emp, page, page_size)
+
+
+@router.get(
+    "/by-email/{email}/cis",
+    response_model=Page[CIOut],
+    summary="КЕ сотрудника по точному email (одношагово)",
+)
+def employee_cis_by_email(
+    email: str,
+    db: DbSession,
+    page: PageParam = 1,
+    page_size: PageSizeParam = 50,
+):
+    """Список КЕ, закреплённых за сотрудником с указанным email.
+
+    Сопоставление строгое: полное совпадение без учёта регистра
+    (``lower(employee.email)``). Подстрока НЕ считается совпадением —
+    в отличие от ``q`` в списке сотрудников. Если email встречается
+    у нескольких сотрудников (данные AD не гарантируют уникальность), возвращается
+    409 — потребитель должен уточнить сотрудника по ``id``.
+    """
+    key = (email or "").strip().lower()
+    if not key:
+        raise HTTPException(422, "email: пустое значение")
+    emps = db.scalars(
+        select(Employee).where(func.lower(Employee.email) == key)
+    ).all()
+    if not emps:
+        raise HTTPException(404, "Сотрудник с таким email не найден")
+    if len(emps) > 1:
+        raise HTTPException(
+            409,
+            f"Email встречается у {len(emps)} сотрудников — "
+            "уточните сотрудника по id (/api/employees?q=...)",
+        )
+    return _cis_page(db, emps[0], page, page_size)
 
 
 @router.get(

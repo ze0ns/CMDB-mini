@@ -604,3 +604,59 @@ def test_movements_journal(client, auth, ci_type_id):
 
 def test_movements_journal_requires_auth(client):
     assert client.get("/api/movements").status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Одношаговый доступ «email -> КЕ сотрудника» (/by-email/{email}/cis)
+# ---------------------------------------------------------------------------
+def test_cis_by_email_exact_one_step(client, auth, db, create_ci):
+    r = client.post(
+        "/api/employees",
+        json={"full_name": "Петров Пётр", "email": "petrov_p@example.com"},
+        headers=auth("admin"),
+    )
+    assert r.status_code == 201, r.text
+    eid = r.json()["id"]
+
+    ci = create_ci("WS-EMAIL-1", type_code="workstation")
+    row = db.get(CI, ci["id"])
+    row.employee_id = eid
+    db.commit()
+
+    # точный email, регистр не важен — один запрос
+    r = client.get(
+        "/api/employees/by-email/Petrov_P@example.COM/cis", headers=auth("viewer")
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == 1
+    assert body["items"][0]["name"] == "WS-EMAIL-1"
+
+    # подстрока НЕ считается совпадением (строгая семантика, в отличие от q)
+    r = client.get("/api/employees/by-email/petrov_p/cis", headers=auth("viewer"))
+    assert r.status_code == 404
+
+    # неизвестный email — 404
+    r = client.get(
+        "/api/employees/by-email/net@example.com/cis", headers=auth("viewer")
+    )
+    assert r.status_code == 404
+
+    # пустое значение (пробелы) — 422
+    r = client.get("/api/employees/by-email/%20%20/cis", headers=auth("viewer"))
+    assert r.status_code == 422
+
+
+def test_cis_by_email_duplicate_returns_409(client, auth):
+    for name in ("Дублев Алексей", "Дублев Борис"):
+        r = client.post(
+            "/api/employees",
+            json={"full_name": name, "email": "dup@example.com"},
+            headers=auth("admin"),
+        )
+        assert r.status_code == 201, r.text
+    r = client.get(
+        "/api/employees/by-email/dup@example.com/cis", headers=auth("viewer")
+    )
+    assert r.status_code == 409
+    assert "id" in r.json()["detail"]

@@ -616,3 +616,48 @@ def test_managed_by_lower_index_exists(db):
         )
     ).all()
     assert rows
+
+
+def test_v1_employee_email_exact(client, auth, db, create_ci):
+    """employee_email — точный email (lower), резолвится в employee_id."""
+    from app.models import CI, Employee
+
+    emp = Employee(full_name="Смирнова Анна", email="smirnov_a@example.com")
+    db.add(emp)
+    db.commit()
+    db.refresh(emp)
+
+    a = create_ci("V1-EMAIL", "server")
+    row = db.get(CI, a["id"])
+    row.employee_id = emp.id
+    db.commit()
+
+    token = _issue(db)
+    h = _bearer(token)
+
+    # регистр не важен
+    r = client.get(
+        INTEGRATION_CIS,
+        params={"employee_email": "Smirnov_A@EXAMPLE.COM"},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == 1
+    assert body["items"][0]["name"] == "V1-EMAIL"
+
+    # неизвестный email — 422 (не «вся база»)
+    r = client.get(
+        INTEGRATION_CIS, params={"employee_email": "net@example.com"}, headers=h
+    )
+    assert r.status_code == 422, r.text
+
+    # пустое значение — 422
+    r = client.get(INTEGRATION_CIS, params={"employee_email": " "}, headers=h)
+    assert r.status_code == 422
+
+    # employee_email сам по себе — достаточный идентификатор (не 422 «укажите»)
+    r = client.get(
+        INTEGRATION_CIS, params={"employee_email": "smirnov_a@example.com"}, headers=h
+    )
+    assert r.status_code == 200
