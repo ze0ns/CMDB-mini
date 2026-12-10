@@ -34,7 +34,9 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 `test_cis_by_email_duplicate_returns_409` (tests/test_employees.py),
 `test_v1_employee_email_exact` (tests/test_integration_cis.py).
 Документация: `docs/guide_integration.md` — таблица параметров, пример
-curl, таблица ошибок.
+curl, таблица ошибок; отдельный гайд для потребителей —
+`docs/guide_employee_cis_by_email.md` (оба способа, контракты ответов,
+примеры с реальными данными, ограничения).
 
 Известные ограничения (осознанно не закрывались): индекс по
 `lower(email)` не создавался (справочник ~83 записи, seq-scan дёшев);
