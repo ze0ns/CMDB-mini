@@ -11,6 +11,42 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-10: «Администрирование → Сервисные токены» — ВЫПОЛНЕНО (`2092f55`)
+
+Пользователь попросил «пункт в настройках, где можно получить сервисный JWT».
+Функция уже существовала (карточка `IntegrationTokensCard` во вкладке
+«Интеграции» настроек: выпуск с однократным показом, список, ротация, отзыв,
+лимит 5). По уточняющему вопросу пользователь выбрал **отдельный пункт меню**,
+сделано:
+
+- новая страница `src/frontend/src/pages/admin/ServiceTokens.jsx` — обёртка
+  (PageHeader + breadcrumbs + существующая карточка; единый источник, вкладка
+  в настройках сохранена, смок №27 не затронут);
+- роут `/admin/tokens` под `AdminRoute` в `App.jsx`;
+- пункт «Сервисные токены» (иконка `KeyOutlined`) в `ADMIN_ITEMS` после
+  «Настройки» — группа «Администрирование» и так рендерится только `isAdmin`.
+
+**Техника коммита при чужом WIP:** `App.jsx` и `AppLayout.jsx` содержали
+незакоммиченные правки темы/лейаутов (не мои). Порядок: рабочие копии
+(WIP+мои правки) → `/tmp/opencode/*.wipmine.jsx`; `git checkout HEAD --` оба
+файла; повторные правки только своих hunks на HEAD-версии (якоря импортов
+отличаются: WIP переставил `ShoppingCartOutlined`); коммит; восстановление
+рабочих копий из /tmp. В коммите — только мои 11 строк; WIP живёт в рабочем
+дереве как прежде.
+
+Гейты: eslint 0; vitest 28/28; vite build ✓; деплой frontend + рестарт nginx
+(обязателен после пересоздания контейнеров — кэш IP upstream'ов);
+smoke admin ALL PASSED; smoke viewer ALL PASSED. В контейнере подтверждён
+чанк `ServiceTokens-C2mtN7G8.js`, index-хэш совпадает со свежей сборкой.
+
+Незакоммиченный WIP пользователя (не трогать): `settings/ZabbixMappingCard.jsx`
+(`emptyText="Правил пока нет"`), чужой WIP: `export.py`, `App.jsx` (тема),
+`AppLayout.jsx` (лейаут), `DataTable.jsx`, `GlobalSearch.jsx`, `GroupedTable.jsx`,
+`index.css`, `CICard.jsx`, `Dashboard.jsx`, `ItAssets.jsx`, `Licenses.jsx`,
+`Login.jsx`, `Topology.jsx`, `Sync.jsx`, `status.js`, `.opencode/`.
+
+---
+
 ## Session Handoff — 2026-12-10: одношаговый доступ «email → оборудование сотрудника» — ВЫПОЛНЕНО
 
 Добавлены два способа получить список КЕ, закреплённых за сотрудником, зная
