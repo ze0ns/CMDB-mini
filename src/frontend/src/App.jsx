@@ -34,6 +34,7 @@ const Settings = lazy(() => import('./pages/admin/Settings'));
 const Sync = lazy(() => import('./pages/admin/Sync'));
 const Audit = lazy(() => import('./pages/admin/Audit'));
 const InventoryIssued = lazy(() => import('./pages/admin/InventoryIssued'));
+const ServiceTokens = lazy(() => import('./pages/admin/ServiceTokens'));
 
 function Spinner() {
   return (
@@ -156,6 +157,14 @@ export default function App() {
                 element={
                   <AdminRoute>
                     <Settings />
+                  </AdminRoute>
+                }
+              />
+              <Route
+                path="/admin/tokens"
+                element={
+                  <AdminRoute>
+                    <ServiceTokens />
                   </AdminRoute>
                 }
               />
