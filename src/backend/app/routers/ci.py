@@ -1,6 +1,7 @@
 """Реестр КЕ: список с фильтрацией, карточка, CRUD, граф топологии."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from datetime import datetime, timezone
@@ -555,8 +556,11 @@ def export_cis(
     cols: str | None = Query(
         default=None,
         max_length=256,
-        description="Колонки CSV через запятую (ключи из CSV_COL_HEADERS); "
-        "пусто — набор по умолчанию",
+        description=(
+            "Колонки CSV через запятую (ключи из CSV_COL_HEADERS); "
+            "«attrs» — все атрибуты КЕ из отфильтрованного набора; "
+            "пусто — набор по умолчанию"
+        ),
     ),
 ):
     conds = _ci_conditions(q, status, os, ip, location)
@@ -577,6 +581,9 @@ def export_cis(
         "managed_by": "Ответственный",
         "description": "Описание",
         "created_at": "Создано",
+        "type_code": "Код типа",
+        "updated_at": "Обновлено",
+        "zabbix_host_id": "Zabbix hostid",
     }
     csv_default = ("id", "name", "type", "status", "ip", "os", "managed_by", "description", "created_at")
     keys: list[str] = []
@@ -585,14 +592,57 @@ def export_cis(
             k = raw.strip()
             if not k:
                 continue
-            if k not in csv_headers:
+            if k != "attrs" and k not in csv_headers:
                 raise HTTPException(422, f"Неизвестная колонка CSV: «{k}»")
             if k not in keys:
                 keys.append(k)
     if not keys:
         keys = list(csv_default)
 
-    def csv_value(key: str, r, status_labels: dict) -> object:
+    # «attrs» — динамическое разворачивание: все ключи атрибутов, присутствующие
+    # в отфильтрованном наборе (jsonb_object_keys, один SQL-запрос до стриминга).
+    # Шапка — label из конструктора атрибутов (AttributeDef), фолбэк — сам ключ.
+    # Ключи, уже выбранные фиксированными колонками (inv/location/bu_cod/ip/os),
+    # не дублируются.
+    attr_headers: dict[str, str] = {}
+    columns: list[tuple[str, str]] = []  # ("fixed" | "attr", ключ)
+    if "attrs" in keys:
+        attr_stmt = select(func.jsonb_object_keys(CI.attributes).label("k"))
+        for cond in conds:
+            attr_stmt = attr_stmt.where(cond)
+        if type:
+            attr_stmt = attr_stmt.join(
+                CIType, CI.ci_type_id == CIType.id
+            ).where(CIType.code == type)
+        with SessionLocal() as s:
+            attr_keys = sorted({row[0] for row in s.execute(attr_stmt).all()})
+            label_map: dict[str, str] = {}
+            defs = s.execute(
+                select(AttributeDef.key, AttributeDef.label).order_by(AttributeDef.id)
+            ).all()
+            for k, lab in defs:
+                label_map.setdefault(k, lab)
+            attr_headers = {k: label_map.get(k, k) for k in attr_keys}
+        for k in keys:
+            if k == "attrs":
+                for ak in attr_keys:
+                    if ak not in keys:
+                        columns.append(("attr", ak))
+            else:
+                columns.append(("fixed", k))
+    else:
+        columns = [("fixed", k) for k in keys]
+
+    def csv_value(kind: str, key: str, r, status_labels: dict) -> object:
+        if kind == "attr":
+            v = (r.attributes or {}).get(key)
+            if v is None:
+                return ""
+            if isinstance(v, bool):
+                return "Да" if v else "Нет"
+            if isinstance(v, (dict, list)):
+                return json.dumps(v, ensure_ascii=False)
+            return v
         if key == "id":
             return r.id
         if key == "name":
@@ -624,6 +674,12 @@ def export_cis(
             return r.description or ""
         if key == "created_at":
             return csvx.fmt_dt(r.created_at)
+        if key == "type_code":
+            return r.type_code or ""
+        if key == "updated_at":
+            return csvx.fmt_dt(r.updated_at)
+        if key == "zabbix_host_id":
+            return r.zabbix_host_id or ""
         raise KeyError(key)  # непройденный whitelist — защита от рассинхрона
 
     def make_rows(page: int, page_size: int):
@@ -633,11 +689,14 @@ def export_cis(
                     CI.id,
                     CI.name,
                     CIType.name.label("type_name"),
+                    CIType.code.label("type_code"),
                     CI.status,
                     CI.attributes,
                     CI.description,
                     CI.managed_by,
                     CI.created_at,
+                    CI.updated_at,
+                    CI.zabbix_host_id,
                 )
                 .join(CIType, CI.ci_type_id == CIType.id)
             )
@@ -649,12 +708,15 @@ def export_cis(
             # подписи этапов — из настройки `lifecycle` (дефолт = export.py)
             status_labels = lifecycle.labels(s, "ci")
             return [
-                [csv_value(k, r, status_labels) for k in keys]
+                [csv_value(kind, k, r, status_labels) for kind, k in columns]
                 for r in s.execute(stmt).all()
             ]
 
     return csvx.csv_stream_response(
-        [csv_headers[k] for k in keys],
+        [
+            csv_headers[k] if kind == "fixed" else attr_headers[k]
+            for kind, k in columns
+        ],
         make_rows,
         "cmdb_ci",
     )

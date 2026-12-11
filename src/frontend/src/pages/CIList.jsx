@@ -27,7 +27,9 @@ const GROUP_PAGE = 50; // R2-5: строк на группу при сервер
 
 // Колонки CSV-экспорта: ключи = параметр cols бэкенда (/api/ci/export),
 // порядок = порядок в файле. inv/location — паритет с колонками реестра.
-const CSV_COLS = [
+// attrs — особый кейс: разворачивается бэкендом во все ключи атрибутов
+// отфильтрованного набора (шапки — из конструктора атрибутов).
+const CSV_COLS_BASE = [
   { value: 'id', label: 'ID' },
   { value: 'name', label: 'Имя' },
   { value: 'type', label: 'Тип' },
@@ -40,6 +42,13 @@ const CSV_COLS = [
   { value: 'managed_by', label: 'Ответственный' },
   { value: 'description', label: 'Описание' },
   { value: 'created_at', label: 'Создано' },
+];
+const CSV_COLS = [
+  ...CSV_COLS_BASE,
+  { value: 'type_code', label: 'Код типа' },
+  { value: 'updated_at', label: 'Обновлено' },
+  { value: 'zabbix_host_id', label: 'Zabbix hostid' },
+  { value: 'attrs', label: 'Все атрибуты (динамически)' },
 ];
 
 const COL_META = [
@@ -69,7 +78,7 @@ export default function CIList() {
   const [grouped, setGrouped] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportCols, setExportCols] = useState(CSV_COLS.map((c) => c.value));
+  const [exportCols, setExportCols] = useState(CSV_COLS_BASE.map((c) => c.value));
 
   useDocumentTitle('Реестр КЕ');
 
@@ -666,7 +675,9 @@ export default function CIList() {
         <Space direction="vertical" size="small" style={{ width: '100%' }}>
           <Typography.Text type="secondary">
             Выгрузка наследует фильтры и сортировку реестра (серверно, весь
-            отфильтрованный набор). Отметьте колонки файла:
+            отфильтрованный набор). Отметьте колонки файла. «Все атрибуты»
+            разворачивается во все параметры типов КЕ, присутствующие в
+            выборке (заголовки — из конструктора атрибутов):
           </Typography.Text>
           <Checkbox.Group
             aria-label="Колонки CSV"

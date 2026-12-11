@@ -243,6 +243,89 @@ def test_ci_export_bu_cod_column(client, auth):
     assert any("БУ-42" in ln for ln in lines[1:])
 
 
+def test_ci_export_all_attributes(client, auth, create_ci):
+    """cols=attrs — разворачивание ВСЕХ атрибутов отфильтрованного набора:
+    шапки из конструктора атрибутов, bool → Да/Нет, json → строка JSON."""
+    srv = next(
+        t
+        for t in client.get("/api/ci/types", headers=auth("admin")).json()
+        if t["code"] == "server"
+    )
+    for key, label, ftype in (
+        ("smoke_param", "Смоук-параметр", "string"),
+        ("smoke_bool", "Смоук-булево", "boolean"),
+        ("smoke_json", "Смоук-джейсон", "json"),
+        ("inv", "Инвентарный №", "string"),
+    ):
+        if not any(d["key"] == key for d in srv["attribute_defs"]):
+            r = client.post(
+                f"/api/ci/types/{srv['id']}/attributes",
+                json={"key": key, "label": label, "field_type": ftype},
+                headers=auth("admin"),
+            )
+            assert r.status_code == 201, r.text
+    ci = create_ci(
+        "экспорт-атрибуты",
+        "server",
+        attributes={
+            "smoke_param": "значение-SMOKE",
+            "smoke_bool": True,
+            "smoke_json": {"a": 1},
+            "inv": "ИНВ-ATT-1",
+        },
+    )
+    assert ci
+
+    resp = client.get(
+        "/api/ci/export",
+        params={"q": "экспорт-атрибуты", "cols": "name,attrs"},
+        headers=auth(),
+    )
+    assert resp.status_code == 200, resp.text
+    lines = [ln for ln in resp.content.decode("utf-8-sig").split("\r\n") if ln]
+    header = lines[0].split(";")
+    assert header[0] == "Имя"
+    assert "Смоук-параметр" in header  # label из AttributeDef, а не ключ
+    assert "Смоук-булево" in header
+    assert "Смоук-джейсон" in header
+    row = next(ln for ln in lines[1:] if "экспорт-атрибуты" in ln)
+    assert "значение-SMOKE" in row
+    assert ";Да;" in f";{row};"  # bool → Да
+    # json → строка JSON; csv.writer кавычает ячейку и удваивает кавычки
+    assert '{""a"": 1}' in row
+    # фильтр наследуется: ключи атрибутов только из отфильтрованного набора
+    resp2 = client.get(
+        "/api/ci/export",
+        params={"q": "нет-таких-ки-атриб", "cols": "name,attrs"},
+        headers=auth(),
+    )
+    assert resp2.content.decode("utf-8-sig").split("\r\n")[0] == "Имя"
+
+    # дедупликация: inv выбран фиксированной колонкой — attrs его не дублирует
+    resp3 = client.get(
+        "/api/ci/export",
+        params={"q": "экспорт-атрибуты", "cols": "inv,attrs"},
+        headers=auth(),
+    )
+    header3 = resp3.content.decode("utf-8-sig").split("\r\n")[0].split(";")
+    assert header3.count("Инвентарный №") == 1
+    assert "inv" not in header3
+
+
+def test_ci_export_new_fixed_columns(client, auth, create_ci):
+    """type_code / updated_at / zabbix_host_id — новые фиксированные колонки."""
+    create_ci("экспорт-фикс-колонки", "server")
+    resp = client.get(
+        "/api/ci/export",
+        params={"q": "экспорт-фикс-колонки", "cols": "type_code,updated_at,zabbix_host_id"},
+        headers=auth(),
+    )
+    assert resp.status_code == 200, resp.text
+    lines = [ln for ln in resp.content.decode("utf-8-sig").split("\r\n") if ln]
+    assert lines[0] == "Код типа;Обновлено;Zabbix hostid"
+    assert any(ln.startswith("server;") for ln in lines[1:])
+
+
 def test_ci_export_escapes_formulas(client, auth, create_ci):
     create_ci('=HYPERLINK("http://evil")', "server")
     resp = client.get("/api/ci/export", params={"q": "HYPERLINK"}, headers=auth())

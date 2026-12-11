@@ -11,6 +11,49 @@ Full requirements: `TZ_CMDB_Portal.docx` (source) and `TZ_CMDB_Portal.txt` (extr
 
 ---
 
+## Session Handoff — 2026-12-11: экспорт ВСЕХ параметров КЕ из «Реестра КЕ» — ВЫПОЛНЕНО
+
+Расширен серверный CSV-экспорт `GET /api/ci/export` (app/routers/ci.py):
+
+1. **Динамическая колонка `cols=attrs`** — разворачивается во все ключи
+   атрибутов (JSONB), присутствующие в **отфильтрованном** наборе
+   (`jsonb_object_keys`, один SQL-запрос до стриминга, сортировка по ключу).
+   Шапки берутся из конструктора атрибутов (`AttributeDef.label`, фолбэк —
+   ключ). Дедупликация: ключи, уже выбранные фиксированными колонками
+   (inv/location/bu_cod/ip/os), не дублируются. Форматирование значений:
+   bool → «Да/Нет», dict/list → JSON-строка, None → "".
+2. **Новые фиксированные колонки**: `type_code` («Код типа»),
+   `updated_at` («Обновлено»), `zabbix_host_id` («Zabbix hostid»).
+3. Дефолтный набор колонок и контракт существующих вызовов НЕ изменены
+   (смоки/тесты R2-4 проходят как были).
+
+Фронт (`pages/CIList.jsx`): `CSV_COLS_BASE` (старые 12 — прежний пресет
+выбора) + 3 новые фиксированные + опция «Все атрибуты (динамически)»
+(`attrs`); подсказка в модалке экспорта о динамическом разворачивании.
+
+Тесты (+2, всего 339 passed): `test_ci_export_all_attributes` (шапки из
+AttributeDef, Да/Нет, JSON-ячейка в кавычении csv.writer, фильтр наследуется,
+дедупликация inv), `test_ci_export_new_fixed_columns`. Нюанс тестовой БД:
+у типа `server` в тест-контейнере дефолтно НЕТ attribute_defs — валидация
+атрибутов отключена (`if not defs: return`), поэтому тест сам создаёт дефы
+(включая `inv`), иначе новый `inv`-атрибут КЕ отвергается 422.
+
+Живая проверка: `cols=name,attrs&type=server` → шапка из реальных лейблов
+(CPU (ядер), RAM (ГБ), Серийный номер, Инвентарный номер …).
+
+Гейты: pytest 339 passed; eslint 0; vitest 28/28; build ✓; деплой
+backend+frontend + рестарт nginx; smoke admin ALL PASSED; smoke viewer
+ALL PASSED (первый запуск viewer-смоука дал транзитный node-error сразу
+после деплоя, повторный — полный passed).
+
+Незакоммиченный WIP (не трогать): `settings/ZabbixMappingCard.jsx`
+(`emptyText="Правил пока нет"`); чужой WIP: `export.py`, `App.jsx`,
+`AppLayout.jsx`, `DataTable.jsx`, `GlobalSearch.jsx`, `GroupedTable.jsx`,
+`index.css`, `CICard.jsx`, `Dashboard.jsx`, `ItAssets.jsx`, `Licenses.jsx`,
+`Login.jsx`, `Topology.jsx`, `Sync.jsx`, `status.js`, `.opencode/`.
+
+---
+
 ## Session Handoff — 2026-12-10: «Администрирование → Сервисные токены» — ВЫПОЛНЕНО (`2092f55`)
 
 Пользователь попросил «пункт в настройках, где можно получить сервисный JWT».
